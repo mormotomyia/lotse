@@ -5,6 +5,9 @@ besser machen (Fix, Fork oder eigener Mod - entscheiden wir nach der Messung).
 
 Stand: **Messphase**. Befunde aus dem Code stehen in [docs/befunde.md](docs/befunde.md).
 
+Lizenz: **GPL-3.0-or-later** (siehe [LICENSE](LICENSE)). Übernommener Code aus Courseplay (GPL-3.0) und
+AutoDrive (MIT) behält seinen Copyright-Hinweis. `tests/lib/luaunit.lua` steht unter BSD-Lizenz.
+
 ## Inhalt
 
 | Pfad | Was |

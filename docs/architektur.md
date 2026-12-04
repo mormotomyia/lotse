@@ -17,10 +17,10 @@ Ein Mod ersetzt im Alltag AutoDrive und Courseplay für diese Aufgaben:
 Rahmen:
 - **Nur Einzelspieler.** Es gibt keine Netzwerk-Synchronisation.
 - **Das AutoDrive-Straßennetz wird weiterverwendet**, die Routen musst du also nicht neu anlegen. AutoDrive bleibt dafür installiert. Den eigenen Feldkurs des Ernters fährt weiterhin Courseplay.
-- **Lizenz (noch zu entscheiden):** Der Mod soll auch für andere nutzbar sein.
-  - AutoDrive steht unter **MIT** (LICENSE im GitHub-Repo Stephan-S/FS25_AutoDrive). Übernommener Code ist erlaubt, der Copyright-Hinweis muss erhalten bleiben.
-  - Courseplay steht unter **GPL-3.0-or-later** (Dateiköpfe, z. B. `Course.lua`). Wer Code daraus übernimmt, muss den ganzen Mod unter GPL-3.0 stellen.
-  - Unser Mod kann also nur dann MIT sein, wenn wir **keinen Code aus Courseplay kopieren**, sondern nur die Ideen nehmen.
+- **Lizenz: GPL-3.0-or-later** (entschieden am 04.12.2026, Text in `LICENSE`). Andere dürfen den Mod nutzen und weitergeben.
+  - **Courseplay** (GPL-3.0-or-later): Gute Teile übernehmen wir direkt, z. B. Kurs-Erzeugung auf dem Feld, Hybrid A* und Dubins/Reeds-Shepp. Der Copyright-Kopf der Datei bleibt erhalten, ergänzt um einen Hinweis, was wir geändert haben.
+  - **AutoDrive** (MIT, LICENSE im GitHub-Repo Stephan-S/FS25_AutoDrive): Darf ebenfalls übernommen werden. Der MIT-Hinweis „Copyright (c) 2024 Stephan Schlosser“ muss bei übernommenem Code erhalten bleiben.
+  - **Übernommener Code bekommt Tests**, bevor wir ihn ändern. Erst sichern Tests das bisherige Verhalten ab, dann wird umgebaut.
 - **Multiplayer:** vorerst nur Einzelspieler. Ob und wie Multiplayer geht, klären wir später.
 - **Test-driven:** Kein Code ohne Tests (siehe README).
 
