@@ -63,10 +63,23 @@ Funktionalität: Abfahrer begleitet den Häcksler
     Angenommen auf keiner Seite ist schon geerntet
     Dann fährt der Abfahrer hinter dem Häcksler her
 
-  Szenario: Zurückgefallen: aufholen, aber nicht rasen
-    Angenommen der Abfahrer ist 10 m zu weit hinten
+  Szenario: Weit zurück: mit bis zu 40 km/h über das Feld aufholen
+    Angenommen der Abfahrer ist 50 m zu weit hinten
+    Dann fährt er 40 km/h
+
+  Szenario: Nie schneller als 40 km/h auf dem Feld
+    Angenommen der Abfahrer ist 200 m zu weit hinten
+    Dann fährt er höchstens 40 km/h
+
+  Szenario: Kurz vor dem Ziel rechtzeitig auf Häcksler-Tempo bremsen
+    Angenommen der Abfahrer ist 3 m zu weit hinten
     Dann fährt er schneller als der Häcksler
-    Und höchstens 10.8 km/h schneller als der Häcksler
+    Aber höchstens so schnell, dass er bis zum Ziel auf Häcksler-Tempo bremsen kann
+
+  Szenario: Schneller Häcksler mit 20 km/h: der Abfahrer kommt mit
+    Angenommen der Häcksler fährt 20 km/h
+    Und der Abfahrer ist 20 m zu weit hinten
+    Dann fährt er schneller als der Häcksler
 
   Szenario: Zu weit vorne: langsamer werden, aber nie rückwärts
     Angenommen der Abfahrer ist 50 m zu weit vorne

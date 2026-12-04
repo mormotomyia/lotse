@@ -6,6 +6,11 @@ License: GNU General Public License v3.0 or later, see LICENSE.
 Decides where an unloader should drive next to a forage harvester (chopper), and how fast.
 Pure function, no engine calls: tests/test_chopper_escort.lua describes the behaviour.
 
+Which side:
+  * only a side that is already harvested (free); none free (cutting a lane): behind the harvester
+  * both free: the side that stays free while circling the field (clockwise: left), else the course side
+  * the harvester driver can ask for left, right or behind; a side with standing crop becomes behind
+
 Rules, as a driver would do it:
   * beside    drive next to the pipe, matching the harvester's speed
   * yield     the harvester steers toward the unloader, even slightly: move further out at once,
@@ -14,8 +19,12 @@ Rules, as a driver would do it:
   * headland  the headland is close: give more room and drop back a bit
   * turn      the harvester turns at the headland: wait behind it, diagonally on the own side,
               straight behind if it turns toward the unloader
-  * behind    no free side yet (opening cut): drive behind it
+  * behind    in the lane the harvester cuts, with a speed dependent gap, the trailer within pipe reach;
+              the harvester then drives at most behindHarvesterMaxSpeed; if it reverses, the unloader backs off
   * rejoin    after a turn the unloader is behind the harvester: first move out sideways, then forward
+
+Speed: match the harvester, catch up at up to maxFieldSpeed, but only as fast as it can still brake to the
+harvester's speed at the target (approachDeceleration). Never reverses unless the harvester does.
 
 Conventions (GIANTS): a vehicle facing +z has its left side at +x.
   harvester.turnRate: rad/s, positive = turning left.
@@ -37,10 +46,22 @@ ChopperEscort.DEFAULTS = {
     headlandDropBack = 4.0,     -- m
     followDistance = 12.0,      -- m, centre to centre when waiting behind
     diagonalLateral = 4.0,      -- m, sideways when waiting diagonally behind
-    openingBehind = 10.0,       -- m, behind during the opening cut
     rejoinLateralShare = 0.8,   -- share of the side distance reached before moving forward
+    -- behind the harvester (estimates, to be checked in the game)
+    behindMinGap = 3.0,         -- m, harvester rear to unloader front, standing
+    behindGapTime = 0.8,        -- s, additional gap per m/s of harvester speed
+    pipeReach = 10.0,           -- m, harvester rear to the front of the loading area the pipe still reaches
+    unloaderLoadOffset = 5.0,   -- m, unloader front to the front of its loading area
+    harvesterRearOffset = 4.5,  -- m, harvester centre to its rear
+    unloaderFrontOffset = 2.5,  -- m, unloader centre to its front
+    behindHarvesterMaxSpeed = 10 / 3.6, -- m/s, harvester speed limit with the unloader behind
+    behindLateral = 0.0,        -- m, wanted offset behind (positive = left), kept inside the cut lane
+    workingWidth = 7.5,         -- m, width of the lane the harvester cuts
+    unloaderWidth = 3.0,        -- m
+    -- speed
     catchUpGain = 0.5,          -- 1/s, speed change per m of longitudinal error
-    maxSpeedDelta = 3.0,        -- m/s, at most this much faster than the harvester
+    approachDeceleration = 2.0, -- m/s^2, catching up only as fast as it can brake to the harvester's speed
+    maxFieldSpeed = 40 / 3.6,   -- m/s, top speed on the field
 }
 
 local SIDE_SIGN = { left = 1, right = -1 }
@@ -53,10 +74,43 @@ local function lateralDrift(speed, turnRate, t)
     return speed / turnRate * (1 - math.cos(turnRate * t))
 end
 
----@param harvester table x, z, dirX, dirZ, speed, turnRate, pipeSide, distanceToHeadland, isTurning (+ optional parameter overrides)
----@param unloader table x, z
+--- "left", "right" or nil (behind)
+local function chooseSide(h)
+    local free = { left = h.freeLeft, right = h.freeRight }
+    for side in pairs(SIDE_SIGN) do
+        if free[side] == nil then
+            free[side] = h.pipeSide == side
+        end
+    end
+    local wanted = h.unloaderSide or "auto"
+    if wanted == "behind" then
+        return nil
+    elseif wanted == "left" or wanted == "right" then
+        return free[wanted] and wanted or nil
+    end
+    if free.left and free.right then
+        if h.circling == "clockwise" then
+            return "left"
+        elseif h.circling == "counterclockwise" then
+            return "right"
+        end
+        return SIDE_SIGN[h.pipeSide] and h.pipeSide or "left"
+    end
+    return (free.left and "left") or (free.right and "right") or nil
+end
+
+--- signed correction of the unloader's speed for a longitudinal error (positive: it is behind its target)
+local function closingSpeed(err, p)
+    local magnitude = math.min(p("catchUpGain") * math.abs(err), math.sqrt(2 * p("approachDeceleration") * math.abs(err)))
+    return err >= 0 and magnitude or -magnitude
+end
+
+---@param harvester table x, z, dirX, dirZ, speed, turnRate, distanceToHeadland, isTurning, reversing,
+---       freeLeft, freeRight, pipeSide, circling, unloaderSide, workingWidth (+ optional parameter overrides)
+---@param unloader table x, z, optional width
 ---@param params table|nil parameter overrides
----@return table mode, targetX, targetZ, sideOffset, longitudinal, speed
+---@return table mode, side, targetX, targetZ, sideOffset, longitudinal, speed, moveForwards,
+---         gap, maxLateralOffset, harvesterMaxSpeed (the last three only behind)
 function ChopperEscort.compute(harvester, unloader, params)
     local function p(name)
         if harvester[name] ~= nil then
@@ -70,9 +124,10 @@ function ChopperEscort.compute(harvester, unloader, params)
 
     local fx, fz = harvester.dirX, harvester.dirZ
     local lx, lz = fz, -fx                      -- left of the harvester
-    local speed = harvester.speed or 0
+    local speed = math.abs(harvester.speed or 0)
     local turnRate = harvester.turnRate or 0
-    local sideSign = SIDE_SIGN[harvester.pipeSide] or 0
+    local sideName = chooseSide(harvester)
+    local sideSign = SIDE_SIGN[sideName] or 0
 
     -- unloader in the harvester's frame
     local dx, dz = unloader.x - harvester.x, unloader.z - harvester.z
@@ -80,13 +135,20 @@ function ChopperEscort.compute(harvester, unloader, params)
     local unloaderSide = (dx * lx + dz * lz) * sideSign
 
     local turningTowardUnloader = sideSign ~= 0 and turnRate * sideSign > p("turnDeadband")
+    local result = {}
     local mode, side, long
 
-    if sideSign == 0 then
-        mode, side, long = "behind", 0, -p("openingBehind")
-    elseif harvester.isTurning then
+    if harvester.isTurning then
         mode, long = "turn", -p("followDistance")
-        side = turningTowardUnloader and 0 or p("diagonalLateral")
+        side = (turningTowardUnloader or sideSign == 0) and 0 or p("diagonalLateral")
+    elseif sideSign == 0 then
+        mode, sideName, sideSign = "behind", "behind", 1         -- side offset counts to the left
+        local gap = math.min(p("behindMinGap") + p("behindGapTime") * speed, p("pipeReach") - p("unloaderLoadOffset"))
+        long = -(p("harvesterRearOffset") + gap + p("unloaderFrontOffset"))
+        local laneMax = math.max(0, (p("workingWidth") - (unloader.width or p("unloaderWidth"))) / 2)
+        side = math.max(-laneMax, math.min(laneMax, p("behindLateral")))
+        result.gap, result.maxLateralOffset = gap, laneMax
+        result.harvesterMaxSpeed = p("behindHarvesterMaxSpeed")
     else
         side, long = p("pipeLateral"), p("alongOffset")
         mode = "beside"
@@ -112,17 +174,24 @@ function ChopperEscort.compute(harvester, unloader, params)
         end
     end
 
-    local longError = long - unloaderLong     -- positive: unloader is behind its target
-    local targetSpeed = speed + p("catchUpGain") * longError
-    targetSpeed = math.max(0, math.min(speed + p("maxSpeedDelta"), targetSpeed))
+    -- signed speeds along the harvester's heading
+    local harvesterVelocity = harvester.reversing and -speed or speed
+    local velocity = harvesterVelocity + closingSpeed(long - unloaderLong, p)
+    if harvester.reversing then
+        velocity = math.min(0, velocity)        -- back off with it, do not drive toward it
+    else
+        velocity = math.max(0, velocity)        -- never reverse on its own
+    end
+    velocity = math.max(-p("maxFieldSpeed"), math.min(p("maxFieldSpeed"), velocity))
 
     local left = side * sideSign
-    return {
-        mode = mode,
-        targetX = harvester.x + fx * long + lx * left,
-        targetZ = harvester.z + fz * long + lz * left,
-        sideOffset = side,
-        longitudinal = long,
-        speed = targetSpeed,
-    }
+    result.mode = mode
+    result.side = sideName
+    result.targetX = harvester.x + fx * long + lx * left
+    result.targetZ = harvester.z + fz * long + lz * left
+    result.sideOffset = side
+    result.longitudinal = long
+    result.speed = math.abs(velocity)
+    result.moveForwards = velocity >= 0
+    return result
 end

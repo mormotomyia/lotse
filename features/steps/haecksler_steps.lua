@@ -1,7 +1,6 @@
--- Step definitions for haecksler_begleitung.feature and abfahrer_wechsel.feature
+-- Step definitions for haecksler_begleitung.feature
 local lu = require("luaunit")
 dofile(ROOT .. "/mod/FS25_Lotse/scripts/harvest/ChopperEscort.lua")
-dofile(ROOT .. "/mod/FS25_Lotse/scripts/harvest/UnloaderCoordinator.lua")
 
 local KMH = 1 / 3.6
 local STEER = { ["ganz leicht"] = 0.01, ["leicht"] = 0.02, ["deutlich"] = 0.06, ["scharf"] = 0.4 }
@@ -50,6 +49,7 @@ Steps:define("^der Häcksler steht$", function(world)
 end)
 Steps:define("^auf keiner Seite ist schon geerntet$", function(world)
     world.h.pipeSide = false
+    world.h.freeLeft, world.h.freeRight = false, false
 end)
 Steps:define("^der Häcksler (.-) nach (%a+) lenkt$", function(world, strength, direction)
     steer(world, strength, direction)
@@ -135,104 +135,150 @@ Steps:define("^bleibt er stehen und fährt nicht rückwärts$", function(world)
 end)
 
 ---------------------------------------------------------------------------
--- Abfahrer wechseln
+-- Wo fährt der Abfahrer? (abfahrer_position.feature) und Aufholen
 ---------------------------------------------------------------------------
-local function fleet(world)
-    if not world.coordinator then
-        world.coordinator = UnloaderCoordinator.new()
-        world.units, world.order = {}, {}
-    end
-    return world
+local SIDE_NAME = { links = "left", rechts = "right", hinten = "behind" }
+
+local function unloaderOrDefault(world)
+    world.u = world.u or { x = 0, z = -12 }
+    return world.u
 end
 
-local function addUnloader(world, name, fillPercent, eta, inPosition)
-    fleet(world)
-    if not world.units[name] then
-        table.insert(world.order, name)
+local function escortAt(world, overrides)
+    local h = {}
+    for k, v in pairs(world.h) do
+        h[k] = v
     end
-    world.units[name] = { id = name, fill = fillPercent / 100, capacity = world.capacity, eta = eta,
-                          inPosition = inPosition or false }
+    for k, v in pairs(overrides or {}) do
+        h[k] = v
+    end
+    return ChopperEscort.compute(h, unloaderOrDefault(world))
 end
 
-local function distribute(world)
-    local list = {}
-    for _, name in ipairs(world.order) do
-        table.insert(list, world.units[name])
+Steps:define("^er erntet ([%d%.]+) m breit$", function(world, m)
+    world.h.workingWidth = tonumber(m)
+end)
+Steps:define("^(%a+) vom Häcksler ist schon geerntet$", function(world, side)
+    world.h["free" .. (side == "links" and "Left" or "Right")] = true
+end)
+Steps:define("^(%a+) steht noch Bestand$", function(world, side)
+    world.h["free" .. (side == "links" and "Left" or "Right")] = false
+end)
+Steps:define("^auf beiden Seiten ist schon geerntet$", function(world)
+    world.h.freeLeft, world.h.freeRight = true, true
+end)
+Steps:define("^der Häcksler umrundet das Feld im Uhrzeigersinn$", function(world)
+    world.h.circling = "clockwise"
+end)
+Steps:define("^der Häcksler%-Fahrer will den Abfahrer (%a+) haben$", function(world, side)
+    world.h.unloaderSide = SIDE_NAME[side]
+end)
+Steps:define("^der Häcksler fährt ([%d%.]+) km/h$", function(world, kmh)
+    world.h.speed = tonumber(kmh) * KMH
+end)
+Steps:define("^der Häcksler will ([%d%.]+) km/h fahren$", function(world, kmh)
+    world.h.speed = tonumber(kmh) * KMH
+end)
+Steps:define("^der Abfahrer ist ([%d%.]+) m breit$", function(world, m)
+    unloaderOrDefault(world).width = tonumber(m)
+end)
+Steps:define("^der Abfahrer fährt mit Sicherheitsabstand hinter dem Häcksler$", function(world)
+    local r = escortAt(world)
+    world.u = { x = r.targetX, z = r.targetZ }
+end)
+Steps:define("^der Häcksler rückwärts fährt$", function(world)
+    world.h.reversing = true
+    world.h.speed = 1
+end)
+
+--- harvester brakes to a stop, the unloader follows the escort with limited acceleration (1-D, along +z)
+Steps:define("^der Häcksler bis zum Stillstand bremst$", function(world)
+    local P = ChopperEscort.DEFAULTS
+    local dt, brake, unloaderAccel = 0.05, 2.5, 2.5
+    local hz, hv = 0, world.h.speed
+    local uz, uv = world.u.z, hv
+    local minGap = math.huge
+    for _ = 1, 400 do
+        hv = math.max(0, hv - brake * dt)
+        hz = hz + hv * dt
+        local r = ChopperEscort.compute({ x = 0, z = hz, dirX = 0, dirZ = 1, speed = hv, turnRate = 0,
+                                          freeLeft = false, freeRight = false }, { x = 0, z = uz })
+        local wanted = r.speed
+        uv = uv + math.max(-unloaderAccel * dt, math.min(unloaderAccel * dt, wanted - uv))
+        uz = uz + uv * dt
+        minGap = math.min(minGap, (hz - P.harvesterRearOffset) - (uz + P.unloaderFrontOffset))
     end
-    world.out = world.coordinator:update({ fillRate = world.rate }, list)
-    return world.out
-end
-
-local function role(world, name)
-    return world.out.roles[name]
-end
-
-Steps:define("^ein Abfahrer fasst (%d+) Liter$", function(world, l)
-    world.capacity = tonumber(l)
-end)
-Steps:define("^der Häcksler füllt (%d+) Liter pro Sekunde$", function(world, l)
-    world.rate = tonumber(l)
-end)
-Steps:define("^diese Abfahrer:$", function(world, tbl)
-    for i = 2, #tbl do
-        addUnloader(world, tbl[i][1], tonumber(tbl[i][2]), tonumber(tbl[i][3]))
-    end
-end)
-Steps:define("^die Abfahrer verteilt werden$", function(world)
-    distribute(world)
-end)
-Steps:define("^(%a) begleitet bereits den Häcksler$", function(world, name)
-    addUnloader(world, name, 0, 0, true)
-    distribute(world)
-    lu.assertEquals(role(world, name), "active")
-end)
-Steps:define("^(%a) ist leer und braucht (%d+) Sekunden bis zum Häcksler$", function(world, name, s)
-    addUnloader(world, name, 0, tonumber(s))
-    distribute(world)
-end)
-Steps:define("^(%a) wartet schon hinter dem Häcksler$", function(world, name)
-    addUnloader(world, name, 0, 0, true)
-    distribute(world)
-end)
-Steps:define("^(%a) zu (%d+) Prozent voll ist$", function(world, name, p)
-    world.units[name].fill = tonumber(p) / 100
-    distribute(world)
-end)
-Steps:define("^(%a) voll ist$", function(world, name)
-    world.units[name].fill = 1
-    distribute(world)
-end)
-Steps:define("^(%a) ist voll und fährt zum Abladen$", function(world, name)
-    world.units[name].fill = 1
-    distribute(world)
-    lu.assertEquals(role(world, name), "leaving")
-end)
-Steps:define("^(%a) wieder leer ist$", function(world, name)
-    world.units[name].fill = 0
-    distribute(world)
+    world.braking = { minGap = minGap, unloaderSpeed = uv,
+                      finalGap = (hz - P.harvesterRearOffset) - (uz + P.unloaderFrontOffset) }
 end)
 
-Steps:define("^begleitet (%a) den Häcksler$", function(world, name)
-    lu.assertEquals(role(world, name), "active")
+Steps:define("^fährt der Abfahrer (%a+) neben dem Häcksler$", function(world, side)
+    local r = escortAt(world)
+    world.result = r
+    lu.assertNotEquals(r.mode, "behind")
+    lu.assertEquals(r.side, SIDE_NAME[side])
 end)
-Steps:define("^(%a) begleitet den Häcksler$", function(world, name)
-    lu.assertEquals(role(world, name), "active")
+Steps:define("^fährt der Abfahrer hinter dem Häcksler$", function(world)
+    world.result = escortAt(world)
+    lu.assertEquals(world.result.mode, "behind")
 end)
-Steps:define("^(%a) wartet$", function(world, name)
-    lu.assertEquals(role(world, name), "idle")
+Steps:define("^er bleibt in der Schneise, die der Häcksler freimacht$", function(world)
+    lu.assertTrue(math.abs(world.result.sideOffset) <= world.result.maxLateralOffset + EPS)
 end)
-Steps:define("^wartet (%a) noch$", function(world, name)
-    lu.assertEquals(role(world, name), "idle")
+Steps:define("^ist die Lücke zwischen Häcksler und Abfahrer mindestens ([%d%.]+) m$", function(world, m)
+    world.result = escortAt(world)
+    lu.assertTrue(world.result.gap >= tonumber(m) - EPS, string.format("Lücke %.2f m", world.result.gap))
 end)
-Steps:define("^fährt (%a) zum Häcksler$", function(world, name)
-    lu.assertEquals(role(world, name), "approaching")
+Steps:define("^ist die Lücke zwischen Häcksler und Abfahrer kleiner als bei ([%d%.]+) km/h$", function(world, kmh)
+    world.result = escortAt(world)
+    local other = escortAt(world, { speed = tonumber(kmh) * KMH })
+    lu.assertTrue(world.result.gap < other.gap)
 end)
-Steps:define("^fährt (%a) zum Abladen$", function(world, name)
-    lu.assertEquals(role(world, name), "leaving")
+Steps:define("^mindestens ([%d%.]+) m$", function(world, m)
+    lu.assertTrue(world.result.gap >= tonumber(m) - EPS, string.format("Lücke %.2f m", world.result.gap))
 end)
-Steps:define("^der Häcksler muss nicht anhalten$", function(world)
-    lu.assertFalse(world.out.harvesterMustWait)
+Steps:define("^der Wagen des Abfahrers bleibt in Reichweite des Rohrs$", function(world)
+    local P = ChopperEscort.DEFAULTS
+    lu.assertTrue(world.result.gap + P.unloaderLoadOffset <= P.pipeReach + EPS)
 end)
-Steps:define("^der Häcksler muss anhalten$", function(world)
-    lu.assertTrue(world.out.harvesterMustWait)
+Steps:define("^darf der Häcksler höchstens ([%d%.]+) km/h fahren$", function(world, kmh)
+    local r = escortAt(world)
+    lu.assertNotNil(r.harvesterMaxSpeed)
+    lu.assertTrue(r.harvesterMaxSpeed * 3.6 <= tonumber(kmh) + EPS)
+end)
+Steps:define("^darf der Häcksler ([%d%.]+) km/h fahren$", function(world, kmh)
+    local r = escortAt(world)
+    lu.assertTrue(r.harvesterMaxSpeed == nil or r.harvesterMaxSpeed * 3.6 >= tonumber(kmh) - EPS)
+end)
+Steps:define("^fährt er höchstens ([%d%.]+) m versetzt hinter dem Häcksler$", function(world, m)
+    local r = escortAt(world)
+    lu.assertEquals(r.mode, "behind")
+    lu.assertAlmostEquals(r.maxLateralOffset, tonumber(m), EPS)
+    lu.assertTrue(math.abs(r.sideOffset) <= tonumber(m) + EPS)
+end)
+Steps:define("^hält der Abfahrer mit Abstand hinter dem Häcksler$", function(world)
+    local b = world.braking
+    lu.assertTrue(b.minGap >= 2, string.format("kleinste Lücke %.2f m", b.minGap))
+    lu.assertTrue(b.unloaderSpeed < 0.05, "fährt noch " .. b.unloaderSpeed .. " m/s")
+    lu.assertTrue(b.finalGap >= ChopperEscort.DEFAULTS.behindMinGap - 0.2, string.format("Lücke am Ende %.2f m", b.finalGap))
+end)
+Steps:define("^fährt der Abfahrer auch zurück und hält den Abstand$", function(world)
+    local r0 = escortAt(world)
+    world.u = { x = r0.targetX, z = r0.targetZ }
+    local r = escortAt(world)
+    lu.assertFalse(r.moveForwards)
+    lu.assertAlmostEquals(r.speed, world.h.speed, EPS)
+end)
+
+-- Aufholen
+Steps:define("^fährt er ([%d%.]+) km/h$", function(world, kmh)
+    lu.assertAlmostEquals(escort(world).speed * 3.6, tonumber(kmh), 1e-6)
+end)
+Steps:define("^fährt er höchstens ([%d%.]+) km/h$", function(world, kmh)
+    lu.assertTrue(escort(world).speed * 3.6 <= tonumber(kmh) + 1e-6)
+end)
+Steps:define("^höchstens so schnell, dass er bis zum Ziel auf Häcksler%-Tempo bremsen kann$", function(world)
+    local r = world.result
+    local distance = r.longitudinal - world.u.z
+    lu.assertTrue(r.speed - world.h.speed <= math.sqrt(2 * ChopperEscort.DEFAULTS.approachDeceleration * distance) + EPS)
 end)
