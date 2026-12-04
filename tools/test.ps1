@@ -1,9 +1,14 @@
-# Runs all tests: Lua (LuaJIT, behaves like the Lua 5.1 in FS25) and the PowerShell tools (Pester 3.4).
+# Runs all tests:
+#   1. Lua unit tests (LuaJIT, behaves like the Lua 5.1 in FS25)
+#   2. Behaviour scenarios in features/*.feature (Gherkin, German)
+#   3. PowerShell tool tests (Pester 3.4)
 #   powershell -ExecutionPolicy Bypass -File .\tools\test.ps1
 #   powershell -ExecutionPolicy Bypass -File .\tools\test.ps1 -LuaOnly -v     (-v and other args go to luaunit)
+# Set $env:TEST_ONLY to a Lua pattern to run only matching unit test files.
 param([switch]$LuaOnly)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
 
 $lua = (Get-Command luajit -ErrorAction SilentlyContinue).Source
 if (-not $lua) {
@@ -13,17 +18,18 @@ if (-not $lua) {
 }
 if (-not $lua) { throw 'luajit not found. Install with: winget install DEVCOM.LuaJIT' }
 
-"== Lua tests"
+"== Lua unit tests"
 & $lua (Join-Path $root 'tests\run.lua') @args
 $luaExit = $LASTEXITCODE
+if ($LuaOnly) { exit $luaExit }
 
-$pesterFailed = 0
-if (-not $LuaOnly) {
-    "== PowerShell tests"
-    $result = Invoke-Pester (Join-Path $root 'tests') -PassThru -Quiet
-    $pesterFailed = $result.FailedCount
-    "Pester: $($result.PassedCount) passed, $($result.FailedCount) failed"
-}
+"== Verhalten (features/*.feature)"
+& $lua (Join-Path $root 'tests\bdd\run_features.lua')
+$featureExit = $LASTEXITCODE
 
-if ($luaExit -ne 0 -or $pesterFailed -gt 0) { exit 1 }
+"== PowerShell tests"
+$result = Invoke-Pester (Join-Path $root 'tests') -PassThru -Quiet
+"Pester: $($result.PassedCount) passed, $($result.FailedCount) failed"
+
+if ($luaExit -ne 0 -or $featureExit -ne 0 -or $result.FailedCount -gt 0) { exit 1 }
 exit 0
