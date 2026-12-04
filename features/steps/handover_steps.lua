@@ -1,4 +1,4 @@
--- Step definitions for abfahrer_wechsel.feature
+-- Step definitions for unloader_handover.feature
 local lu = require("luaunit")
 dofile(ROOT .. "/mod/FS25_Lotse/scripts/harvest/UnloaderCoordinator.lua")
 dofile(ROOT .. "/mod/FS25_Lotse/scripts/harvest/FillRateEstimator.lua")
@@ -12,7 +12,7 @@ local function fleet(world)
 end
 
 local function setParam(world, key, value)
-    assert(world.coordinator == nil, "Einstellungen müssen vor den Abfahrern kommen")
+    assert(world.coordinator == nil, "settings must come before the unloaders")
     world.params = world.params or {}
     world.params[key] = value
 end
@@ -69,90 +69,87 @@ local function callFill(world, name, rate)
             return percent
         end
     end
-    error(name .. " wird bei " .. rate .. " l/s gar nicht gerufen")
+    error(name .. " is never called at " .. rate .. " l/s")
 end
 
-Steps:define("^ein Abfahrer fasst (%d+) Liter$", function(world, l)
+Steps:define("^an unloader holds (%d+) litres$", function(world, l)
     world.capacity = tonumber(l)
 end)
-Steps:define("^der Häcksler füllt (%d+) Liter pro Sekunde$", function(world, l)
+Steps:define("^the chopper fills (%d+) litres per second$", function(world, l)
     world.rate = tonumber(l)
 end)
-Steps:define("^diese Abfahrer:$", function(world, tbl)
+Steps:define("^these unloaders:$", function(world, tbl)
     for i = 2, #tbl do
         addUnloader(world, tbl[i][1], tonumber(tbl[i][2]), tonumber(tbl[i][3]))
     end
 end)
-Steps:define("^die Abfahrer verteilt werden$", function(world)
+Steps:define("^the unloaders are assigned$", function(world)
     distribute(world)
 end)
-Steps:define("^(%a) begleitet bereits den Häcksler$", function(world, name)
+Steps:define("^(%a) is already escorting the chopper$", function(world, name)
     addUnloader(world, name, 0, 0, true)
     distribute(world)
     lu.assertEquals(role(world, name), "active")
 end)
-Steps:define("^(%a) ist leer und braucht (%d+) Sekunden bis zum Häcksler$", function(world, name, s)
+Steps:define("^(%a) is empty and needs (%d+) seconds to reach the chopper$", function(world, name, s)
     addUnloader(world, name, 0, tonumber(s))
     distribute(world)
 end)
-Steps:define("^(%a) wartet schon hinter dem Häcksler$", function(world, name)
+Steps:define("^(%a) is already waiting behind the chopper$", function(world, name)
     addUnloader(world, name, 0, 0, true)
     distribute(world)
 end)
-Steps:define("^(%a) zu (%d+) Prozent voll ist$", function(world, name, p)
+Steps:define("^(%a) is (%d+) percent full$", function(world, name, p)
     world.units[name].fill = tonumber(p) / 100
     distribute(world)
 end)
-Steps:define("^(%a) voll ist$", function(world, name)
+Steps:define("^(%a) is full$", function(world, name)
     world.units[name].fill = 1
     distribute(world)
 end)
-Steps:define("^(%a) ist voll und fährt zum Abladen$", function(world, name)
+Steps:define("^(%a) is full and drives off to unload$", function(world, name)
     world.units[name].fill = 1
     distribute(world)
     lu.assertEquals(role(world, name), "leaving")
 end)
-Steps:define("^(%a) wieder leer ist$", function(world, name)
+Steps:define("^(%a) is empty again$", function(world, name)
     world.units[name].fill = 0
     distribute(world)
 end)
 
-Steps:define("^begleitet (%a) den Häcksler$", function(world, name)
+Steps:define("^(%a) escorts the chopper$", function(world, name)
     lu.assertEquals(role(world, name), "active")
 end)
-Steps:define("^(%a) begleitet den Häcksler$", function(world, name)
-    lu.assertEquals(role(world, name), "active")
-end)
-Steps:define("^(%a) wartet$", function(world, name)
+Steps:define("^(%a) waits$", function(world, name)
     lu.assertEquals(role(world, name), "idle")
 end)
-Steps:define("^wartet (%a) noch$", function(world, name)
+Steps:define("^(%a) is still waiting$", function(world, name)
     lu.assertEquals(role(world, name), "idle")
 end)
-Steps:define("^fährt (%a) zum Häcksler$", function(world, name)
+Steps:define("^(%a) drives to the chopper$", function(world, name)
     lu.assertEquals(role(world, name), "approaching")
 end)
-Steps:define("^fährt (%a) zum Abladen$", function(world, name)
+Steps:define("^(%a) drives off to unload$", function(world, name)
     lu.assertEquals(role(world, name), "leaving")
 end)
-Steps:define("^der Häcksler muss nicht anhalten$", function(world)
+Steps:define("^the chopper does not have to stop$", function(world)
     lu.assertFalse(world.out.harvesterMustWait)
 end)
-Steps:define("^der Häcksler muss anhalten$", function(world)
+Steps:define("^the chopper has to stop$", function(world)
     lu.assertTrue(world.out.harvesterMustWait)
 end)
 
 -- when the second unloader is called
-Steps:define("^der zweite Abfahrer wird spätestens bei (%d+) Prozent gerufen$", function(world, p)
+Steps:define("^the second unloader is called at (%d+) percent at the latest$", function(world, p)
     setParam(world, "callAtFill", tonumber(p) / 100)
 end)
-Steps:define("^der zweite Abfahrer wird bei (%d+) Prozent gerufen$", function(world, p)
+Steps:define("^the second unloader is called at (%d+) percent$", function(world, p)
     setParam(world, "callAtFill", tonumber(p) / 100)
 end)
-Steps:define("^(%a) braucht (%d+) Sekunden zum Aufholen und Einstellen$", function(world, name, s)
+Steps:define("^(%a) needs (%d+) seconds to catch up and get into position$", function(world, name, s)
     world.units[name].prepTime = tonumber(s)
 end)
-Steps:define("^der Häcksler hat in den letzten (%d+) Sekunden (%d+) Liter pro Sekunde geerntet$",
+Steps:define("^over the last (%d+) seconds the chopper has harvested (%d+) litres per second$",
         function(world, s, l)
             local estimator = FillRateEstimator.new()
             for t = 0, tonumber(s) do
@@ -160,52 +157,50 @@ Steps:define("^der Häcksler hat in den letzten (%d+) Sekunden (%d+) Liter pro S
             end
             world.rate = estimator:rate()
         end)
-Steps:define("^wird (%a) früher gerufen als bei (%d+) Litern pro Sekunde$", function(world, name, l)
+Steps:define("^(%a) is called earlier than at (%d+) litres per second$", function(world, name, l)
     local measured = callFill(world, name, world.rate)
     local reference = callFill(world, name, tonumber(l))
-    lu.assertTrue(measured < reference, string.format("gerufen bei %d %% (gemessen) und %d %% (%s l/s)",
+    lu.assertTrue(measured < reference, string.format("called at %d %% (measured) and %d %% (%s l/s)",
             measured, reference, l))
 end)
 
 -- waiting and handover
-Steps:define("^(%a) wartet danach hinter dem Häcksler, bis (%a) voll ist$", function(world, name, active)
+Steps:define("^(%a) then waits behind the chopper until (%a) is full$", function(world, name, active)
     world.units[name].inPosition = true
     distribute(world)
     lu.assertEquals(role(world, name), "standby")
     for _, percent in ipairs({ 50, 90, 97 }) do
         world.units[active].fill = percent / 100
         distribute(world)
-        lu.assertEquals(role(world, active), "active", "bei " .. percent .. " %")
-        lu.assertEquals(role(world, name), "standby", "bei " .. percent .. " %")
+        lu.assertEquals(role(world, active), "active", "at " .. percent .. " %")
+        lu.assertEquals(role(world, name), "standby", "at " .. percent .. " %")
     end
     world.units[active].fill = 1
     distribute(world)
     lu.assertEquals(role(world, name), "active")
 end)
-Steps:define("^(%a) fährt an die Position am Rohr$", function(world, name)
+Steps:define("^(%a) moves to the position at the pipe$", function(world, name)
     lu.assertEquals(role(world, name), "active")
 end)
-Steps:define("^(%a) in Reichweite des Rohrs ist$", function(world, name)
+Steps:define("^(%a) is within reach of the pipe$", function(world, name)
     world.units[name].inPosition = true
     distribute(world)
 end)
-Steps:define("^es gibt keinen zweiten Abfahrer$", function(world)
+Steps:define("^there is no second unloader$", function(world)
     lu.assertEquals(#world.order, 1)
 end)
 
 -- harvester speed
-Steps:define("^fährt der Häcksler mit voller Geschwindigkeit$", function(world)
+Steps:define("^the chopper drives at full speed$", function(world)
     lu.assertEquals(world.out.harvesterSpeedFactor, 1)
 end)
-Steps:define("^fährt der Häcksler langsamer$", function(world)
+Steps:define("^the chopper slows down$", function(world)
     local f = world.out.harvesterSpeedFactor
-    lu.assertTrue(f > 0 and f < 1, "Geschwindigkeitsfaktor " .. tostring(f))
+    lu.assertTrue(f > 0 and f < 1, "speed factor " .. tostring(f))
 end)
-Steps:define("^steht der Häcksler$", function(world)
+Steps:define("^the chopper stops$", function(world)
     lu.assertEquals(world.out.harvesterSpeedFactor, 0)
 end)
-local function harvesterGoesOn(world)
+Steps:define("^the chopper drives on$", function(world)
     lu.assertTrue(world.out.harvesterSpeedFactor > 0)
-end
-Steps:define("^der Häcksler fährt weiter$", harvesterGoesOn)
-Steps:define("^fährt der Häcksler weiter$", harvesterGoesOn)
+end)

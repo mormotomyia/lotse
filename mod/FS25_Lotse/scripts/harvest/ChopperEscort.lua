@@ -23,8 +23,14 @@ Rules, as a driver would do it:
               the harvester then drives at most behindHarvesterMaxSpeed; if it reverses, the unloader backs off
   * rejoin    after a turn the unloader is behind the harvester: first move out sideways, then forward
 
+Track: if the harvester brings the track it drove (harvester.trail, a HarvesterTrail), then in turn, behind
+and fallBack the target lies on that track, the distance is measured along it and the unloader steers along
+it (aimX/aimZ). So it follows the harvester through a 180 degree turn instead of cutting across it.
+
 Speed: match the harvester, catch up at up to maxFieldSpeed, but only as fast as it can still brake to the
 harvester's speed at the target (approachDeceleration). Never reverses unless the harvester does.
+Never runs away from the harvester: while driving away from it (more than awayMinDistance away, or anywhere
+away beyond maxDistance) at most awaySpeed or the harvester's speed, e.g. while turning round toward it.
 
 Conventions (GIANTS): a vehicle facing +z has its left side at +x.
   harvester.turnRate: rad/s, positive = turning left.
@@ -62,7 +68,18 @@ ChopperEscort.DEFAULTS = {
     catchUpGain = 0.5,          -- 1/s, speed change per m of longitudinal error
     approachDeceleration = 2.0, -- m/s^2, catching up only as fast as it can brake to the harvester's speed
     maxFieldSpeed = 40 / 3.6,   -- m/s, top speed on the field
+    -- not running away from the harvester (needs unloader.dirX/dirZ)
+    awaySpeed = 10 / 3.6,       -- m/s, at most this (or the harvester's speed) while driving away from it
+    awayCos = -0.3,             -- driving away: cos(driving direction, direction to the harvester) below this
+    awayMinDistance = 10.0,     -- m, closer than this the direction does not matter (beside, behind)
+    maxDistance = 50.0,         -- m, further than this any direction away from the harvester counts
+    -- steering
+    aimLead = 6.0,              -- m, the unloader steers to a point this far ahead of its target
+    trailLookahead = 6.0,       -- m, on the harvester's track: steer to a track point this far ahead of the unloader
 }
+
+--- modes in which the unloader drives in the harvester's track, if the harvester brings one (harvester.trail)
+local TRAIL_MODES = { turn = true, behind = true, fallBack = true }
 
 local SIDE_SIGN = { left = 1, right = -1 }
 
@@ -105,11 +122,23 @@ local function closingSpeed(err, p)
     return err >= 0 and magnitude or -magnitude
 end
 
+--- does the unloader drive away from the harvester? (it never runs away from it: no catch-up speed then)
+local function drivingAway(harvester, unloader, moveForwards, p)
+    local dx, dz = harvester.x - unloader.x, harvester.z - unloader.z
+    local d = math.sqrt(dx * dx + dz * dz)
+    if d < p("awayMinDistance") then
+        return false
+    end
+    local sign = moveForwards and 1 or -1
+    local cos = (unloader.dirX * dx + unloader.dirZ * dz) * sign / d
+    return cos < p("awayCos") or (d > p("maxDistance") and cos < 0)
+end
+
 ---@param harvester table x, z, dirX, dirZ, speed, turnRate, distanceToHeadland, isTurning, reversing,
 ---       freeLeft, freeRight, pipeSide, circling, unloaderSide, workingWidth (+ optional parameter overrides)
----@param unloader table x, z, optional width
+---@param unloader table x, z, optional width, optional dirX/dirZ (its heading: then it never runs away from the harvester)
 ---@param params table|nil parameter overrides
----@return table mode, side, targetX, targetZ, sideOffset, longitudinal, speed, moveForwards,
+---@return table mode, side, targetX, targetZ, targetDirX, targetDirZ (the target is a pose), aimX, aimZ, onTrail, sideOffset, longitudinal, speed, moveForwards,
 ---         gap, maxLateralOffset, harvesterMaxSpeed (the last three only behind)
 function ChopperEscort.compute(harvester, unloader, params)
     local function p(name)
@@ -174,9 +203,26 @@ function ChopperEscort.compute(harvester, unloader, params)
         end
     end
 
+    -- in the track the harvester drove: target and distance measured along it, steer along it
+    local trail = harvester.trail
+    local onTrail = trail ~= nil and TRAIL_MODES[mode] and trail:length() > 0
+    local longError = long - unloaderLong
+    if onTrail then
+        if mode == "turn" then
+            side = 0
+        end
+        local back = -long
+        local tx, tz, tdx, tdz = trail:pointBack(back)
+        local left = side * sideSign
+        result.targetX, result.targetZ = tx + tdz * left, tz - tdx * left
+        result.targetDirX, result.targetDirZ = tdx, tdz
+        longError = trail:distanceBack(unloader.x, unloader.z) - back
+        result.aimX, result.aimZ = trail:pursuitPoint(unloader.x, unloader.z, p("trailLookahead"), p("harvesterRearOffset"))
+    end
+
     -- signed speeds along the harvester's heading
     local harvesterVelocity = harvester.reversing and -speed or speed
-    local velocity = harvesterVelocity + closingSpeed(long - unloaderLong, p)
+    local velocity = harvesterVelocity + closingSpeed(longError, p)
     if harvester.reversing then
         velocity = math.min(0, velocity)        -- back off with it, do not drive toward it
     else
@@ -184,14 +230,23 @@ function ChopperEscort.compute(harvester, unloader, params)
     end
     velocity = math.max(-p("maxFieldSpeed"), math.min(p("maxFieldSpeed"), velocity))
 
-    local left = side * sideSign
+    if not onTrail then
+        local left = side * sideSign
+        result.targetX = harvester.x + fx * long + lx * left
+        result.targetZ = harvester.z + fz * long + lz * left
+        result.targetDirX, result.targetDirZ = fx, fz
+        local lead = harvester.reversing and -p("aimLead") or p("aimLead")
+        result.aimX, result.aimZ = result.targetX + fx * lead, result.targetZ + fz * lead
+    end
     result.mode = mode
     result.side = sideName
-    result.targetX = harvester.x + fx * long + lx * left
-    result.targetZ = harvester.z + fz * long + lz * left
+    result.onTrail = onTrail or false
     result.sideOffset = side
     result.longitudinal = long
     result.speed = math.abs(velocity)
     result.moveForwards = velocity >= 0
+    if unloader.dirX ~= nil and drivingAway(harvester, unloader, result.moveForwards, p) then
+        result.speed = math.min(result.speed, math.max(p("awaySpeed"), speed))
+    end
     return result
 end

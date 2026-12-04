@@ -6,7 +6,7 @@ License: GNU General Public License v3.0 or later, see LICENSE.
 Measures how fast the harvester fills its unloader: litres per second over the last `window` seconds,
 from samples of (time, cumulative harvested litres). With less data than the window: the average since
 the first sample. Pure logic, no engine calls; feeds harvester.fillRate of the UnloaderCoordinator.
-Behaviour: tests/test_fill_rate_estimator.lua, features/abfahrer_wechsel.feature.
+Behaviour: tests/test_fill_rate_estimator.lua, features/unloader_handover.feature.
 ]]
 
 FillRateEstimator = {}

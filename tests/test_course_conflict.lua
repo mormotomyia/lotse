@@ -4,7 +4,7 @@ how close the harvesters get and whether two of them meet head-on on neighbourin
 
 Model: time is measured in metres driven (speed 1). A course starts after course.startDelay metres, waits at its
 first waypoint before that and stays at its last waypoint when done. Between a turnStart and the next turnEnd the
-vehicle drives straight (the real turn manoeuvre is longer, see docs/feldkurs.md).
+vehicle drives straight (the real turn manoeuvre is longer, see docs/field-course.md).
 ]]
 local lu = require("luaunit")
 dofile(ROOT .. "/mod/FS25_Lotse/scripts/course/ConflictChecker.lua")

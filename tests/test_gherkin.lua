@@ -172,6 +172,18 @@ function TestGherkinRunner:testPendingScenarioIsNotRun()
     lu.assertEquals(res.status, "pending")
 end
 
+function TestGherkinRunner:testPendingTagMarksScenarioPending()
+    local r = Gherkin.newRegistry()
+    local reached = false
+    r:define("^run$", function()
+        reached = true
+    end)
+    local f = Gherkin.parse("Feature: F\n@pending\nScenario: S\nGiven run\n")
+    local res = Gherkin.runFeature(f, r).scenarios[1]
+    lu.assertEquals(res.status, "pending")
+    lu.assertFalse(reached)
+end
+
 function TestGherkinRunner:testEachScenarioGetsAFreshWorld()
     local r = Gherkin.newRegistry()
     r:define("^mark$", function(world)
@@ -195,7 +207,9 @@ function TestGherkinRunner:testSummaryAndReport()
     lu.assertEquals(summary.pending, 0)
     local text = table.concat(lines, "\n")
     lu.assertStrContains(text, "Coffee")
-    lu.assertStrContains(text, "[OK]     Table")
-    lu.assertStrContains(text, "[FEHLER] Make one")
+    lu.assertStrContains(text, "[OK]      Table")
+    lu.assertStrContains(text, "[FAILED]  Make one")
+    lu.assertStrContains(text, "Step: And it is hot")
     lu.assertStrContains(text, "too cold")
+    lu.assertStrContains(text, "Scenarios: 1 passed, 1 failed, 0 pending")
 end

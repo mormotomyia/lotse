@@ -374,3 +374,141 @@ function TestChopperEscort:testMidDistanceApproachIsLimitedByBraking()
     local r = ChopperEscort.compute(harvester({ speed = v }), unloaderAt(P.pipeLateral, P.alongOffset - behind))
     lu.assertAlmostEquals(r.speed - v, math.sqrt(2 * P.approachDeceleration * behind), 1e-9)
 end
+-- following the harvester's driven track (trail) ------------------------------
+dofile(ROOT .. "/mod/FS25_Lotse/scripts/harvest/HarvesterTrail.lua")
+
+--- row 1 along +z from z = 0 to 50, a 180 degree left turn with radius 4, then 5 m down row 2 (x = 8):
+--- the harvester is at (8, 45) facing -z, its left is -x, the pipe on the right (+x, the harvested side)
+local function turnedHarvester(overrides)
+    local trail = HarvesterTrail.new()
+    for z = 0, 50, 0.1 do trail:add(0, z) end
+    for a = 0, math.pi, 0.02 do trail:add(4 - 4 * math.cos(a), 50 + 4 * math.sin(a)) end
+    for z = 50, 45, -0.1 do trail:add(8, z) end
+    local h = { x = 8, z = 45, dirX = 0, dirZ = -1, speed = 10 / 3.6, turnRate = TURN_LEFT * 0.3,
+                pipeSide = "right", distanceToHeadland = 200, isTurning = true, trail = trail }
+    for k, v in pairs(overrides or {}) do h[k] = v end
+    return h, trail
+end
+
+local function assertOnTrail(trail, x, z)
+    local _, offset = trail:distanceBack(x, z)
+    lu.assertTrue(offset < 0.1, string.format("%.2f m neben der Spur", offset))
+end
+
+function TestChopperEscort:testInTheTurnTheTargetIsOnTheDrivenTrack()
+    local h, trail = turnedHarvester()
+    local r = ChopperEscort.compute(h, { x = 0, z = 40 })
+    lu.assertEquals(r.mode, "turn")
+    assertOnTrail(trail, r.targetX, r.targetZ)
+    lu.assertAlmostEquals(trail:distanceBack(r.targetX, r.targetZ), P.followDistance, 0.1)
+    lu.assertTrue(r.targetZ > 50, "Ziel liegt im Wendebogen")
+end
+
+function TestChopperEscort:testInTheTurnTheDistanceIsMeasuredAlongTheTrack()
+    -- the unloader is still on row 1 at z = 30, about 38 m back along the track but "ahead" of the turned harvester
+    local h = turnedHarvester()
+    local r = ChopperEscort.compute(h, { x = 0, z = 30 })
+    lu.assertTrue(r.speed > h.speed, "muss aufholen")
+    lu.assertTrue(r.moveForwards)
+end
+
+function TestChopperEscort:testInTheTurnTooCloseAlongTheTrackSlowsDown()
+    local h, trail = turnedHarvester()
+    local x, z = trail:pointBack(P.followDistance - 4)
+    local r = ChopperEscort.compute(h, { x = x, z = z })
+    lu.assertTrue(r.speed < h.speed)
+    lu.assertTrue(r.moveForwards)
+end
+
+function TestChopperEscort:testInTheTurnTheUnloaderSteersAlongTheTrackNotAcrossIt()
+    local h, trail = turnedHarvester()
+    local r = ChopperEscort.compute(h, { x = 0, z = 30 })
+    assertOnTrail(trail, r.aimX, r.aimZ)
+    local aimBack = trail:distanceBack(r.aimX, r.aimZ)
+    lu.assertAlmostEquals(aimBack, trail:distanceBack(0, 30) - P.trailLookahead, 0.1)
+end
+
+function TestChopperEscort:testBehindTheTargetIsOnTheDrivenTrack()
+    local h, trail = turnedHarvester({ isTurning = false, turnRate = 0, pipeSide = false,
+                                       freeLeft = false, freeRight = false })
+    local r = ChopperEscort.compute(h, { x = 0, z = 40 })
+    lu.assertEquals(r.mode, "behind")
+    assertOnTrail(trail, r.targetX, r.targetZ)
+    lu.assertAlmostEquals(trail:distanceBack(r.targetX, r.targetZ), -r.longitudinal, 0.1)
+end
+
+function TestChopperEscort:testFallingBackTheTargetIsOnTheDrivenTrack()
+    local h, trail = turnedHarvester({ isTurning = false, turnRate = TURN_RIGHT * 0.4 })
+    local r = ChopperEscort.compute(h, { x = 15, z = 47 })
+    lu.assertEquals(r.mode, "fallBack")
+    assertOnTrail(trail, r.targetX, r.targetZ)
+    lu.assertAlmostEquals(trail:distanceBack(r.targetX, r.targetZ), P.followDistance, 0.1)
+end
+
+function TestChopperEscort:testBesideTheUnloaderAimsAheadOfTheTarget()
+    local r = ChopperEscort.compute(harvester(), besideUnloader())
+    lu.assertAlmostEquals(r.aimX, r.targetX, 1e-9)
+    lu.assertAlmostEquals(r.aimZ, r.targetZ + P.aimLead, 1e-9)
+end
+
+function TestChopperEscort:testWithoutTrailTheTurnTargetIsBehindTheHarvester()
+    local r = ChopperEscort.compute(harvester({ isTurning = true, turnRate = TURN_LEFT * 0.3 }), unloaderAt(0, -12))
+    lu.assertEquals(r.mode, "turn")
+    lu.assertAlmostEquals(r.longitudinal, -P.followDistance, 1e-9)
+end
+
+-- the target is a pose: position and heading ---------------------------------------------------------
+
+function TestChopperEscort:testTheTargetHasTheHarvesterHeadingBesideIt()
+    local r = ChopperEscort.compute(harvester({ dirX = 1, dirZ = 0 }), { x = -2, z = -7 })
+    lu.assertAlmostEquals(r.targetDirX, 1, 1e-9)
+    lu.assertAlmostEquals(r.targetDirZ, 0, 1e-9)
+end
+
+function TestChopperEscort:testOnTheTrackTheTargetHasTheTrackHeading()
+    local h, trail = turnedHarvester()
+    local r = ChopperEscort.compute(h, { x = 0, z = 40 })
+    local _, _, dirX, dirZ = trail:pointBack(P.followDistance)
+    lu.assertAlmostEquals(r.targetDirX, dirX, 1e-9)
+    lu.assertAlmostEquals(r.targetDirZ, dirZ, 1e-9)
+end
+
+-- not running away from the chopper ------------------------------------------
+
+--- unloader 30 m too far behind in the chopper's lane, facing (unit vector) dirX, dirZ
+local function farBehindFacing(dirX, dirZ)
+    local u = unloaderAt(P.pipeLateral, P.alongOffset - 30)
+    u.dirX, u.dirZ = dirX, dirZ
+    return u
+end
+
+function TestChopperEscort:testFacingTheChopperCatchesUpFast()
+    local r = ChopperEscort.compute(harvester(), farBehindFacing(0, 1))
+    lu.assertTrue(r.speed > P.awaySpeed + 1)
+end
+
+function TestChopperEscort:testFacingAwayFromTheChopperNoCatchUpSpeed()
+    local r = ChopperEscort.compute(harvester({ speed = 2 }), farBehindFacing(0, -1))
+    lu.assertTrue(r.speed <= P.awaySpeed + 1e-9)
+end
+
+function TestChopperEscort:testFacingAwayButChopperFasterKeepsChopperSpeed()
+    local r = ChopperEscort.compute(harvester({ speed = 4 }), farBehindFacing(0, -1))
+    lu.assertTrue(r.speed >= 4 - 1e-9)
+    lu.assertTrue(r.speed <= math.max(P.awaySpeed, 4) + 1e-9)
+end
+
+function TestChopperEscort:testBesideAndSlightlyAheadIsNotDrivingAway()
+    local u = unloaderAt(P.pipeLateral, P.alongOffset + 3)
+    u.dirX, u.dirZ = 0, 1
+    local withDir = ChopperEscort.compute(harvester(), u)
+    local without = ChopperEscort.compute(harvester(), unloaderAt(P.pipeLateral, P.alongOffset + 3))
+    lu.assertAlmostEquals(withDir.speed, without.speed, 1e-9)
+end
+
+function TestChopperEscort:testFarAwayAndMovingSlightlyAwayNoCatchUpSpeed()
+    -- 60 m to the side, heading a little away from the chopper
+    local u = { x = -60, z = -10, dirX = -0.2, dirZ = math.sqrt(1 - 0.04) }
+    local r = ChopperEscort.compute(harvester({ speed = 2 }), u)
+    lu.assertTrue(r.speed <= P.awaySpeed + 1e-9)
+end

@@ -4,7 +4,7 @@ Copyright (C) 2026 fs25-ai-perf contributors
 License: GNU General Public License v3.0 or later, see LICENSE.
 
 Field course for 1 to 4 harvesters (combines or forage harvesters) on one field, in the format of
-docs/kursformat.md. Pure logic, no engine calls. Strategy and limits: docs/feldkurs.md.
+docs/course-format.md. Pure logic, no engine calls. Strategy and limits: docs/field-course.md.
 tests/test_course_field.lua and tests/test_course_multi.lua describe the behaviour.
 
 Strategy "lands":

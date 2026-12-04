@@ -1,85 +1,85 @@
 # fs25-ai-perf
 
-Ziel: herausfinden, warum AutoDrive und Courseplay in FS25 langsam sind bzw. FPS kosten, und es danach
-besser machen (Fix, Fork oder eigener Mod - entscheiden wir nach der Messung).
+Goal: find out why AutoDrive and Courseplay are slow in FS25 or cost FPS, and then do better
+(fix, fork or our own mod - we decide after measuring).
 
-Stand: **Messphase**. Befunde aus dem Code stehen in [docs/befunde.md](docs/befunde.md).
+Status: **measurement phase**. Findings from the code are in [docs/findings.md](docs/findings.md).
 
-Lizenz: **GPL-3.0-or-later** (siehe [LICENSE](LICENSE)). Übernommener Code aus Courseplay (GPL-3.0) und
-AutoDrive (MIT) behält seinen Copyright-Hinweis. `tests/lib/luaunit.lua` steht unter BSD-Lizenz.
+License: **GPL-3.0-or-later** (see [LICENSE](LICENSE)). Code taken from Courseplay (GPL-3.0) and
+AutoDrive (MIT) keeps its copyright notice. `tests/lib/luaunit.lua` is under the BSD license.
 
-## Inhalt
+## Contents
 
-| Pfad | Was |
+| Path | What |
 |---|---|
-| `probe/FS25_PerfProbe/` | Mess-Mod. Misst AutoDrive- und Courseplay-Funktionen im laufenden Spiel, ändert kein Verhalten. |
-| `tools/build.ps1` | Packt den Mess-Mod nach `dist/FS25_PerfProbe.zip`, mit `-Install` direkt in den Mod-Ordner. |
-| `tools/analyze.ps1` | Wertet die `[PerfProbe]`-Zeilen aus der `log.txt` aus. |
-| `docs/befunde.md` | Was im Code von AutoDrive 3.0.1.4 / Courseplay 8.1.0.3 auffällt. |
-| `docs/architektur.md` | Bauplan für den neuen Mod. |
-| `tests/` | Lua- und PowerShell-Tests, Nachbildung der Spiel-Funktionen, Testdaten. |
-| `tools/test.ps1` | Führt alle Tests aus. |
+| `probe/FS25_PerfProbe/` | Measurement mod. Measures AutoDrive and Courseplay functions in the running game, changes no behaviour. |
+| `tools/build.ps1` | Packs the measurement mod into `dist/FS25_PerfProbe.zip`, with `-Install` directly into the mod folder. |
+| `tools/analyze.ps1` | Evaluates the `[PerfProbe]` lines from `log.txt`. |
+| `docs/findings.md` | What stands out in the code of AutoDrive 3.0.1.4 / Courseplay 8.1.0.3. |
+| `docs/architecture.md` | Blueprint for the new mod. |
+| `tests/` | Lua and PowerShell tests, replicas of the game functions, test data. |
+| `tools/test.ps1` | Runs all tests. |
 
 ## Tests
 
-Hier wird test-driven gearbeitet: kein Code ohne Tests.
+Work here is test-driven: no code without tests.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\tools\test.ps1
 ```
 
-- **Lua-Tests** (`tests/test_*.lua`) laufen mit LuaJIT, das sich wie das Lua 5.1 in FS25 verhält (`winget install DEVCOM.LuaJIT`).
-  Die Spiel-Funktionen (Zeitgeber, Konsole, Textausgabe usw.) bildet `tests/mocks/engine.lua` nach.
-  Die Zeit läuft dort nur, wenn ein Test sie weiterstellt, deshalb sind Zeitmessungen exakt prüfbar.
-- **PowerShell-Tests** (`tests/*.Tests.ps1`) laufen mit dem in Windows enthaltenen Pester 3.4.
-- Test-Runner: `tests/lib/luaunit.lua` (luaunit 3.3, BSD-Lizenz, Philippe Fremy), übernommen aus Courseplay.
+- **Lua tests** (`tests/test_*.lua`) run with LuaJIT, which behaves like the Lua 5.1 in FS25 (`winget install DEVCOM.LuaJIT`).
+  `tests/mocks/engine.lua` replicates the game functions (timers, console, text output, etc.).
+  Time there only advances when a test advances it, so time measurements can be checked exactly.
+- **PowerShell tests** (`tests/*.Tests.ps1`) run with Pester 3.4, which ships with Windows.
+- Test runner: `tests/lib/luaunit.lua` (luaunit 3.3, BSD license, Philippe Fremy), taken from Courseplay.
 
-## Messen
+## Measuring
 
-Die Skripte werden mit `-ExecutionPolicy Bypass` aufgerufen. Das erlaubt nur diesem einen Aufruf, ein Skript
-auszuführen, und ändert keine Systemeinstellung. Ein direktes `.\tools\build.ps1` scheitert, wenn
-Windows Skripte blockiert (Standard).
+The scripts are called with `-ExecutionPolicy Bypass`. This allows only this one call to run a script
+and changes no system setting. A direct `.\tools\build.ps1` fails if
+Windows blocks scripts (default).
 
-1. Mod bauen und installieren (im Repo-Ordner):
+1. Build and install the mod (in the repo folder):
    ```powershell
    powershell -ExecutionPolicy Bypass -File .\tools\build.ps1 -Install
    ```
-2. Entwicklerkonsole aktivieren (für die `pp*`-Befehle): in
-   `Documents\My Games\FarmingSimulator2025\game.xml` unter `<development>` `<controls>true</controls>` setzen.
-   Die Konsole öffnet sich dann mit der Taste `^` (deutsche Tastatur).
-   Ohne Konsole misst der Mod trotzdem, nur alles unter dem Namen `default`.
-3. Im Spiel `FS25_PerfProbe` zusammen mit AutoDrive und Courseplay im Spielstand aktivieren.
-   Oben in der Bildmitte erscheint eine gelbe Anzeige (FPS, ms pro Frame für AutoDrive und Courseplay).
-4. Jedes Szenario mit `ppTag <name>` starten, z. B. `ppTag ad_3fahrzeuge`, dann 2-3 Minuten spielen.
-5. Spiel beenden (oder `ppReport`), dann auswerten:
+2. Enable the developer console (for the `pp*` commands): in
+   `Documents\My Games\FarmingSimulator2025\game.xml`, under `<development>`, set `<controls>true</controls>`.
+   The console then opens with the `^` key (German keyboard).
+   Without the console the mod still measures, but everything goes under the name `default`.
+3. In the game, enable `FS25_PerfProbe` together with AutoDrive and Courseplay in the savegame.
+   A yellow display appears at the top centre of the screen (FPS, ms per frame for AutoDrive and Courseplay).
+4. Start each scenario with `ppTag <name>`, e.g. `ppTag ad_3fahrzeuge`, then play for 2-3 minutes.
+5. Quit the game (or run `ppReport`), then evaluate:
    ```powershell
    powershell -ExecutionPolicy Bypass -File .\tools\analyze.ps1 -OutFile results\lauf1.md
    ```
 
-### Testszenarien
+### Test scenarios
 
-Immer derselbe Spielstand, gleiche Kameraposition, Grafik-Einstellungen nicht ändern.
+Always the same savegame, the same camera position, do not change the graphics settings.
 
-| Tag | Was |
+| Tag | What |
 |---|---|
-| `leer` | Kein Fahrzeug fährt. Grundlast der Mods. |
-| `ad_fahrt_1` / `ad_fahrt_3` | 1 bzw. 3 AutoDrive-Fahrzeuge zu einem weit entfernten Ziel schicken. |
-| `ad_abfahrer_2` | 2 AutoDrive-Abfahrer an einem Drescher (Wegsuche zum Drescher). |
-| `cp_feld_1` / `cp_feld_3` | 1 bzw. 3 Courseplay-Feldarbeiter mit vielen Wenden. |
-| `cp_abfahrer_2` | Courseplay-Drescher mit 2 Courseplay-Abfahrern. |
-| `mix` | Typische eigene Situation mit beiden Mods. |
+| `leer` | No vehicle drives. Base load of the mods. |
+| `ad_fahrt_1` / `ad_fahrt_3` | Send 1 or 3 AutoDrive vehicles to a distant destination. |
+| `ad_abfahrer_2` | 2 AutoDrive unloaders at a combine (path finding to the combine). |
+| `cp_feld_1` / `cp_feld_3` | 1 or 3 Courseplay field workers with many turns. |
+| `cp_abfahrer_2` | Courseplay combine with 2 Courseplay unloaders. |
+| `mix` | A typical situation of your own with both mods. |
 
-### Konsolenbefehle
+### Console commands
 
-| Befehl | Wirkung |
+| Command | Effect |
 |---|---|
-| `ppTag <name>` | Neues Mess-Segment beginnen. |
-| `ppReport` | Summen pro Funktion jetzt in die log.txt schreiben. |
-| `ppHud` | Anzeige ein/aus. |
-| `ppDetail` | Zusätzlich innere Funktionen messen (Kollisionsprüfung pro Knoten usw.). Kostet selbst Zeit, nur gezielt verwenden. |
-| `ppSpike <ms>` | Ab welcher Frame-Zeit ein Ruckler einzeln protokolliert wird (Standard 50). |
-| `ppEnable` | Messung aus/ein. |
+| `ppTag <name>` | Start a new measurement segment. |
+| `ppReport` | Write the totals per function to log.txt now. |
+| `ppHud` | Display on/off. |
+| `ppDetail` | Also measure inner functions (collision check per node, etc.). Costs time itself, use only when needed. |
+| `ppSpike <ms>` | Frame time from which a stutter is logged individually (default 50). |
+| `ppEnable` | Measurement off/on. |
 
-### Entfernen
+### Removing
 
-`FS25_PerfProbe.zip` aus dem Mod-Ordner löschen bzw. im Spielstand deaktivieren.
+Delete `FS25_PerfProbe.zip` from the mod folder, or disable it in the savegame.

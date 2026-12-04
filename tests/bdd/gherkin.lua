@@ -3,7 +3,8 @@ Minimal Gherkin runner for Lua 5.1 / LuaJIT (test infrastructure, not part of th
 
 Supports: Feature/Funktionalität, Background/Grundlage, Scenario/Szenario/Beispiel,
 Scenario Outline/Szenariogrundriss + Examples/Beispiele, Given/When/Then/And/But and the German
-Angenommen/Gegeben sei/Wenn/Dann/Und/Aber, tags (@offen = pending, not run), data tables, # comments.
+Angenommen/Gegeben sei/Wenn/Dann/Und/Aber, tags (@pending = not run yet; the old German @offen is still
+accepted), data tables, # comments. The features in features/ are written in English.
 Step definitions are Lua patterns; captures and an optional data table are passed to the step function.
 ]]
 
@@ -203,7 +204,7 @@ end
 
 local function runScenario(feature, scenario, registry)
     local result = { name = scenario.name, line = scenario.line }
-    if hasTag(scenario, "@offen") then
+    if hasTag(scenario, "@pending") or hasTag(scenario, "@offen") then
         result.status = "pending"
         return result
     end
@@ -251,7 +252,7 @@ function Gherkin.runFeature(feature, registry)
     return results
 end
 
-local LABEL = { passed = "[OK]    ", failed = "[FEHLER]", undefined = "[FEHLT] ", pending = "[OFFEN] " }
+local LABEL = { passed = "[OK]     ", failed = "[FAILED] ", undefined = "[MISSING]", pending = "[PENDING]" }
 
 --- print results; returns { passed, failed, pending }
 function Gherkin.report(featureResults, out)
@@ -268,13 +269,13 @@ function Gherkin.report(featureResults, out)
                 summary.pending = summary.pending + 1
             else
                 summary.failed = summary.failed + 1
-                out("           Schritt: " .. s.failedStep)
-                out("           " .. s.message)
+                out("            Step: " .. s.failedStep)
+                out("            " .. s.message)
             end
         end
     end
     out("")
-    out(string.format("Szenarien: %d bestanden, %d fehlgeschlagen, %d offen",
+    out(string.format("Scenarios: %d passed, %d failed, %d pending",
             summary.passed, summary.failed, summary.pending))
     return summary
 end

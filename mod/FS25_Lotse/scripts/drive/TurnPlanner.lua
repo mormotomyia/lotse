@@ -12,6 +12,17 @@ at runtime, from the vehicle's turning radius. Forward only, built from Dubins c
   * dubins  anything else the shortest Dubins path produced (e.g. a corner, not a row change)
 The turn ends exactly on the turnEnd pose, i.e. aligned with the next row.
 
+Headland corners (turnStart and turnEnd at the corner point, TurnPlanner.planCorner):
+  * threePoint  a sharp corner (heading change at least cornerMinReverseAngle): forwards straight on past the
+                corner until the header has cut the whole corner of the swath, then reverse (straight, then an
+                arc at the turning radius) onto the next side's line, facing along it. The manoeuvre ends there,
+                radius * tan(angle / 2) before the corner; the vehicle then drives forwards into the next side.
+                The heading only turns by the corner angle, there is no loop.
+  * follow      a gentle bend: no manoeuvre, the path simply goes on along the next side (pure pursuit rounds
+                the bend).
+Turn points carry `forward` (false on the reverse leg); yaw is the vehicle's heading (on the reverse leg it
+points against the driving direction), curvature the steered curvature (1/m, + = steering left).
+
 Poses are world poses {x, z, yaw}, yaw = atan2(dirX, dirZ) (GIANTS: facing +z has its left at +x,
 yaw grows when turning left). Dubins works in a frame with X = z, Y = x, t = yaw, where "L" is left.
 Pure logic, no engine calls. Tests: tests/test_drive_turn_planner.lua.
@@ -22,6 +33,8 @@ TurnPlanner = {}
 TurnPlanner.DEFAULTS = {
     step = 0.5,         -- m between turn points
     exitStraight = 0,   -- m driven straight on the next row's line before turnEnd, to settle the steering
+    cornerMinReverseAngle = math.rad(45),   -- corners with at least this heading change get a 3-point turn
+    cornerOvershoot = 0.5,  -- m driven further past the corner than the header needs (it stops a bit short)
 }
 
 
@@ -84,4 +97,78 @@ function TurnPlanner.plan(startPose, endPose, radius, params)
         depth = depth,
         points = points,
     }
+end
+
+--- unit vector to the left of heading yaw (GIANTS: facing +z has its left at +x)
+local function leftOf(yaw)
+    return math.cos(yaw), -math.sin(yaw)
+end
+
+--- Manoeuvre for a headland corner: turnStart and turnEnd at the corner point, only the heading changes.
+---@param startPose table {x, z, yaw} the corner, heading of the side it arrives on (turnStart)
+---@param endPose table {x, z, yaw} the corner, heading of the next side (turnEnd); its position is not used
+---@param radius number turning radius in m
+---@param params table|nil step, workingWidth (m, 0 if nil), minReverseAngle (rad), overshoot (m)
+---@return table|nil {type ("threePoint" | "follow"), reverses, direction, length, depth (m driven past the
+---        corner), cuspIndex (last forward point, threePoint only), endPose {x, z, yaw} (where the manoeuvre
+---        ends), points = {{x, z, yaw, curvature, forward}}}
+function TurnPlanner.planCorner(startPose, endPose, radius, params)
+    params = params or {}
+    local d = TurnPlanner.DEFAULTS
+    local step = params.step or d.step
+    local halfWidth = (params.workingWidth or 0) / 2
+    local minReverseAngle = params.minReverseAngle or d.cornerMinReverseAngle
+    local overshoot = params.overshoot or d.cornerOvershoot
+    if radius == nil or radius <= 0 then
+        return nil
+    end
+    local yawIn, yawOut = startPose.yaw, endPose.yaw
+    local angle = normalizeAngle(yawOut - yawIn)
+    local sign = angle >= 0 and 1 or -1
+    local vx, vz = startPose.x, startPose.z
+    local turn = { direction = sign > 0 and "left" or "right", points = {} }
+    if math.abs(angle) < minReverseAngle then
+        turn.type, turn.reverses, turn.length, turn.depth = "follow", false, 0, 0
+        turn.points[1] = { x = vx, z = vz, yaw = normalizeAngle(yawIn), curvature = 0, forward = true }
+        turn.endPose = { x = vx, z = vz, yaw = yawOut }
+        return turn
+    end
+    local pts = turn.points
+    local half = math.tan(math.abs(angle) / 2)
+    -- the corner of the swath (outer edges of both sides) is halfWidth * half past the corner; the reverse arc
+    -- needs radius * half to end on the next side's line
+    local forwardLength = math.max(radius, halfWidth) * half + overshoot
+    local straightBack = forwardLength - radius * half
+    local dx, dz = math.sin(yawIn), math.cos(yawIn)
+    local n = math.max(1, math.ceil(forwardLength / step - 1e-9))
+    for i = 0, n do
+        local s = forwardLength * i / n
+        table.insert(pts, { x = vx + dx * s, z = vz + dz * s, yaw = normalizeAngle(yawIn), curvature = 0,
+                            forward = true })
+    end
+    turn.cuspIndex = #pts
+    -- reverse: straight back, then the arc. Its centre is on the side away from the turn.
+    local ax, az = vx + dx * (forwardLength - straightBack), vz + dz * (forwardLength - straightBack)
+    local m = math.ceil(straightBack / step - 1e-9)
+    for i = 1, m do
+        local s = forwardLength - straightBack * i / m
+        table.insert(pts, { x = vx + dx * s, z = vz + dz * s, yaw = normalizeAngle(yawIn), curvature = 0,
+                            forward = false })
+    end
+    local lx, lz = leftOf(yawIn)
+    local cx, cz = ax - sign * radius * lx, az - sign * radius * lz
+    local k = math.max(1, math.ceil(radius * math.abs(angle) / step - 1e-9))
+    for i = 1, k do
+        local yaw = yawIn + angle * i / k
+        local ox, oz = leftOf(yaw)
+        -- reversing while the heading turns toward the next side means steering the other way
+        table.insert(pts, { x = cx + sign * radius * ox, z = cz + sign * radius * oz, yaw = normalizeAngle(yaw),
+                            curvature = -sign / radius, forward = false })
+    end
+    local last = pts[#pts]
+    turn.type, turn.reverses = "threePoint", true
+    turn.depth = forwardLength
+    turn.length = forwardLength + straightBack + radius * math.abs(angle)
+    turn.endPose = { x = last.x, z = last.z, yaw = yawOut }
+    return turn
 end

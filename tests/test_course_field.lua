@@ -1,6 +1,6 @@
 --[[
 FieldCourse (scripts/course/FieldCourse.lua): field course for 1 to 4 harvesters, in the format of
-docs/kursformat.md. This file covers the shape of a single course; test_course_multi.lua covers several
+docs/course-format.md. This file covers the shape of a single course; test_course_multi.lua covers several
 harvesters on one field.
 
 Conventions (GIANTS): a vehicle facing +z has its left side at +x.

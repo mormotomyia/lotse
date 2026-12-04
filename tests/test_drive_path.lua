@@ -145,6 +145,170 @@ function TestDrivePath:testNextTurnStart()
     lu.assertNil(DrivePath.nextTurnStartS(path, path.turns[1].startIndex))   -- no further turn
 end
 
+-- turn kinds and turn data ------------------------------------------------------
+
+local function turnPose(x, z, yawDeg)
+    return { x = x, z = z, yaw = math.rad(yawDeg) }
+end
+
+--- headland corner: along +z to (0, 40), turnStart and turnEnd both there, then along +x (a left corner)
+local function cornerCourse()
+    local wps = {}
+    for z = 0, 40, 5 do
+        table.insert(wps, { x = 0, z = z, section = "headland", headlandIndex = 1, harvestedSide = "right" })
+    end
+    wps[#wps].turnStart = true
+    for x = 0, 40, 5 do
+        table.insert(wps, { x = x, z = 40, section = "headland", headlandIndex = 1, turnEnd = x == 0 or nil })
+    end
+    return { vehicleIndex = 1, nVehicles = 1, workingWidth = 9, strategy = "single", waypoints = wps }
+end
+
+function TestDrivePath:testRowChangeIsAHalfTurnToAnOffsetLine()
+    lu.assertEquals(DrivePath.turnKind(turnPose(0, 20, 0), turnPose(14, 20, 180)), "rowChange")
+    lu.assertEquals(DrivePath.turnKind(turnPose(0, 20, 0), turnPose(-4, 20, -180)), "rowChange")   -- close row
+    lu.assertEquals(DrivePath.turnKind(turnPose(0, 20, 0), turnPose(9, 24, 165)), "rowChange")     -- not quite parallel
+end
+
+function TestDrivePath:testCornerIsAHeadingChangeOnTheSpot()
+    lu.assertEquals(DrivePath.turnKind(turnPose(0, 40, 0), turnPose(0, 40, 90)), "corner")
+    lu.assertEquals(DrivePath.turnKind(turnPose(0, 40, 0), turnPose(0.3, 40, -120)), "corner")
+end
+
+function TestDrivePath:testOtherTurns()
+    -- headland end into the first row: 90 degrees, but the end is somewhere else
+    lu.assertEquals(DrivePath.turnKind(turnPose(0, 40, 0), turnPose(20, 60, 90)), "other")
+    -- a hairpin on the spot is no corner, and no row change either
+    lu.assertEquals(DrivePath.turnKind(turnPose(0, 40, 0), turnPose(0, 40, 170)), "other")
+    -- half turn back onto the same line
+    lu.assertEquals(DrivePath.turnKind(turnPose(0, 40, 0), turnPose(0, 30, 180)), "other")
+end
+
+function TestDrivePath:testTurnKnowsItsKindPosesAndDistances()
+    local path = DrivePath.build(SimCourses.twoRows(20, 14, "left"), R)
+    local turn = path.turns[1]
+    lu.assertEquals(turn.kind, "rowChange")
+    lu.assertEquals(turn.courseStartIndex, 5)
+    lu.assertEquals(turn.courseEndIndex, 6)
+    lu.assertAlmostEquals(turn.startPose.x, 0, 1e-9)
+    lu.assertAlmostEquals(turn.startPose.z, 20, 1e-9)
+    lu.assertAlmostEquals(turn.startPose.yaw, 0, 1e-9)
+    lu.assertAlmostEquals(turn.endPose.x, 14, 1e-9)
+    lu.assertAlmostEquals(turn.endPose.z, 20, 1e-9)
+    lu.assertAlmostEquals(angleDiff(turn.endPose.yaw, math.pi), 0, 1e-9)
+    lu.assertAlmostEquals(turn.startS, 20, 1e-9)
+    lu.assertAlmostEquals(turn.startS, path.points[turn.startIndex].s, 1e-9)
+    lu.assertAlmostEquals(turn.endS, path.points[turn.endIndex].s, 1e-9)
+end
+
+--- a bend of `deg` degrees to the left at (0, 40) with turnStart and turnEnd there, sides 40 m long
+local function bendCourse(deg)
+    local wps = {}
+    for z = 0, 40, 5 do
+        table.insert(wps, { x = 0, z = z, section = "headland", headlandIndex = 1, harvestedSide = "right" })
+    end
+    wps[#wps].turnStart = true
+    local yaw = math.rad(deg)
+    for d = 0, 40, 5 do
+        table.insert(wps, { x = d * math.sin(yaw), z = 40 + d * math.cos(yaw), section = "headland",
+                            headlandIndex = 1, turnEnd = d == 0 or nil })
+    end
+    return { vehicleIndex = 1, nVehicles = 1, workingWidth = 9, strategy = "single", waypoints = wps }
+end
+
+function TestDrivePath:testHeadlandCornerIsAThreePointTurn()
+    local path = DrivePath.build(cornerCourse(), R)
+    lu.assertEquals(#path.turns, 1)
+    local turn = path.turns[1]
+    lu.assertEquals(turn.kind, "corner")
+    lu.assertEquals(turn.type, "threePoint")
+    lu.assertTrue(turn.reverses)
+    lu.assertAlmostEquals(turn.startPose.x, 0, 1e-9)
+    lu.assertAlmostEquals(turn.startPose.z, 40, 1e-9)
+    lu.assertAlmostEquals(turn.startPose.yaw, 0, 1e-9)
+    -- the manoeuvre ends on the next side's line (z = 40), R before the corner, facing along it
+    lu.assertAlmostEquals(turn.endPose.x, -R, 1e-6)
+    lu.assertAlmostEquals(turn.endPose.z, 40, 1e-6)
+    lu.assertAlmostEquals(turn.endPose.yaw, math.pi / 2, 1e-9)
+    local last = path.points[turn.endIndex]
+    lu.assertAlmostEquals(last.x, -R, 1e-6)
+    lu.assertAlmostEquals(last.z, 40, 1e-6)
+    lu.assertFalse(last.inTurn)
+    -- then forwards along the next side through the corner point (the turnEnd waypoint)
+    local after = path.points[turn.endIndex + 1]
+    lu.assertAlmostEquals(after.x, 0, 1e-9)
+    lu.assertAlmostEquals(after.z, 40, 1e-9)
+    lu.assertTrue(after.turnEnd)
+    lu.assertEquals(turn.courseEndIndex, 10)
+end
+
+function TestDrivePath:testCornerPointsKnowTheirDrivingDirection()
+    local path = DrivePath.build(cornerCourse(), R)
+    local turn = path.turns[1]
+    local pts = path.points
+    lu.assertTrue(turn.cuspIndex > turn.startIndex and turn.cuspIndex < turn.endIndex)
+    lu.assertAlmostEquals(turn.cuspS, pts[turn.cuspIndex].s, 1e-9)
+    for i = 1, turn.cuspIndex do
+        lu.assertTrue(pts[i].forward)
+    end
+    for i = turn.cuspIndex + 1, turn.endIndex do
+        lu.assertFalse(pts[i].forward)
+        lu.assertTrue(i == turn.endIndex or pts[i].inTurn)
+    end
+    for i = turn.endIndex + 1, #pts do
+        lu.assertTrue(pts[i].forward)
+    end
+    -- the cusp is R + overshoot past the corner (9 m header: R > 4.5)
+    lu.assertAlmostEquals(pts[turn.cuspIndex].z, 40 + R + TurnPlanner.DEFAULTS.cornerOvershoot, 1e-6)
+end
+
+function TestDrivePath:testYawIsTheVehicleHeadingAlsoWhenReversing()
+    local path = DrivePath.build(cornerCourse(), R)
+    local turn = path.turns[1]
+    local pts = path.points
+    lu.assertAlmostEquals(pts[turn.cuspIndex].yaw, 0, 1e-6)          -- facing +z at the cusp
+    lu.assertAlmostEquals(pts[turn.cuspIndex + 1].yaw, 0, 0.06)      -- and still while backing out (chord)
+    lu.assertAlmostEquals(angleDiff(pts[turn.endIndex].yaw, math.pi / 2), 0, 1e-6)
+    -- backing into a left corner steers right: negative curvature on the arc
+    local mid = pts[math.floor((turn.cuspIndex + turn.endIndex) / 2) + 1]
+    lu.assertAlmostEquals(mid.curvature, -1 / R, 0.02)
+    lu.assertAlmostEquals(pts[turn.cuspIndex].curvature, 0, 1e-6)
+end
+
+function TestDrivePath:testRowChangesStayForwardOnly()
+    local path = DrivePath.build(SimCourses.twoRows(20, 6, "left"), R)
+    lu.assertFalse(path.turns[1].reverses)
+    lu.assertNil(path.turns[1].cuspIndex)
+    for _, p in ipairs(path.points) do
+        lu.assertTrue(p.forward)
+    end
+end
+
+function TestDrivePath:testGentleBendIsFollowedWithoutAManoeuvre()
+    local course = bendCourse(30)
+    local path = DrivePath.build(course, R)
+    lu.assertEquals(#path.turns, 1)
+    local turn = path.turns[1]
+    lu.assertEquals(turn.kind, "corner")
+    lu.assertEquals(turn.type, "follow")
+    lu.assertFalse(turn.reverses)
+    lu.assertEquals(turn.startIndex, turn.endIndex)
+    lu.assertEquals(#path.points, #course.waypoints - 1)          -- the corner point is there once
+    for _, p in ipairs(path.points) do
+        lu.assertTrue(p.forward)
+        lu.assertFalse(p.inTurn)
+    end
+    lu.assertAlmostEquals(path.points[turn.startIndex].z, 40, 1e-9)
+    lu.assertAlmostEquals(turn.endPose.yaw, math.rad(30), 1e-9)
+end
+
+function TestDrivePath:testCornerParametersArePassedOn()
+    local path = DrivePath.build(bendCourse(30), R, { cornerMinReverseAngle = math.rad(20), cornerOvershoot = 0 })
+    local turn = path.turns[1]
+    lu.assertTrue(turn.reverses)
+    lu.assertAlmostEquals(path.turns[1].depth, R * math.tan(math.rad(15)), 1e-6)
+end
+
 -- progress tracking -------------------------------------------------------------
 
 function TestDrivePath:testClosestPointOnASegment()

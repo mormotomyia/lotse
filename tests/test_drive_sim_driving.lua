@@ -7,6 +7,7 @@ local lu = require("luaunit")
 dofile(ROOT .. "/mod/FS25_Lotse/scripts/drive/Dubins.lua")
 dofile(ROOT .. "/mod/FS25_Lotse/scripts/drive/TurnPlanner.lua")
 dofile(ROOT .. "/mod/FS25_Lotse/scripts/drive/DrivePath.lua")
+dofile(ROOT .. "/mod/FS25_Lotse/scripts/drive/PathFollower.lua")
 dofile(ROOT .. "/mod/FS25_Lotse/scripts/drive/HarvesterDriver.lua")
 dofile(ROOT .. "/mod/FS25_Lotse/scripts/harvest/ChopperEscort.lua")
 dofile(ROOT .. "/tests/sim/Vehicle.lua")
@@ -190,6 +191,103 @@ function TestDriveSimDriving:testHarvestsAFieldOfFourRows()
     lu.assertAlmostEquals(vehicle.z, 0, 0.5)        -- row 4 runs back down to z = 0
 end
 
+-- headland corners ----------------------------------------------------------------------------------
+
+--- headland 40 m along +z to the corner (0, 40), then 40 m with heading yawOutDeg (90 = +x, a left corner);
+--- turnStart and turnEnd at the corner, header 9 m
+local function cornerCourse(yawOutDeg)
+    local wps = {}
+    for z = 0, 40, 5 do
+        table.insert(wps, { x = 0, z = z, section = "headland", headlandIndex = 1, harvestedSide = "right" })
+    end
+    wps[#wps].turnStart = true
+    local yaw = math.rad(yawOutDeg)
+    for d = 0, 40, 5 do
+        table.insert(wps, { x = d * math.sin(yaw), z = 40 + d * math.cos(yaw), section = "headland",
+                            headlandIndex = 1, harvestedSide = "right", turnEnd = d == 0 or nil })
+    end
+    return { vehicleIndex = 1, nVehicles = 1, workingWidth = 9, strategy = "single", waypoints = wps }
+end
+
+--- drive the corner course and measure: driving directions in order ("FRF"), how far past the corner,
+--- heading change, reverse speed, distance from the next side's line 10 m after the corner
+local function driveCorner(yawOutDeg)
+    local driver, vehicle = newDriver(cornerCourse(yawOutDeg)), newVehicle()
+    local yaw = math.rad(yawOutDeg)
+    local outX, outZ = math.sin(yaw), math.cos(yaw)
+    local r = { legs = "", pastCorner = -math.huge, headingChange = 0, maxReverseSpeed = 0, maxLateralAfter = 0,
+                reversingStates = 0, workingWhileReversing = false, notTurningWhileReversing = false }
+    local lastYaw
+    r.result = DriveSim.run(driver, vehicle, {
+        onStep = function(_, pose, cmd, state)
+            if vehicle.speed > 0.01 or vehicle.speed < -0.01 then
+                local leg = vehicle.speed > 0 and "F" or "R"
+                if r.legs:sub(-1) ~= leg then
+                    r.legs = r.legs .. leg
+                end
+            end
+            if vehicle.speed < 0 then
+                r.maxReverseSpeed = math.max(r.maxReverseSpeed, -vehicle.speed)
+            end
+            if state.isReversing then
+                r.reversingStates = r.reversingStates + 1
+                lu.assertFalse(cmd.moveForwards)
+                r.workingWhileReversing = r.workingWhileReversing or state.isWorking
+                r.notTurningWhileReversing = r.notTurningWhileReversing or not state.isTurning
+            end
+            r.pastCorner = math.max(r.pastCorner, pose.z - 40)
+            if lastYaw then
+                r.headingChange = r.headingChange + math.abs(angleDiff(pose.yaw, lastYaw))
+            end
+            lastYaw = pose.yaw
+            -- 10 m and more along the next side, after the corner
+            r.passedCorner = r.passedCorner or pose.z > 40
+            local along = pose.x * outX + (pose.z - 40) * outZ
+            if r.passedCorner and along > 10 and not state.isTurning then
+                r.maxLateralAfter = math.max(r.maxLateralAfter, math.abs(pose.x * outZ - (pose.z - 40) * outX))
+            end
+        end,
+    })
+    r.vehicle, r.driver = vehicle, driver
+    return r
+end
+
+local function assertGoodThreePointTurn(r, angle)
+    lu.assertTrue(r.result.finished)
+    lu.assertEquals(r.legs, "FRF")
+    lu.assertTrue(r.reversingStates > 10)
+    lu.assertFalse(r.workingWhileReversing)
+    lu.assertFalse(r.notTurningWhileReversing)
+    -- the swath corner (4.5 m * tan(angle / 2) past the corner) is reached by the vehicle
+    lu.assertTrue(r.pastCorner >= 4.5 * math.tan(math.rad(angle) / 2), "past the corner " .. r.pastCorner)
+    lu.assertTrue(r.maxReverseSpeed <= TURN_SPEED + 1e-6, "reverse speed " .. r.maxReverseSpeed)
+    lu.assertTrue(r.maxReverseSpeed > 0.3)
+    lu.assertTrue(r.headingChange <= math.rad(angle + 30), "heading changed by " .. math.deg(r.headingChange))
+    lu.assertTrue(r.maxLateralAfter < 0.5, "lateral error on the next side " .. r.maxLateralAfter)
+    lu.assertTrue(r.vehicle.maxRequestedSteering <= r.vehicle.maxSteeringAngle + 1e-9,
+                  "requested steering " .. math.deg(r.vehicle.maxRequestedSteering))
+end
+
+function TestDriveSimDriving:testLeftCornerIsAThreePointTurn()
+    assertGoodThreePointTurn(driveCorner(90), 90)
+end
+
+function TestDriveSimDriving:testRightCornerIsAThreePointTurn()
+    assertGoodThreePointTurn(driveCorner(-90), 90)
+end
+
+function TestDriveSimDriving:testObtuseCornerIsAThreePointTurn()
+    assertGoodThreePointTurn(driveCorner(120), 120)
+end
+
+function TestDriveSimDriving:testGentleBendIsDrivenForwards()
+    local r = driveCorner(30)
+    lu.assertTrue(r.result.finished)
+    lu.assertEquals(r.legs, "F")
+    lu.assertEquals(r.reversingStates, 0)
+    lu.assertTrue(r.maxLateralAfter < 0.5, "lateral error on the next side " .. r.maxLateralAfter)
+end
+
 -- harvester state during the run ----------------------------------------------------------------
 
 function TestDriveSimDriving:testTurnRateSignAndPipeSideThroughATurn()
@@ -226,6 +324,33 @@ function TestDriveSimDriving:testDistanceToHeadlandCountsDown()
         end,
     })
     lu.assertTrue(checked > 100)
+end
+
+function TestDriveSimDriving:testTurnAheadThroughATurn()
+    local driver, vehicle = newDriver(SimCourses.twoRows(60, 14, "left")), newVehicle()
+    local lastDistance, lastTurnDistance, turning, after = math.huge, 0, 0, 0
+    DriveSim.run(driver, vehicle, {
+        onStep = function(_, _, _, state)
+            if state.isTurning then
+                lu.assertEquals(state.nextTurn.kind, "rowChange")
+                lu.assertTrue(state.turnDistance >= lastTurnDistance - 1e-9)
+                lu.assertAlmostEquals(state.nextTurn.distanceToStart, -state.turnDistance, 1e-9)
+                lastTurnDistance = state.turnDistance
+                turning = turning + 1
+            elseif turning == 0 then
+                lu.assertTrue(state.nextTurn.distanceToStart <= lastDistance + 1e-9)
+                lu.assertEquals(state.turnDistance, 0)
+                lastDistance = state.nextTurn.distanceToStart
+            else
+                lu.assertNil(state.nextTurn)
+                lu.assertEquals(state.turnDistance, 0)
+                after = after + 1
+            end
+        end,
+    })
+    lu.assertTrue(turning > 50)
+    lu.assertTrue(after > 50)
+    lu.assertAlmostEquals(lastTurnDistance, driver:getPath().turns[1].endS - driver:getPath().turns[1].startS, 0.5)
 end
 
 function TestDriveSimDriving:testEscortSeesTheHarvesterStates()

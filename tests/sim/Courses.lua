@@ -3,7 +3,7 @@ FS25_Lotse - SimCourses (test helper)
 Copyright (C) 2026 fs25-ai-perf contributors
 License: GNU General Public License v3.0 or later, see LICENSE.
 
-Small hand-made courses in the format of docs/kursformat.md for the driver tests.
+Small hand-made courses in the format of docs/course-format.md for the driver tests.
 ]]
 
 SimCourses = {}

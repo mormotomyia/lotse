@@ -165,3 +165,180 @@ function TestDriveTurnPlanner:testStepCanBeChosen()
     local turn = TurnPlanner.plan({ x = 0, z = 0, yaw = 0 }, { x = 14, z = 0, yaw = math.pi }, R, { step = 0.25 })
     lu.assertTrue(#turn.points >= (math.pi * R + 4) / 0.25)
 end
+
+-- headland corners ---------------------------------------------------------------------------------
+
+--- corner at the origin: arriving along +z (yaw 0), leaving with yawOutDeg (90 = along +x, a left corner)
+local function corner(yawOutDeg, params, radius)
+    return TurnPlanner.planCorner({ x = 0, z = 0, yaw = 0 }, { x = 0, z = 0, yaw = math.rad(yawOutDeg) },
+                                  radius or R, params)
+end
+
+--- the driving directions of the legs in order, e.g. "FR" = forward, then reverse
+local function legs(turn)
+    local word, last = "", nil
+    for _, p in ipairs(turn.points) do
+        local c = p.forward and "F" or "R"
+        if c ~= last then
+            word, last = word .. c, c
+        end
+    end
+    return word
+end
+
+--- sum of all heading changes along the points
+local function totalHeadingChange(turn)
+    local sum = 0
+    for i = 2, #turn.points do
+        sum = sum + math.abs(angleDiff(turn.points[i].yaw, turn.points[i - 1].yaw))
+    end
+    return sum
+end
+
+function TestDriveTurnPlanner:testSharpCornerIsAThreePointTurn()
+    -- header 9 m wide, radius 5 m: forwards 5 m past the corner, reverse onto the next side's line
+    local turn = corner(90, { workingWidth = 9, overshoot = 0 })
+    lu.assertEquals(turn.type, "threePoint")
+    lu.assertTrue(turn.reverses)
+    lu.assertEquals(turn.direction, "left")
+    lu.assertEquals(legs(turn), "FR")
+    local cusp = turn.points[turn.cuspIndex]
+    lu.assertTrue(cusp.forward)
+    lu.assertFalse(turn.points[turn.cuspIndex + 1].forward)
+    lu.assertAlmostEquals(cusp.x, 0, 1e-9)
+    lu.assertAlmostEquals(cusp.z, R, 1e-6)
+    lu.assertAlmostEquals(turn.depth, R, 1e-6)
+    -- the reverse ends on the next side's line (z = 0), one radius before the corner, facing along it (+x)
+    local last = turn.points[#turn.points]
+    lu.assertAlmostEquals(last.x, -R, 1e-6)
+    lu.assertAlmostEquals(last.z, 0, 1e-6)
+    lu.assertAlmostEquals(angleDiff(last.yaw, math.pi / 2), 0, 1e-6)
+    lu.assertAlmostEquals(turn.endPose.x, -R, 1e-6)
+    lu.assertAlmostEquals(turn.endPose.z, 0, 1e-6)
+    lu.assertAlmostEquals(angleDiff(turn.endPose.yaw, math.pi / 2), 0, 1e-9)
+    lu.assertAlmostEquals(turn.length, R + R * math.pi / 2, 1e-6)
+end
+
+function TestDriveTurnPlanner:testCornerStartsAtTheCornerHeadingIn()
+    local turn = corner(90, { workingWidth = 9 })
+    lu.assertAlmostEquals(turn.points[1].x, 0, 1e-9)
+    lu.assertAlmostEquals(turn.points[1].z, 0, 1e-9)
+    lu.assertAlmostEquals(turn.points[1].yaw, 0, 1e-9)
+    for i = 1, turn.cuspIndex do
+        lu.assertAlmostEquals(turn.points[i].x, 0, 1e-9)        -- straight on along the side it came
+        lu.assertAlmostEquals(turn.points[i].yaw, 0, 1e-9)
+    end
+end
+
+function TestDriveTurnPlanner:testTheHeadingTurnsOnlyByTheCornerAngle()
+    for _, deg in ipairs({ 60, 90, 120, -90 }) do
+        local turn = corner(deg, { workingWidth = 7.5 })
+        lu.assertAlmostEquals(totalHeadingChange(turn), math.rad(math.abs(deg)), 1e-6)
+    end
+end
+
+function TestDriveTurnPlanner:testWideHeaderDrivesFurtherPastTheCornerToHarvestIt()
+    -- header 12 m: the corner of the swath is 6 m past the corner; then 1 m straight back before the arc
+    local turn = corner(90, { workingWidth = 12, overshoot = 0 })
+    lu.assertAlmostEquals(turn.points[turn.cuspIndex].z, 6, 1e-6)
+    local straightBack = 0
+    for i = turn.cuspIndex + 1, #turn.points do
+        if math.abs(turn.points[i].x) < 1e-9 then
+            straightBack = straightBack + 1
+        end
+    end
+    lu.assertTrue(straightBack >= 2)
+    local last = turn.points[#turn.points]
+    lu.assertAlmostEquals(last.x, -R, 1e-6)
+    lu.assertAlmostEquals(last.z, 0, 1e-6)
+    lu.assertAlmostEquals(turn.length, 6 + 1 + R * math.pi / 2, 1e-6)
+end
+
+function TestDriveTurnPlanner:testOvershootDrivesALittleFurther()
+    local turn = corner(90, { workingWidth = 9, overshoot = 0.5 })
+    lu.assertAlmostEquals(turn.points[turn.cuspIndex].z, R + 0.5, 1e-6)
+    lu.assertAlmostEquals(turn.points[#turn.points].x, -R, 1e-6)
+    lu.assertAlmostEquals(turn.points[#turn.points].z, 0, 1e-6)
+    lu.assertTrue(TurnPlanner.DEFAULTS.cornerOvershoot >= 0)
+    lu.assertAlmostEquals(corner(90, { workingWidth = 9 }).depth, R + TurnPlanner.DEFAULTS.cornerOvershoot, 1e-6)
+end
+
+function TestDriveTurnPlanner:testRightCorner()
+    local turn = corner(-90, { workingWidth = 9, overshoot = 0 })
+    lu.assertEquals(turn.type, "threePoint")
+    lu.assertEquals(turn.direction, "right")
+    local last = turn.points[#turn.points]
+    lu.assertAlmostEquals(last.x, R, 1e-6)
+    lu.assertAlmostEquals(last.z, 0, 1e-6)
+    lu.assertAlmostEquals(angleDiff(last.yaw, -math.pi / 2), 0, 1e-6)
+end
+
+function TestDriveTurnPlanner:testObtuseCornerReversesOntoTheNextLine()
+    -- 120 degrees: further past the corner, the reverse ends R * tan(60) before it on the next side's line
+    local turn = corner(120, { workingWidth = 9, overshoot = 0 })
+    local t = math.tan(math.rad(60))
+    lu.assertAlmostEquals(turn.points[turn.cuspIndex].z, R * t, 1e-6)
+    local last = turn.points[#turn.points]
+    local outX, outZ = math.sin(math.rad(120)), math.cos(math.rad(120))
+    lu.assertAlmostEquals(last.x, -R * t * outX, 1e-6)
+    lu.assertAlmostEquals(last.z, -R * t * outZ, 1e-6)
+end
+
+function TestDriveTurnPlanner:testReverseArcSteersWithinTheTurningRadius()
+    local turn = corner(90, { workingWidth = 9 })
+    local steered = 0
+    for i = turn.cuspIndex + 1, #turn.points do
+        local p = turn.points[i]
+        lu.assertTrue(math.abs(p.curvature) <= 1 / R + 1e-9)
+        -- backing into a left corner steers right
+        lu.assertTrue(p.curvature <= 1e-9)
+        if p.curvature < -1e-9 then
+            steered = steered + 1
+        end
+    end
+    lu.assertTrue(steered > 5)
+end
+
+function TestDriveTurnPlanner:testCornerPointsAreDenseAndDistinct()
+    local turn = corner(90, { workingWidth = 7.5 })
+    for i = 2, #turn.points do
+        local a, b = turn.points[i - 1], turn.points[i]
+        local d = math.sqrt((b.x - a.x) ^ 2 + (b.z - a.z) ^ 2)
+        lu.assertTrue(d <= TurnPlanner.DEFAULTS.step + 1e-9)
+        lu.assertTrue(d > 1e-3, "point " .. i .. " repeats the one before")
+    end
+end
+
+function TestDriveTurnPlanner:testCornerInAnyWorldOrientation()
+    -- arriving facing +x (yaw 90), leaving facing -z (yaw 180): a left corner at (100, 50)
+    local turn = TurnPlanner.planCorner({ x = 100, z = 50, yaw = math.pi / 2 }, { x = 100, z = 50, yaw = math.pi }, R,
+                                        { workingWidth = 9, overshoot = 0 })
+    lu.assertEquals(turn.direction, "left")
+    lu.assertAlmostEquals(turn.points[turn.cuspIndex].x, 100 + R, 1e-6)
+    lu.assertAlmostEquals(turn.points[turn.cuspIndex].z, 50, 1e-6)
+    lu.assertAlmostEquals(turn.endPose.x, 100, 1e-6)
+    lu.assertAlmostEquals(turn.endPose.z, 50 + R, 1e-6)
+end
+
+function TestDriveTurnPlanner:testGentleBendIsFollowedForwards()
+    local turn = corner(30, { workingWidth = 9 })
+    lu.assertEquals(turn.type, "follow")
+    lu.assertFalse(turn.reverses)
+    lu.assertEquals(legs(turn), "F")
+    lu.assertEquals(#turn.points, 1)
+    lu.assertAlmostEquals(turn.length, 0, 1e-9)
+    lu.assertAlmostEquals(turn.endPose.x, 0, 1e-9)
+    lu.assertAlmostEquals(turn.endPose.z, 0, 1e-9)
+    lu.assertAlmostEquals(turn.endPose.yaw, math.rad(30), 1e-9)
+end
+
+function TestDriveTurnPlanner:testSmallestReversingCornerCanBeChosen()
+    lu.assertTrue(TurnPlanner.DEFAULTS.cornerMinReverseAngle > math.rad(30))
+    lu.assertTrue(TurnPlanner.DEFAULTS.cornerMinReverseAngle < math.rad(90))
+    lu.assertEquals(corner(30, { minReverseAngle = math.rad(20) }).type, "threePoint")
+    lu.assertEquals(corner(60, { minReverseAngle = math.rad(70) }).type, "follow")
+end
+
+function TestDriveTurnPlanner:testNoCornerWithoutRadius()
+    lu.assertNil(corner(90, nil, 0))
+end

@@ -13,7 +13,7 @@ Decides which unloader serves a forage harvester and when the next one is called
   * Without a replacement in reach the harvester slows down from handoverFill to full and stops when
     nobody can take the crop.
 The fill rate comes from FillRateEstimator. Pure logic, no engine calls.
-Behaviour: features/abfahrer_wechsel.feature, tests/test_unloader_coordinator.lua.
+Behaviour: features/unloader_handover.feature, tests/test_unloader_coordinator.lua.
 ]]
 
 UnloaderCoordinator = {}

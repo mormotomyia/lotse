@@ -1,6 +1,6 @@
 # Runs all tests:
 #   1. Lua unit tests (LuaJIT, behaves like the Lua 5.1 in FS25)
-#   2. Behaviour scenarios in features/*.feature (Gherkin, German)
+#   2. Behaviour scenarios in features/*.feature (Gherkin, English)
 #   3. PowerShell tool tests (Pester 3.4)
 #   powershell -ExecutionPolicy Bypass -File .\tools\test.ps1
 #   powershell -ExecutionPolicy Bypass -File .\tools\test.ps1 -LuaOnly -v     (-v and other args go to luaunit)
@@ -23,7 +23,7 @@ if (-not $lua) { throw 'luajit not found. Install with: winget install DEVCOM.Lu
 $luaExit = $LASTEXITCODE
 if ($LuaOnly) { exit $luaExit }
 
-"== Verhalten (features/*.feature)"
+"== Behaviour (features/*.feature)"
 & $lua (Join-Path $root 'tests\bdd\run_features.lua')
 $featureExit = $LASTEXITCODE
 
