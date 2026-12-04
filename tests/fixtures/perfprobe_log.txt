@@ -1,0 +1,20 @@
+2026-12-04 19:00:00.000 [PerfProbe] I;start;version=0.1.0;clock=intervalTimer;resolutionMs=0.000100;map=OldRun
+2026-12-04 19:00:02.000 [PerfProbe] W;1.0;oldrun;60;60.0;16.67;20.10;0;0;0.50;1.20;0.30;0.90;0;8;0;0;1.002;0
+2026-12-04 20:00:00.000 Some other line of the game
+2026-12-04 20:00:01.000 [PerfProbe] I;start;version=0.1.0;clock=intervalTimer;resolutionMs=0.000100;map=MapUS
+2026-12-04 20:00:01.000 [PerfProbe] I;mods;FS25_AutoDrive=true;FS25_Courseplay=true
+2026-12-04 20:00:01.000 [PerfProbe] H;installed=80;detailAvailable=12;missing=2
+2026-12-04 20:00:02.000 [PerfProbe] W;1.0;default;60;60.0;16.67;20.10;0;0;0.50;1.20;0.30;0.90;0;8;0;0;1.002;0
+2026-12-04 20:00:03.000 [PerfProbe] T;header;default;segmentEnd;segmentSec=2.0;label;calls;totalMs;avgMs;maxCallMs;maxFrameMs;framesActive;pctOfWall
+2026-12-04 20:00:03.000 [PerfProbe] T;default;AD AutoDrive.update;120;60.00;0.5000;1.20;1.20;120;3.000
+2026-12-04 20:00:03.000 [PerfProbe] M;3.0;cp3
+2026-12-04 20:00:04.000 [PerfProbe] W;4.0;cp3;40;40.0;25.00;80.00;5;2;0.40;1.00;6.50;20.10;0;8;0;2;1.000;0
+2026-12-04 20:00:05.000 [PerfProbe] W;5.0;cp3;35;35.0;28.57;90.00;6;3;0.40;1.00;8.00;20.30;0;8;0;1;1.000;0
+2026-12-04 20:00:05.500 [PerfProbe] W;5.5;cp3;10;10.0;100.00;100.00;10;10;0.00;0.00;0.00;0.00;0;8;0;1;1.000;1
+2026-12-04 20:00:05.000 [PerfProbe] S;4.5;cp3;80.00;0.40;20.10;CP PathfinderController.update=20.10|CP HybridAStarWithAStarInTheMiddle.resume=20.05|CP HybridAStar.run=19.90
+2026-12-04 20:00:06.000 [PerfProbe] P;6.0;cp3;CP;HybridAStarWithAStarInTheMiddle;Fendt 724#12;5400.0;270;2100.50;20.30;0;path;iter=8000,wp=120
+2026-12-04 20:00:06.000 [PerfProbe] P;6.0;cp3;AD;PathFinderModule;Claas#14;21000.0;300;45.00;0.90;900;path;steps=600,wp=80,fallback=,newPF=true
+2026-12-04 20:00:07.000 [PerfProbe] T;header;cp3;periodic;segmentSec=4.0;label;calls;totalMs;avgMs;maxCallMs;maxFrameMs;framesActive;pctOfWall
+2026-12-04 20:00:07.000 [PerfProbe] T;cp3;CP PathfinderController.update;300;2150.00;7.1667;20.30;20.30;270;53.750
+2026-12-04 20:00:07.000 [PerfProbe] T;cp3;CP HybridAStar.run;600;2100.00;3.5000;20.00;20.00;270;52.500
+2026-12-04 20:00:07.000 [PerfProbe] Z;cp3;AD AutoDrive.onDraw,CP CpAIWorker.onDraw

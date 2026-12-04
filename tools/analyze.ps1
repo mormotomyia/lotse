@@ -1,4 +1,5 @@
 # Summarises the [PerfProbe] lines of an FS25 log.txt per measurement segment (ppTag).
+#   powershell -ExecutionPolicy Bypass -File .\tools\analyze.ps1     (Bypass: only if scripts are blocked)
 #   .\tools\analyze.ps1                         uses Documents\My Games\FarmingSimulator2025\log.txt
 #   .\tools\analyze.ps1 -LogPath C:\x\log.txt -AllRuns -OutFile results\run1.md
 param(
