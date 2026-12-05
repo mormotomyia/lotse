@@ -31,12 +31,12 @@ function TestHarvestTeam:testWaitsForItsStartDelay()
     local course = SimCourses.straight(100, 2, "right")
     course.startDelay = 30                       -- m: 10 s at 3 m/s
     local team = HarvestTeam.new(course, { driver = DRIVER })
-    local h, u = team:update(0.1, pose(0, 0), pose(0, -12))
+    local h, u = team:update(0.1, pose(0, 0), pose(-7, -2))
     lu.assertFalse(h.allowedToDrive)
     lu.assertEquals(u.speed, 0)
     lu.assertTrue(team:isWaiting())
     for _ = 1, 100 do
-        h, u = team:update(0.1, pose(0, 0), pose(0, -12))
+        h, u = team:update(0.1, pose(0, 0), pose(-7, -2))
     end
     lu.assertFalse(team:isWaiting())
     lu.assertTrue(h.allowedToDrive)
@@ -182,6 +182,155 @@ function TestHarvestTeam:testTheHarvesterTrackIsRecordedAndUsed()
     end
     lu.assertAlmostEquals(team:trail():length(), 30, 0.3)
     lu.assertTrue(team:escortResult().onTrail)
+end
+
+-- several unloaders take turns at the chopper (features/field_logistics.feature) -------------------------------
+
+function TestHarvestTeam:testWithoutAnUnloaderTheChopperDoesNotHarvest()
+    local team = HarvestTeam.new(SimCourses.straight(200, 2, "right"), { driver = DRIVER })
+    team:update(0.1, pose(0, 49.9, 3), pose(-7, 48, 3))
+    local h, u = team:update(0.1, pose(0, 50, 3), nil)
+    lu.assertFalse(h.allowedToDrive)
+    lu.assertEquals(h.speed, 0)
+    lu.assertNil(u)
+    lu.assertFalse(team:unloaderAtPipe())
+end
+
+function TestHarvestTeam:testAtTheStartTheChopperOpensItsWayAloneSoThatAnUnloaderCanFollow()
+    -- nothing is harvested yet: no unloader can get to it before it has cut the first metres
+    local team = HarvestTeam.new(SimCourses.straight(200, 2, "right"), { driver = DRIVER })
+    local h = team:update(0.1, pose(0, 0, 0), nil)
+    lu.assertTrue(h.allowedToDrive)
+    lu.assertTrue(h.speed > 0)
+    h = team:update(0.1, pose(0, HarvestTeam.DEFAULTS.openingDistance + 1, 3), nil)
+    lu.assertFalse(h.allowedToDrive, "after the opening it waits for its unloader")
+end
+
+function TestHarvestTeam:testOnceItHadAnUnloaderTheOpeningIsOver()
+    local team = HarvestTeam.new(SimCourses.straight(200, 2, "right"), { driver = DRIVER })
+    team:update(0.1, pose(0, 0, 0), pose(-7, -2))
+    local h = team:update(0.1, pose(0, 1, 3), nil)
+    lu.assertFalse(h.allowedToDrive)
+end
+
+function TestHarvestTeam:testTheChopperDoesNotHarvestWhileItsUnloaderIsOutOfReachOfThePipe()
+    local team = HarvestTeam.new(SimCourses.straight(200, 2, "right"), { driver = DRIVER })
+    local h = team:update(0.1, pose(0, 50, 3), pose(-7, 20, 3))      -- 28 m behind the pipe
+    lu.assertFalse(team:unloaderAtPipe())
+    lu.assertEquals(h.speed, 0)
+    lu.assertFalse(h.allowedToDrive)
+    h = team:update(0.1, pose(0, 50, 3), pose(-7, 44, 3))            -- 4 m behind the pipe
+    lu.assertTrue(team:unloaderAtPipe())
+    lu.assertAlmostEquals(h.speed, 3, 1e-9)
+end
+
+function TestHarvestTeam:testBehindTheChopperThePipeReachesTheUnloaderInItsLane()
+    local team = HarvestTeam.new(openingCut(200), { driver = DRIVER })
+    team:update(0.1, pose(0, 50, 3), pose(0, 38, 3))
+    lu.assertTrue(team:unloaderAtPipe())
+    team:update(0.1, pose(0, 50, 3), pose(0, 25, 3))
+    lu.assertFalse(team:unloaderAtPipe())
+end
+
+function TestHarvestTeam:testTheDispatcherSlowsDownOrStopsTheChopper()
+    local team = HarvestTeam.new(SimCourses.straight(200, 2, "right"), { driver = DRIVER })
+    team:setUnloadLimit(0.5, false)
+    local h = team:update(0.1, pose(0, 50, 3), pose(-7, 48, 3))
+    lu.assertAlmostEquals(h.speed, 1.5, 1e-9)
+    team:setUnloadLimit(0, true)
+    h = team:update(0.1, pose(0, 50, 3), pose(-7, 48, 3))
+    lu.assertEquals(h.speed, 0)
+    lu.assertFalse(h.allowedToDrive)
+    team:setUnloadLimit(1, false)
+    h = team:update(0.1, pose(0, 50, 3), pose(-7, 48, 3))
+    lu.assertAlmostEquals(h.speed, 3, 1e-9)
+end
+
+function TestHarvestTeam:testANewUnloaderDoesNotTakeOverTheOldOnesManoeuvre()
+    local team = HarvestTeam.new(SimCourses.straight(200, 2, "right"), { driver = DRIVER })
+    team:setUnloader("A")
+    team.corner = { phase = "wait" }                 -- A made room at a corner
+    team.plannedCorners[10] = true
+    team:setUnloader("A")
+    lu.assertEquals(team:unloaderMode(), "corner")
+    team:setUnloader("B")
+    lu.assertEquals(team:unloaderId(), "B")
+    lu.assertEquals(team:unloaderMode(), "escort")
+    lu.assertNil(team.plannedCorners[10], "B plans the next corner for itself")
+end
+
+function TestHarvestTeam:testTheNextUnloaderWaitsOnTheChoppersTrackBehindTheActiveOne()
+    local team = HarvestTeam.new(SimCourses.straight(200, 2, "right"), { driver = DRIVER })
+    for z = 0, 60, 0.5 do
+        team:update(0.05, pose(0, z, 3), pose(-7, z - 2, 3))
+    end
+    -- beside the chopper: standbyDistance back on its track
+    local t = team:standbyTarget(pose(-7, 58))
+    lu.assertAlmostEquals(t.x, 0, 1e-6)
+    lu.assertAlmostEquals(t.z, 60 - HarvestTeam.DEFAULTS.standbyDistance, 1e-6)
+    lu.assertAlmostEquals(t.yaw, 0, 1e-6)
+end
+
+function TestHarvestTeam:testBehindTheActiveUnloaderTheNextOneKeepsItsDistance()
+    local team = HarvestTeam.new(openingCut(200), { driver = DRIVER })
+    for z = 0, 60, 0.5 do
+        team:update(0.05, pose(0, z, 3), pose(0, z - 12, 3))
+    end
+    -- the active one is 12 m back on the track: the next one at least minUnloaderGap behind it
+    local t = team:standbyTarget(pose(0, 48))
+    lu.assertTrue(60 - t.z >= 12 + HarvestTeam.DEFAULTS.minUnloaderGap - 1e-6, string.format("%.1f m back", 60 - t.z))
+end
+
+local function teamDrivenTo(zEnd)
+    local team = HarvestTeam.new(SimCourses.straight(200, 2, "right"), { driver = DRIVER })
+    for z = 0, zEnd, 0.5 do
+        team:update(0.05, pose(0, z, 3), pose(-7, z - 2, 3))
+    end
+    return team
+end
+
+function TestHarvestTeam:testTheNextUnloaderCatchesUpOnTheTrack()
+    local team = teamDrivenTo(80)
+    local cmd = team:standbyCommand(pose(0, 50), pose(-7, 78))      -- 30 m back, its place is 20 m back
+    lu.assertNotNil(cmd)
+    lu.assertTrue(cmd.speed > 3, string.format("%.1f m/s", cmd.speed))
+    lu.assertTrue(cmd.moveForwards)
+    lu.assertTrue(cmd.localZ > 0)
+    lu.assertAlmostEquals(cmd.localX, 0, 1e-6)
+end
+
+function TestHarvestTeam:testAtItsPlaceTheNextUnloaderKeepsUpWithTheChopper()
+    local team = teamDrivenTo(80)
+    local cmd = team:standbyCommand({ x = 0, z = 60, dirX = 0, dirZ = 1, speed = 3 }, pose(-7, 78))
+    lu.assertAlmostEquals(cmd.speed, 3, 0.2)
+end
+
+function TestHarvestTeam:testAtItsPlaceTheNextUnloaderStillSteersAlongTheTrack()
+    -- at its place, 0.5 m beside the track and turned away from it: it steers back, aiming well ahead
+    local team = teamDrivenTo(80)
+    local a = math.rad(15)                  -- towards +x, away from the track
+    local cmd = team:standbyCommand({ x = 0.5, z = 60, dirX = math.sin(a), dirZ = math.cos(a), speed = 3 }, pose(-7, 78))
+    lu.assertTrue(cmd.localZ >= 3, string.format("aims %.1f m ahead", cmd.localZ))
+    lu.assertTrue(cmd.localX < 0, "steers back towards the track (on its right)")
+end
+
+function TestHarvestTeam:testTooCloseTheNextUnloaderStops()
+    local team = teamDrivenTo(80)
+    local cmd = team:standbyCommand(pose(0, 70), pose(-7, 78))
+    lu.assertEquals(cmd.speed, 0)
+end
+
+function TestHarvestTeam:testOffTheTrackTheNextUnloaderNeedsAPlannedWay()
+    local team = teamDrivenTo(80)
+    lu.assertNil(team:standbyCommand(pose(12, 50), pose(-7, 78)))
+end
+
+function TestHarvestTeam:testWithoutEnoughTrackThereIsNoStandbyTarget()
+    local team = HarvestTeam.new(SimCourses.straight(200, 2, "right"), { driver = DRIVER })
+    for z = 0, 5, 0.5 do
+        team:update(0.05, pose(0, z, 3), pose(-7, z - 2, 3))
+    end
+    lu.assertNil(team:standbyTarget(pose(-7, 3)))
 end
 
 function TestHarvestTeam:testWhenTheHarvesterIsDoneBothStop()

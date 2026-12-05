@@ -72,11 +72,103 @@ Steps:define("^no two unloaders were ever closer than ([%d%.]+) m to each other$
     lu.assertTrue(world.sim.minUnloaderDistance >= tonumber(m),
             string.format("smallest distance %.1f m", world.sim.minUnloaderDistance))
 end)
-Steps:define("^no unloader was ever closer than ([%d%.]+) m to another team's chopper$", function(world, m)
+Steps:define("^no unloader was ever closer than ([%d%.]+) m to another team's working chopper$", function(world, m)
     lu.assertTrue(world.sim.minUnloaderToForeignHarvester >= tonumber(m),
             string.format("smallest distance %.1f m", world.sim.minUnloaderToForeignHarvester))
+end)
+Steps:define("^no unloader ever came closer than ([%d%.]+) m to a parked chopper of another team$", function(world, m)
+    lu.assertTrue(world.sim.minRoomToParkedHarvester >= tonumber(m),
+            string.format("smallest room %.1f m", world.sim.minRoomToParkedHarvester))
+end)
+
+--- the last row of a course: its last two row waypoints
+local function lastRowLine(course)
+    local a, b
+    for _, wp in ipairs(course.waypoints) do
+        if wp.section == "row" then
+            a, b = b, wp
+        end
+    end
+    return a, b
+end
+
+Steps:define("^every chopper finally stands with its front at the field edge, in line with its last row$", function(world)
+    local sim = world.sim
+    for i, u in ipairs(sim.units) do
+        local h = u.harvesterEnd
+        local front = FieldSim.DEFAULTS.parkedOutline.front
+        local fx, fz = h.x + math.sin(h.yaw) * front, h.z + math.cos(h.yaw) * front
+        local toEdge = math.min(fx, sim.width - fx, fz, sim.height - fz)
+        lu.assertTrue(math.abs(toEdge) <= 1.0, string.format("chopper %d: front %.1f m from the edge", i, toEdge))
+        local a, b = lastRowLine(sim.courses[i])
+        local dx, dz = b.x - a.x, b.z - a.z
+        local len = math.sqrt(dx * dx + dz * dz)
+        local across = math.abs((h.x - a.x) * dz - (h.z - a.z) * dx) / len
+        lu.assertTrue(across <= 1.0, string.format("chopper %d: %.1f m beside its last row", i, across))
+    end
+end)
+Steps:define("^it did not cut on its way there$", function(world)
+    for i, u in ipairs(world.sim.units) do
+        lu.assertFalse(u.cutWhileParking, "chopper " .. i .. " cut on its way to the edge")
+    end
+end)
+Steps:define("^its unloader stands beside it$", function(world)
+    for i, u in ipairs(world.sim.units) do
+        local h, un = u.harvesterEnd, u.unloaderEnd
+        local fx, fz = math.sin(h.yaw), math.cos(h.yaw)
+        local along = (un.x - h.x) * fx + (un.z - h.z) * fz
+        local across = math.abs((un.x - h.x) * fz - (un.z - h.z) * fx)
+        lu.assertTrue(math.abs(along) <= 8 and across >= 3 and across <= 12,
+                string.format("unloader %d: %.1f m ahead, %.1f m beside its chopper", i, along, across))
+    end
 end)
 Steps:define("^at least ([%d%.]+) percent is harvested$", function(world, pct)
     lu.assertTrue(world.sim.harvested * 100 >= tonumber(pct),
             string.format("harvested %.1f %%", world.sim.harvested * 100))
+end)
+Steps:define("^the first and the last chopper finished within the working time of one row of each other$", function(world)
+    local sim = world.sim
+    local first, last, rowLength = math.huge, 0, 0
+    for i, u in ipairs(sim.units) do
+        first, last = math.min(first, u.finishedAt), math.max(last, u.finishedAt)
+        local from = {}
+        for _, wp in ipairs(sim.courses[i].waypoints) do
+            if wp.section == "row" then
+                local a = from[wp.rowIndex]
+                if a then
+                    rowLength = math.max(rowLength, math.sqrt((wp.x - a.x) ^ 2 + (wp.z - a.z) ^ 2))
+                else
+                    from[wp.rowIndex] = wp
+                end
+            end
+        end
+    end
+    local rowTime = rowLength / FieldSim.DEFAULTS.workingSpeed
+    lu.assertTrue(last - first <= rowTime, string.format("first done after %.0f s, last after %.0f s: %.0f s apart, one row takes %.0f s",
+            first, last, last - first, rowTime))
+end)
+Steps:define("^two choppers on neighbouring rows at the same time always drove the same way, the one behind at least ([%d%.]+) m back$", function(world, m)
+    local nb = world.sim.neighbours
+    lu.assertEquals(nb.oppositeWay, 0, string.format("%.1f s on neighbouring rows towards each other", nb.oppositeWay))
+    lu.assertTrue(nb.minGap >= tonumber(m), string.format("only %.1f m apart on neighbouring rows", nb.minGap))
+end)
+Steps:define("^every row was harvested by exactly one chopper$", function(world)
+    local owner = {}
+    for v, c in ipairs(world.sim.courses) do
+        for _, wp in ipairs(c.waypoints) do
+            if wp.section == "row" then
+                lu.assertTrue(owner[wp.rowIndex] == nil or owner[wp.rowIndex] == v,
+                        string.format("row %d by choppers %s and %d", wp.rowIndex, tostring(owner[wp.rowIndex]), v))
+                owner[wp.rowIndex] = v
+            end
+        end
+    end
+end)
+Steps:define("^in the first row of a pair the second chopper never came closer than ([%d%.]+) m behind the first$", function(world, m)
+    local nb = world.sim.neighbours
+    lu.assertTrue(nb.minGap >= tonumber(m), string.format("only %.1f m apart on neighbouring rows", nb.minGap))
+end)
+Steps:define("^it never got ahead of the first$", function(world)
+    lu.assertEquals(world.sim.neighbours.secondAhead, 0,
+            string.format("%.1f s ahead of the first", world.sim.neighbours.secondAhead))
 end)

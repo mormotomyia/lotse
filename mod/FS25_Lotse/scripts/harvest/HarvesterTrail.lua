@@ -17,8 +17,12 @@ HarvesterTrail.__index = HarvesterTrail
 
 HarvesterTrail.DEFAULTS = {
     spacing = 0.5,      -- m, a new breadcrumb after this distance
-    maxLength = 200,    -- m, older parts of the track are forgotten
+    maxLength = 700,    -- m, older parts of the track are forgotten (a whole row and the turn: an unloader still in
+                        -- the row the chopper has finished follows it through its turn)
     maxLoopLength = 60, -- m, the track crossing itself within this distance is a loop and gets cut
+    maxExtension = 30,  -- m, behind the oldest point the track counts as extended straight back this far
+    nearLength = 200,   -- m of track distanceBack looks at unless asked for more (the unloader at the pipe: an old
+                        -- pass close by must not count)
 }
 
 function HarvesterTrail.new(params)
@@ -26,6 +30,8 @@ function HarvesterTrail.new(params)
     self.spacing = (params and params.spacing) or HarvesterTrail.DEFAULTS.spacing
     self.maxLength = (params and params.maxLength) or HarvesterTrail.DEFAULTS.maxLength
     self.maxLoopLength = (params and params.maxLoopLength) or HarvesterTrail.DEFAULTS.maxLoopLength
+    self.maxExtension = (params and params.maxExtension) or HarvesterTrail.DEFAULTS.maxExtension
+    self.nearLength = (params and params.nearLength) or HarvesterTrail.DEFAULTS.nearLength
     self.xs, self.zs, self.ss = {}, {}, {}   -- breadcrumbs, ss = distance driven up to the breadcrumb
     self.first, self.last = 1, 0
     return self
@@ -142,19 +148,32 @@ function HarvesterTrail:pointBack(distance)
     return nil
 end
 
---- distance back along the track of the track point closest to (x, z)
-function HarvesterTrail:distanceBack(x, z)
+--- distance back along the track of the track point closest to (x, z), and how far (x, z) is from it, looking
+--- at the last `maxBack` m of the track (default nearLength; math.huge: all that is remembered).
+--- Behind the oldest point looked at the track counts as extended straight back, up to maxExtension (an unloader
+--- waiting behind the start).
+function HarvesterTrail:distanceBack(x, z, maxBack)
     if self:length() <= 0 then
         return nil
     end
+    local sMin = self:headS() - (maxBack or self.nearLength)
+    local start = self.first + 1
+    while start <= self.last and self.ss[start] < sMin do
+        start = start + 1
+    end
     local bestD2, bestS = math.huge, nil
-    for i = self.first + 1, self.last + 1 do
+    for i = start, self.last + 1 do
         local x1, z1, s1 = self:_point(i)
         local x0, z0, s0 = self:_point(i - 1)
         local sx, sz = x1 - x0, z1 - z0
         local len2 = sx * sx + sz * sz
         if len2 > 0 then
-            local f = math.max(0, math.min(1, ((x - x0) * sx + (z - z0) * sz) / len2))
+            local f = math.min(1, ((x - x0) * sx + (z - z0) * sz) / len2)
+            if i > start then
+                f = math.max(0, f)
+            else
+                f = math.max(-self.maxExtension / math.sqrt(len2), f)
+            end
             local px, pz = x0 + sx * f, z0 + sz * f
             local d2 = (x - px) ^ 2 + (z - pz) ^ 2
             if d2 < bestD2 then
@@ -167,8 +186,8 @@ end
 
 --- where an unloader at (x, z) steers to: `lookahead` m ahead of it along the track,
 --- but at least `minBack` m behind the harvester
-function HarvesterTrail:pursuitPoint(x, z, lookahead, minBack)
-    local back = self:distanceBack(x, z)
+function HarvesterTrail:pursuitPoint(x, z, lookahead, minBack, maxBack)
+    local back = self:distanceBack(x, z, maxBack)
     if back == nil then
         return nil
     end

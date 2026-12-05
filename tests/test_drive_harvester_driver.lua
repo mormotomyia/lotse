@@ -233,6 +233,35 @@ function TestDriveHarvesterDriver:testStateTellsTheSectionOfTheCourse()
     lu.assertEquals(rows:getState().section, SimCourses.twoRows(60, 14, "left").waypoints[1].section)
 end
 
+function TestDriveHarvesterDriver:testOnTheWayToItsParkingPlaceTheHeaderIsFolded()
+    -- the course ends with a "park" section (to the field edge): moving, but not cutting
+    local wps = {}
+    for z = 0, 40, 5 do
+        table.insert(wps, { x = 0, z = z, section = "row", harvestedSide = "left" })
+    end
+    for z = 45, 70, 5 do
+        table.insert(wps, { x = 0, z = z, section = "park", harvestedSide = "left" })
+    end
+    local course = { vehicleIndex = 1, nVehicles = 1, workingWidth = 9, strategy = "single", waypoints = wps }
+    local driver = newDriver(course)
+    driver:update(0.1, pose(0, 20))
+    lu.assertTrue(driver:getState().isWorking)
+    driver = newDriver(course)
+    driver:update(0.1, pose(0, 55))
+    lu.assertEquals(driver:getState().section, "park")
+    lu.assertFalse(driver:getState().isWorking)
+    lu.assertTrue(driver:getState().speed > 0)
+end
+
+function TestDriveHarvesterDriver:testStateTellsTheRow()
+    -- so others know who is on which row (two harvesters on neighbouring rows)
+    local course = SimCourses.twoRows(60, 14, "left")
+    local rows = newDriver(course)
+    rows:update(0.1, pose(0, 12))
+    lu.assertNotNil(course.waypoints[1].rowIndex)
+    lu.assertEquals(rows:getState().rowIndex, course.waypoints[1].rowIndex)
+end
+
 function TestDriveHarvesterDriver:testDistanceToHeadlandAlongTheCourse()
     local driver = newDriver()
     driver:update(0.1, pose(0, 12))

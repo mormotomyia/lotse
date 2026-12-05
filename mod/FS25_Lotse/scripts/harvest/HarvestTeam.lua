@@ -29,6 +29,14 @@ Per frame:
     chopper, with the chopper ahead of it, it stops. Afterwards ChopperEscort takes over.
     The chopper does not harvest without the unloader at its pipe: after its turn it waits at the start of the
     row until the unloader has finished its own turn.
+  * the chopper does not harvest without an unloader at its pipe at all: without one (unloaderPose nil) it stands;
+    while its unloader lags more than pipeLagTolerance behind its place at the pipe (ChopperEscort's lag) and is
+    still coming, it waits. Not while the unloader moves out from right behind it (rejoin) and not while it still
+    swings into the lane behind it: there the chopper driving on helps.
+  * several unloaders take turns (FieldLogistics decides who): setUnloader(id) changes the unloader at the pipe and
+    drops the old one's manoeuvres; setUnloadLimit slows the chopper down or stops it when the active one is nearly
+    full and nobody can take over. The next unloader waits on the chopper's track (standbyTarget, standbyCommand):
+    standbyDistance back and at least minUnloaderGap behind the active one.
 
 Commands are in the format of HarvesterDriver.update: localX/localZ (target in vehicle-local coordinates,
 left +x, forward +z), speed (m/s), moveForwards, allowedToDrive.
@@ -50,6 +58,21 @@ HarvestTeam.DEFAULTS = {
     cornerWaitBack = 1,             -- m, straight before the unloader's turn in behind its waiting pose
     cornerPrepareDistance = 15,     -- m before the chopper's corner turn the unloader pulls out
     cornerPathClearance = 6,        -- m, pulling out keeps this far from the chopper's turn path
+    -- where the pipe reaches the unloader, in the chopper's frame (m along, m sideways): beside or behind it
+    pipeBesideAlong = { -9, 4 },
+    pipeBesideLateral = { 4, 12.5 },
+    pipeBehindAlong = { -17, -7 },
+    pipeBehindLateral = 3.5,
+    -- several unloaders
+    openingDistance = 25,           -- m a chopper may harvest alone at its start, before any unloader can follow it
+    pipeLagTolerance = 5,           -- m, the chopper waits while its unloader is further behind its place at the pipe
+    catchingUpSpeed = 0.1,          -- m/s, ... and faster than this (it is still coming)
+    standbyDistance = 20,           -- m back on the chopper's track the next unloader waits
+    minUnloaderGap = 15,            -- m, the next unloader waits at least this far (on the track) behind the active one
+    standbyTrackTolerance = 2.5,    -- m, further off the chopper's track the next unloader needs a planned way to it
+    standbyMaxSpeed = 20 / 3.6,     -- m/s, catching up on the track
+    standbyCatchUpGain = 0.5,       -- 1/s, speed change per m behind its place
+    standbyDeceleration = 2.0,      -- m/s^2, catches up only as fast as it can brake to the chopper's speed
 }
 
 local STOP = { localX = 0, localZ = 1, speed = 0, allowedToDrive = false, moveForwards = true }
@@ -78,6 +101,7 @@ function HarvestTeam.new(course, params)
     self.trailParams = params.trail
     self.plannedTurns = {}
     self.plannedCorners = {}
+    self.unloadFactor, self.unloadHold = 1, false
     return self
 end
 
@@ -290,6 +314,21 @@ function HarvestTeam:update(dt, harvesterPose, unloaderPose)
     self.finished = self.driver:isFinished() and math.abs(harvesterPose.speed or 0) < 1e-3
 
     self.track:add(harvesterPose.x, harvesterPose.z)
+    if self.startX == nil then
+        self.startX, self.startZ = harvesterPose.x, harvesterPose.z
+    end
+    if unloaderPose == nil then
+        -- nobody at the pipe: the chopper does not harvest, except that it opens its way at the start (nothing is
+        -- harvested yet where an unloader could follow it)
+        self.state, self.result, self.atPipe = state, nil, false
+        local opening = not self.hadUnloader
+                and (harvesterPose.x - self.startX) ^ 2 + (harvesterPose.z - self.startZ) ^ 2 < self.openingDistance ^ 2
+        if not self:isWaiting() and not opening then
+            harvesterCmd.speed, harvesterCmd.maxSpeedKmh, harvesterCmd.allowedToDrive = 0, 0, false
+        end
+        return self:isWaiting() and STOP or harvesterCmd, nil
+    end
+    self.hadUnloader = true
     local h = {}
     for k, v in pairs(state) do
         h[k] = v
@@ -311,16 +350,20 @@ function HarvestTeam:update(dt, harvesterPose, unloaderPose)
     local r = ChopperEscort.compute(h, { x = unloaderPose.x, z = unloaderPose.z, dirX = unloaderPose.dirX,
                                          dirZ = unloaderPose.dirZ }, self.escortParams)
     self.result, self.state = r, state
+    self.atPipe = self:inPipeReach(harvesterPose, unloaderPose)
+
 
     if self:isWaiting() then
         return STOP, STOP
     end
-    for _, limit in ipairs({ r.harvesterMaxSpeed or false, self.limitSpeed or false }) do
+    for _, limit in ipairs({ r.harvesterMaxSpeed or false, self.limitSpeed or false,
+                             self.unloadFactor < 1 and self.unloadFactor * harvesterCmd.speed or false }) do
         if limit and harvesterCmd.speed > limit then
             harvesterCmd.speed, harvesterCmd.maxSpeedKmh = limit, limit * 3.6
         end
     end
-    if self.limitHold then
+    -- a chopper does not harvest without an unloader at its pipe, nor when the dispatcher says so
+    if self.limitHold or self.unloadHold then
         harvesterCmd.speed, harvesterCmd.maxSpeedKmh, harvesterCmd.allowedToDrive = 0, 0, false
     end
     if self.finished then
@@ -366,8 +409,19 @@ function HarvestTeam:update(dt, harvesterPose, unloaderPose)
         -- the target is behind: turn around at full lock toward its side (pure pursuit would barely steer)
         lx, lz = (lx >= 0 and 1 or -1) * 0.9 * self.unloaderTurningRadius, 0
     end
-    return harvesterCmd, { localX = lx, localZ = lz, speed = self:curveSpeed(lx, lz, r.speed),
-                           moveForwards = r.moveForwards, allowedToDrive = true }
+    local unloaderCmd = { localX = lx, localZ = lz, speed = self:curveSpeed(lx, lz, r.speed),
+                          moveForwards = r.moveForwards, allowedToDrive = true }
+    -- a chopper does not harvest without an unloader at its pipe: it waits while the unloader lags behind its place
+    -- and is coming (an unloader that does not move needs the chopper to drive on, e.g. right behind it). Not while
+    -- the unloader moves out from behind it (rejoin): the chopper driving on slowly gives it the room for that.
+    -- Behind it, only once the unloader is in its lane: while it still swings into the lane, a standing chopper
+    -- would make it overshoot.
+    if state.isWorking and not state.isTurning and r.mode ~= "rejoin" and r.lag > self.pipeLagTolerance
+            and unloaderCmd.speed > self.catchingUpSpeed
+            and (r.mode ~= "behind" or self:lateralOffset(harvesterPose, unloaderPose) <= self.pipeBehindLateral) then
+        harvesterCmd.speed, harvesterCmd.maxSpeedKmh, harvesterCmd.allowedToDrive = 0, 0, false
+    end
+    return harvesterCmd, unloaderCmd
 end
 
 --- speed limit for steering to the local point (lx, lz): the curvature of the arc there, at most full lock
@@ -400,6 +454,104 @@ function HarvestTeam:sideIsHarvested(state, sign)
         end
     end
     return true
+end
+
+--- can the pipe reach the unloader (beside the chopper on either side, or behind it in its lane)?
+function HarvestTeam:inPipeReach(harvesterPose, unloaderPose)
+    local dx, dz = unloaderPose.x - harvesterPose.x, unloaderPose.z - harvesterPose.z
+    local along = dx * harvesterPose.dirX + dz * harvesterPose.dirZ
+    local lateral = math.abs(dx * harvesterPose.dirZ - dz * harvesterPose.dirX)
+    local a, l = self.pipeBesideAlong, self.pipeBesideLateral
+    if along >= a[1] and along <= a[2] and lateral >= l[1] and lateral <= l[2] then
+        return true
+    end
+    a = self.pipeBehindAlong
+    return along >= a[1] and along <= a[2] and lateral <= self.pipeBehindLateral
+end
+
+--- how far the unloader is to the side of the chopper's heading line (m, always positive)
+function HarvestTeam:lateralOffset(harvesterPose, unloaderPose)
+    local dx, dz = unloaderPose.x - harvesterPose.x, unloaderPose.z - harvesterPose.z
+    return math.abs(dx * harvesterPose.dirZ - dz * harvesterPose.dirX)
+end
+
+--- was the unloader within reach of the pipe at the last update? (false without an unloader)
+function HarvestTeam:unloaderAtPipe()
+    return self.atPipe or false
+end
+
+--- the unloader at the pipe changes (several unloaders take turns): the old one's manoeuvres are dropped,
+--- the new one plans its own turns and corners
+function HarvestTeam:setUnloader(id)
+    if id == self.unloaderKey then
+        return
+    end
+    self.unloaderKey = id
+    self.ownTurn, self.ownTurnPath, self.corner = nil, nil, nil
+    self.plannedTurns, self.plannedCorners = {}, {}
+end
+
+function HarvestTeam:unloaderId()
+    return self.unloaderKey
+end
+
+--- limit from the dispatcher (FieldLogistics): the active unloader is nearly full
+---@param speedFactor number 0..1 of the chopper's own speed
+---@param mustWait boolean nobody can take the crop: stop
+function HarvestTeam:setUnloadLimit(speedFactor, mustWait)
+    self.unloadFactor, self.unloadHold = speedFactor or 1, mustWait or false
+end
+
+--- where the next unloader waits: on the chopper's track, standbyDistance back, and at least minUnloaderGap
+--- (along the track) behind the active unloader. nil while the track is not that long yet.
+---@param activePose table|nil the active unloader {x, z}
+---@param back number|nil m back on the track instead of standbyDistance (still behind the active one)
+---@return table|nil {x, z, yaw, back (m along the track)}
+function HarvestTeam:standbyTarget(activePose, back)
+    back = back or self.standbyDistance
+    if activePose then
+        local activeBack = self.track:distanceBack(activePose.x, activePose.z, math.huge)
+        if activeBack then
+            back = math.max(back, activeBack + self.minUnloaderGap)
+        end
+    end
+    if self.track:length() < back then
+        return nil
+    end
+    local x, z, dx, dz = self.track:pointBack(back)
+    return { x = x, z = z, yaw = math.atan2(dx, dz), back = back }
+end
+
+--- the next unloader drives along the chopper's track to its place (standbyTarget) and keeps it.
+--- nil if it is not on the track (it needs a planned way there first).
+---@param unloaderPose table the next unloader {x, z, dirX, dirZ, speed}
+---@param activePose table|nil the active unloader {x, z}
+---@return table|nil command
+function HarvestTeam:standbyCommand(unloaderPose, activePose)
+    local back, off = self.track:distanceBack(unloaderPose.x, unloaderPose.z, math.huge)  -- the whole track
+    if back == nil or off > self.standbyTrackTolerance then
+        return nil
+    end
+    local target = self:standbyTarget(activePose)
+    if target == nil then
+        return STOP                         -- on the track, but the chopper has not driven far enough yet
+    end
+    local state = self.state or {}
+    if state.isReversing or (state.isTurning and state.nextTurn and state.nextTurn.reverses) then
+        return STOP                         -- the chopper backs up in its corner turn: wait
+    end
+    local err = back - target.back          -- positive: behind its place
+    local closing = math.min(self.standbyCatchUpGain * math.abs(err), math.sqrt(2 * self.standbyDeceleration * math.abs(err)))
+    local speed = math.abs(state.speed or 0) + (err >= 0 and closing or -closing)
+    speed = math.max(0, math.min(self.standbyMaxSpeed, speed))
+    -- steer along the track ahead of it (its place only limits the speed: aiming no further than its place
+    -- would leave nothing to steer by once it is there)
+    local ax, az = self.track:pursuitPoint(unloaderPose.x, unloaderPose.z, ChopperEscort.DEFAULTS.trailLookahead, 0, math.huge)
+    local lx, lz = toLocal(unloaderPose, ax, az)
+    if lz <= 0 then
+        lx, lz = 0, 1
+    end
+    return { localX = lx, localZ = lz, speed = self:curveSpeed(lx, lz, speed), moveForwards = true, allowedToDrive = true }
 end
 
 --- limit from outside the team (FieldCoordinator: the order of the choppers on the headland rings)

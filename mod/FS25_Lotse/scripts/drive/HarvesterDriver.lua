@@ -110,6 +110,7 @@ end
 ---   x, z, dirX, dirZ, speed     the pose of the last update (speed >= 0, also when reversing)
 ---   turnRate                    rad/s, + = left (the vehicle's yaw rate, also when reversing)
 ---   section                     section of the current waypoint ("headland" / "row" / ..., nil if the course has none)
+---   rowIndex                    rowIndex of the current waypoint (nil off the rows)
 ---   pipeSide                    harvestedSide of the current waypoint ("left" / "right" / "both" / false)
 ---   distanceToHeadland          m along the path to the next turn start, nil if none ahead (also in a turn)
 ---   isTurning                   in a turn maneuver; for a 3-point corner from the corner until the end of the
@@ -118,7 +119,8 @@ end
 ---                               the name ChopperEscort.compute reads.
 ---   isWorking                   the header is cutting: on rows and headland passes and on the forward leg of a
 ---                               3-point corner (up to the cusp); not in other turns, not on reverse legs, not
----                               while waiting for the unloader, not after the course end
+---                               while waiting for the unloader, not on the way to the parking place (section
+---                               "park": header folded), not after the course end
 ---   turnDistance                m driven since the start of the current turn, 0 when not turning
 ---   nextTurn                    the turn in progress, else the next one ahead, nil if none:
 ---       kind                    "rowChange" | "corner" | "other", see DrivePath.turnKind
@@ -353,11 +355,12 @@ function HarvesterDriver:update(dt, pose)
         turnRate = curvature * (reversing and -speed or speed),
         pipeSide = wp.harvestedSide or false,
         section = wp.section,
+        rowIndex = wp.rowIndex,
         distanceToHeadland = current.nextTurnStartS and (current.nextTurnStartS - self.s) or nil,
         isTurning = isTurning,
         isReversing = reversing,
         reversing = reversing,
-        isWorking = not self.finished and not self.waitForUnload
+        isWorking = not self.finished and not self.waitForUnload and wp.section ~= "park"
                 and (not isTurning or (inManoeuvre and moveForwards)),
         turnDistance = turnDistance,
         nextTurn = nextTurn,

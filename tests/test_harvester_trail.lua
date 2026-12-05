@@ -73,11 +73,55 @@ function TestHarvesterTrail:testOldPartOfTheTrackIsForgotten()
     lu.assertTrue(z >= 100 - 30 - P.spacing - 1e-6)
 end
 
+function TestHarvesterTrail:testAWholeRowAndTheTurnAreRemembered()
+    -- an unloader still in the row the chopper has finished (600 m) follows the track through the turn
+    local trail = HarvesterTrail.new()
+    driveStraight(trail, 0, 0, 600)
+    for a = 0, math.pi, 0.02 do
+        trail:add(4 - 4 * math.cos(a), 600 + 4 * math.sin(a))
+    end
+    driveStraight(trail, 8, 600, 550)
+    local back, off = trail:distanceBack(0, 100, math.huge)
+    lu.assertAlmostEquals(off, 0, 0.1)
+    lu.assertAlmostEquals(back, 500 + 4 * math.pi + 50, 1)
+end
+
+function TestHarvesterTrail:testUnlessAskedForMoreOnlyTheRecentTrackCounts()
+    -- the unloader at the pipe is measured on the last nearLength m only: an old pass close by does not count
+    local trail = HarvesterTrail.new()
+    driveStraight(trail, 0, 0, 600)
+    for a = 0, math.pi, 0.02 do
+        trail:add(4 - 4 * math.cos(a), 600 + 4 * math.sin(a))
+    end
+    driveStraight(trail, 8, 600, 300)
+    local _, off = trail:distanceBack(0, 300)
+    lu.assertAlmostEquals(off, 8, 0.1)
+    _, off = trail:distanceBack(0, 300, math.huge)
+    lu.assertAlmostEquals(off, 0, 0.1)
+end
+
 function TestHarvesterTrail:testDistanceAlongTheTrackOfAPoint()
     local trail = HarvesterTrail.new()
     driveStraight(trail, 0, 0, 50)
     -- a point 2 m beside the track at z = 30 lies 20 m back along it
     lu.assertAlmostEquals(trail:distanceBack(2, 30), 20, 0.1)
+end
+
+function TestHarvesterTrail:testBehindTheStartOfTheTrackTheDistanceGrowsOn()
+    -- an unloader waiting behind where the harvester started: the track counts as extended straight back
+    local trail = HarvesterTrail.new()
+    driveStraight(trail, 0, 0, 6)
+    local back, off = trail:distanceBack(0, -12)
+    lu.assertAlmostEquals(back, 18, 0.1)
+    lu.assertAlmostEquals(off, 0, 1e-6)
+end
+
+function TestHarvesterTrail:testFarBehindTheStartIsNotOnTheTrack()
+    -- the straight extension back only reaches as far as an unloader would wait behind the start
+    local trail = HarvesterTrail.new()
+    driveStraight(trail, 0, 0, 6)
+    local _, off = trail:distanceBack(0, -200)
+    lu.assertTrue(off > 100, string.format("%.1f m off", off))
 end
 
 function TestHarvesterTrail:testPursuitPointLiesAheadOnTheTrackButNotBeyondTheLimit()

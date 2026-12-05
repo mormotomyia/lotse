@@ -111,6 +111,51 @@ function TestCourseConflict:testDrivingAwayFromEachOtherIsNoHeadOn()
     lu.assertEquals(#r.headOn, 0)
 end
 
+function TestCourseConflict:testTurningTowardsEachOtherAtTheRowEndsIsNoHeadOn()
+    -- two lands meeting: at the same row end one turns down to its next row, the other up to its next row; the
+    -- straight lines that stand for the turns face each other 34 m apart, but they stay 20 m apart
+    local function turning(z0, z1)
+        local c = course({ { 200, z0 }, { 278, z0 } })
+        c.waypoints[#c.waypoints].turnStart = true
+        table.insert(c.waypoints, { x = 278, z = z1, section = "row", turnEnd = true })
+        for x = 273, 200, -5 do
+            table.insert(c.waypoints, { x = x, z = z1, section = "row" })
+        end
+        return c
+    end
+    local r = ConflictChecker.check({ turning(60, 53), turning(26, 33) }, OPTS)
+    lu.assertEquals(#r.headOn, 0)
+    lu.assertTrue(r.ok)
+end
+
+function TestCourseConflict:testParkedVehiclesNeedOnlyRoomForTheirFoldedHeaders()
+    -- two choppers drive out to the field edge 6 m apart, the header folded: 3.3 m wide each, 1 m between them
+    local function parking(x)
+        local c = course({ { x, 0 }, { x, 30 } })
+        for _, wp in ipairs(c.waypoints) do
+            wp.section = "park"
+        end
+        return c
+    end
+    local r = ConflictChecker.check({ parking(0), parking(6) }, OPTS)
+    lu.assertTrue(r.ok)
+    -- harvesting there they would need a header width and the margin between their tracks
+    r = ConflictChecker.check({ course({ { 0, 0 }, { 0, 30 } }), course({ { 6, 0 }, { 6, 30 } }) }, OPTS)
+    lu.assertFalse(r.ok)
+    -- a parked one next to a harvesting one: half a header, half a folded one and the margin (7.9 m)
+    local passing = course({ { 8, -40 }, { 8, 40 } })
+    lu.assertTrue(ConflictChecker.check({ parking(0), passing }, OPTS).ok)
+    passing = course({ { 7.5, -40 }, { 7.5, 40 } })
+    lu.assertFalse(ConflictChecker.check({ parking(0), passing }, OPTS).ok)
+end
+
+function TestCourseConflict:testDoneItHasItsHeaderFolded()
+    -- also where there is no room to drive to a parking place (no headland: the last row ends at the field edge)
+    local c = course({ { 0, 0 }, { 0, 30 } })
+    lu.assertFalse(ConflictChecker.positionAt(c, 10).parked)
+    lu.assertTrue(ConflictChecker.positionAt(c, 40).parked)
+end
+
 function TestCourseConflict:testWaitingVehicleIsAnObstacle()
     -- vehicle 2 waits at (3, 50) while vehicle 1 drives past
     local r = ConflictChecker.check({ course({ { 0, 0 }, { 0, 100 } }), course({ { 3, 50 }, { 3, 60 } }, 500) }, OPTS)

@@ -27,6 +27,8 @@ Track: if the harvester brings the track it drove (harvester.trail, a HarvesterT
 and fallBack the target lies on that track, the distance is measured along it and the unloader steers along
 it (aimX/aimZ). So it follows the harvester through a 180 degree turn instead of cutting across it.
 
+Lag: how far the unloader is behind its place at the pipe (the harvester waits for it, HarvestTeam).
+
 Speed: match the harvester, catch up at up to maxFieldSpeed, but only as fast as it can still brake to the
 harvester's speed at the target (approachDeceleration). Never reverses unless the harvester does.
 Never runs away from the harvester: while driving away from it (more than awayMinDistance away, or anywhere
@@ -53,6 +55,7 @@ ChopperEscort.DEFAULTS = {
     followDistance = 12.0,      -- m, centre to centre when waiting behind
     diagonalLateral = 4.0,      -- m, sideways when waiting diagonally behind
     rejoinLateralShare = 0.8,   -- share of the side distance reached before moving forward
+    rejoinSpeed = 2.0,          -- m/s, moving out at least this fast toward a waiting harvester, while clear of its rear
     -- behind the harvester (estimates, to be checked in the game)
     behindMinGap = 3.0,         -- m, harvester rear to unloader front, standing
     behindGapTime = 0.8,        -- s, additional gap per m/s of harvester speed
@@ -139,6 +142,7 @@ end
 ---@param unloader table x, z, optional width, optional dirX/dirZ (its heading: then it never runs away from the harvester)
 ---@param params table|nil parameter overrides
 ---@return table mode, side, targetX, targetZ, targetDirX, targetDirZ (the target is a pose), aimX, aimZ, onTrail, sideOffset, longitudinal, speed, moveForwards,
+---         lag (m it is behind its place at the pipe, 0 if not behind, while the harvester turns or it falls back on purpose),
 ---         gap, maxLateralOffset, harvesterMaxSpeed (the last three only behind)
 function ChopperEscort.compute(harvester, unloader, params)
     local function p(name)
@@ -165,7 +169,7 @@ function ChopperEscort.compute(harvester, unloader, params)
 
     local turningTowardUnloader = sideSign ~= 0 and turnRate * sideSign > p("turnDeadband")
     local result = {}
-    local mode, side, long
+    local mode, side, long, place
 
     if harvester.isTurning then
         mode, long = "turn", -p("followDistance")
@@ -197,6 +201,7 @@ function ChopperEscort.compute(harvester, unloader, params)
                 side = side + extra
             end
         end
+        place = long
         -- behind the target and not yet out to the side: move out first, do not drive into its back
         if mode ~= "fallBack" and unloaderLong < long and unloaderSide < p("rejoinLateralShare") * side then
             mode, long = "rejoin", unloaderLong
@@ -228,6 +233,14 @@ function ChopperEscort.compute(harvester, unloader, params)
     else
         velocity = math.max(0, velocity)        -- never reverse on its own
     end
+    if mode == "rejoin" and not harvester.reversing and place - unloaderLong > 0 then
+        -- a waiting harvester does not pull it along: drive on while moving out, but not into its rear
+        local clearOfRear = unloaderLong + p("unloaderFrontOffset") <= -(p("harvesterRearOffset") + p("behindMinGap"))
+        local clearBeside = unloaderSide >= (p("workingWidth") + (unloader.width or p("unloaderWidth"))) / 2
+        if clearOfRear or clearBeside then
+            velocity = math.max(velocity, p("rejoinSpeed"))
+        end
+    end
     velocity = math.max(-p("maxFieldSpeed"), math.min(p("maxFieldSpeed"), velocity))
 
     if not onTrail then
@@ -238,6 +251,10 @@ function ChopperEscort.compute(harvester, unloader, params)
         local lead = harvester.reversing and -p("aimLead") or p("aimLead")
         result.aimX, result.aimZ = result.targetX + fx * lead, result.targetZ + fz * lead
     end
+    -- how far it lags behind its place at the pipe (while rejoining its target is level with it, its place is not)
+    -- along the track only as far as it is straight back: an old pass of the track nearby is not its way to the place
+    local lagError = mode == "rejoin" and (place - unloaderLong) or math.min(longError, long - unloaderLong)
+    result.lag = (mode == "turn" or mode == "fallBack") and 0 or math.max(0, lagError)
     result.mode = mode
     result.side = sideName
     result.onTrail = onTrail or false

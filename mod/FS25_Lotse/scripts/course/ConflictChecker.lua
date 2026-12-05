@@ -13,17 +13,21 @@ Model:
   * Waypoints are connected by straight lines, also between turnStart and turnEnd: the turn manoeuvre the
     driver makes there is approximated by a straight connection at the same speed.
 Reports:
-  * minDistance between any two vehicle centres (and when / which pair)
-  * head-on encounters: opposite headings (more than 135 degrees apart), facing each other, closer than
-    `lookahead`, and sideways (across the heading) less than headerWidth + margin apart, i.e. on the same or
-    a neighbouring track. One entry per pair and encounter.
-  ok = no head-on encounter and minDistance >= headerWidth + margin
+  * minDistance between any two vehicle centres (and when / which pair), and minClearance: the smallest room
+    between them, the centre distance less half the width of each (headerWidth; parkedWidth, the header folded,
+    on its way to its parking place, the "park" section, and after its course end)
+  * head-on encounters (not while one of them is in a turn, between turnStart and turnEnd: there the heading of
+    the straight connection is not where it goes; the distances still count): opposite headings (more than 135 degrees apart), facing each other, closer than
+    `lookahead`, and sideways (across the heading) less than the two half widths + margin apart, i.e. on the
+    same or a neighbouring track. One entry per pair and encounter.
+  ok = no head-on encounter and minClearance >= margin
 ]]
 
 ConflictChecker = {}
 
 ConflictChecker.DEFAULTS = {
     margin = 1.0,        -- m, extra room between the headers
+    parkedWidth = 3.3,   -- m, a harvester with its header folded
     step = 1.0,          -- m, simulation step (distance driven per step)
     lookahead = 50.0,    -- m, how far ahead an oncoming vehicle counts as an encounter
     oppositeCos = -0.7,  -- headings whose dot product is below this are opposite
@@ -76,14 +80,15 @@ function ConflictChecker.positionAt(course, t)
     local wps = course.waypoints
     local s = t - p.delay
     if #wps == 1 then
-        return { x = wps[1].x, z = wps[1].z, hx = 0, hz = 1, moving = false }
+        return { x = wps[1].x, z = wps[1].z, hx = 0, hz = 1, moving = false, parked = wps[1].section == "park" }
     end
     if s <= 0 then
-        return { x = wps[1].x, z = wps[1].z, hx = p.hx[1], hz = p.hz[1], moving = false }
+        return { x = wps[1].x, z = wps[1].z, hx = p.hx[1], hz = p.hz[1], moving = false,
+                 parked = wps[1].section == "park" }
     end
     local n = #wps
     if s >= p.length then
-        return { x = wps[n].x, z = wps[n].z, hx = p.hx[n - 1], hz = p.hz[n - 1], moving = false }
+        return { x = wps[n].x, z = wps[n].z, hx = p.hx[n - 1], hz = p.hz[n - 1], moving = false, parked = true }
     end
     -- binary search for the segment containing s
     local lo, hi = 1, n - 1
@@ -101,12 +106,16 @@ function ConflictChecker.positionAt(course, t)
     return {
         x = wps[i].x + f * (wps[i + 1].x - wps[i].x),
         z = wps[i].z + f * (wps[i + 1].z - wps[i].z),
-        hx = p.hx[i], hz = p.hz[i], moving = true,
+        hx = p.hx[i], hz = p.hz[i], moving = true, turning = wps[i].turnStart == true,
+        parked = wps[i + 1].section == "park",
     }
 end
 
 --- true if a and b face each other on the same or a neighbouring track
 local function headOn(a, b, lateralLimit, opt)
+    if a.turning or b.turning then
+        return false                -- the straight line standing for a turn says nothing about where it goes
+    end
     if a.hx * b.hx + a.hz * b.hz > opt.oppositeCos then
         return false
     end
@@ -139,7 +148,9 @@ function ConflictChecker.check(courses, opts)
         opt[k] = v
     end
     assert(opt.headerWidth, "headerWidth required")
-    local limit = opt.headerWidth + opt.margin
+    local function halfWidth(pos)
+        return (pos.parked and opt.parkedWidth or opt.headerWidth) / 2
+    end
 
     local tEnd = 0
     for _, c in ipairs(courses) do
@@ -147,7 +158,7 @@ function ConflictChecker.check(courses, opts)
         tEnd = math.max(tEnd, p.delay + p.length)
     end
 
-    local result = { minDistance = math.huge, headOn = {} }
+    local result = { minDistance = math.huge, minClearance = math.huge, headOn = {} }
     local inEncounter = {}
     local nSteps = math.ceil(tEnd / opt.step)
     for k = 0, nSteps do
@@ -165,8 +176,10 @@ function ConflictChecker.check(courses, opts)
                     result.minPair = { i, j }
                     result.minTime = t
                 end
+                local room = halfWidth(a) + halfWidth(b)
+                result.minClearance = math.min(result.minClearance, d - room)
                 local key = i * 100 + j
-                local isHeadOn, lateral, dist = headOn(a, b, limit, opt)
+                local isHeadOn, lateral, dist = headOn(a, b, room + opt.margin, opt)
                 if isHeadOn then
                     if not inEncounter[key] then
                         table.insert(result.headOn, { a = i, b = j, t = t, lateral = lateral, distance = dist })
@@ -178,6 +191,6 @@ function ConflictChecker.check(courses, opts)
             end
         end
     end
-    result.ok = #result.headOn == 0 and result.minDistance >= limit
+    result.ok = #result.headOn == 0 and result.minClearance >= opt.margin
     return result
 end

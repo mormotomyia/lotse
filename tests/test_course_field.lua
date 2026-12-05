@@ -200,7 +200,7 @@ function TestCourseField:testHeadlandRoundsComeFirstFromOutsideIn()
     local c = generate({ nHeadlands = 2 })[1]
     local seenRow, lastHeadland = false, 0
     for _, wp in ipairs(c.waypoints) do
-        if wp.section == "row" then
+        if wp.section == "row" or wp.section == "park" then
             seenRow = true
         else
             lu.assertEquals(wp.section, "headland")
@@ -346,33 +346,120 @@ function TestCourseField:testSecondHeadlandHasTheOuterRoundOnTheHarvestedSide()
     lu.assertTrue(checked > 20)
 end
 
--- splitting the rows into lands -------------------------------------------------------------------------------
+-- splitting the rows into lands, opened in pairs (FieldCourse.planLands) ------------------------------------------
 
-function TestCourseField:testSplitLandsBalancesTheWork()
-    lu.assertEquals(FieldCourse.splitLands({ 10, 10, 10, 10 }, 2, 2), { { 1, 2 }, { 3, 4 } })
-    lu.assertEquals(FieldCourse.splitLands({ 10, 10, 10, 10, 10, 10 }, 3, 2), { { 1, 2 }, { 3, 4 }, { 5, 6 } })
-    lu.assertEquals(FieldCourse.splitLands({ 5 }, 1, 1), { { 1, 1 } })
+local function shape(plan)
+    local out = {}
+    for i, l in ipairs(plan) do
+        out[i] = { l.first, l.last, l.firstRow, l.step }
+    end
+    return out
 end
 
-function TestCourseField:testSplitLandsKeepsAMinimumNumberOfRows()
-    lu.assertEquals(FieldCourse.splitLands({ 100, 10, 10, 10, 10, 10 }, 2, 2), { { 1, 2 }, { 3, 6 } })
-    local lands, reason = FieldCourse.splitLands({ 10, 10, 10 }, 2, 2)
+function TestCourseField:testOneLandStartsAtTheEdge()
+    lu.assertEquals(shape(FieldCourse.planLands({ 5 }, 1, 1)), { { 1, 1, 1, 1 } })
+    lu.assertEquals(shape(FieldCourse.planLands({ 10, 10, 10 }, 1, 1)), { { 1, 3, 1, 1 } })
+end
+
+function TestCourseField:testTwoLandsAreOpenedTogetherAtTheirBorderAndWorkedApart()
+    -- land 1 from the border down to the low edge, land 2 from the border up to the high edge
+    local plan = FieldCourse.planLands({ 10, 10, 10, 10 }, 2, 2, 40)
+    lu.assertEquals(shape(plan), { { 1, 2, 2, -1 }, { 3, 4, 3, 1 } })
+    -- the second chopper of the pair enters its first row pairGap m after the first
+    lu.assertEquals(plan[1].start, 0)
+    lu.assertEquals(plan[2].start, 40)
+end
+
+function TestCourseField:testWithAnOddNumberTheLastLandStartsAtTheHighEdge()
+    local plan = FieldCourse.planLands({ 10, 10, 10, 10, 10, 10, 10, 10, 10 }, 3, 2, 40)
+    lu.assertEquals(plan[1].firstRow, plan[1].last)
+    lu.assertEquals(plan[1].step, -1)
+    lu.assertEquals(plan[2].firstRow, plan[2].first)
+    lu.assertEquals(plan[2].step, 1)
+    lu.assertEquals(plan[3].firstRow, 9)
+    lu.assertEquals(plan[3].step, -1)
+end
+
+function TestCourseField:testNoLandStartsBeforeTheLandBeforeIt()
+    -- the harvester on the next inner ring must not catch up with the second of a pair on the headland; the second
+    -- of a pair starts at least pairGap after the first
+    for n = 3, 4 do
+        local plan = FieldCourse.planLands({ 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10 }, n, 2, 40)
+        lu.assertEquals(plan[1].start, 0)
+        for k = 2, n do
+            lu.assertTrue(plan[k].start >= plan[k - 1].start, "land " .. k)
+            if k % 2 == 0 then
+                lu.assertTrue(plan[k].start >= plan[k - 1].start + 40, "land " .. k)
+            end
+        end
+    end
+end
+
+function TestCourseField:testFourLandsAreTwoPairs()
+    local plan = FieldCourse.planLands({ 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10 }, 4, 2, 40)
+    local steps = {}
+    for i, l in ipairs(plan) do
+        steps[i] = l.step
+        lu.assertEquals(l.firstRow, l.step == 1 and l.first or l.last)
+    end
+    lu.assertEquals(steps, { -1, 1, -1, 1 })
+end
+
+local function finishOf(costs, l)
+    local sum = l.start
+    for r = l.first, l.last do sum = sum + costs[r] end
+    return sum
+end
+
+function TestCourseField:testTheSplitWithTheEarliestEndIsChosen()
+    -- 12 rows of 100 m, 3 harvesters: 4/4/4. Lands 2 and 3 would enter their neighbouring last rows at the same
+    -- moment, the same way: one of them starts pairGap later and follows the other (end after 480 m of work, not
+    -- 500 m with 5/3/4)
+    local costs = { 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100 }
+    local plan = FieldCourse.planLands(costs, 3, 2, 40)
+    lu.assertEquals({ plan[1].last - plan[1].first + 1, plan[2].last - plan[2].first + 1,
+                      plan[3].last - plan[3].first + 1 }, { 4, 4, 4 })
+    local latest = 0
+    for _, l in ipairs(plan) do
+        lu.assertEquals(l.finish, finishOf(costs, l))
+        latest = math.max(latest, l.finish)
+    end
+    lu.assertEquals(latest, 480)
+end
+
+function TestCourseField:testWhereTwoLandsMeetTheLastRowsAreDrivenOneBehindTheOtherOrOneAfterTheOther()
+    -- every split chosen: if the two last rows at the border are harvested at the same time, both go the same way
+    -- (rows alternate, the first row of every land goes the same way) and one enters pairGap or more after the other
+    local sets = {}
+    for m = 8, 30 do
+        local uniform, varied = {}, {}
+        for i = 1, m do
+            uniform[i] = 100
+            varied[i] = 80 + (i * 37) % 50
+        end
+        table.insert(sets, uniform)
+        table.insert(sets, varied)
+    end
+    for _, costs in ipairs(sets) do
+        for n = 3, 4 do
+            local plan = FieldCourse.planLands(costs, n, 2, 40)
+            local a, b = plan[2], plan[3]
+            lu.assertEquals(b.first, a.last + 1)
+            local ea, eb = a.finish - costs[a.last], b.finish - costs[b.first]
+            if a.finish > eb and b.finish > ea then
+                lu.assertEquals((a.last - a.first) % 2, (b.last - b.first) % 2, "the same way")
+                lu.assertTrue(math.abs(ea - eb) >= 40 - 1e-6, string.format("%d rows, %d lands: %.0f m apart",
+                        #costs, n, math.abs(ea - eb)))
+            end
+        end
+    end
+end
+
+function TestCourseField:testPlanLandsKeepsAMinimumNumberOfRows()
+    local lands, reason = FieldCourse.planLands({ 10, 10, 10 }, 2, 2)
     lu.assertNil(lands)
     lu.assertEquals(reason, "rows")
 end
-
---- the border between land k and k+1: harvester k must not reach its last row (next to the border) before
---- harvester k+1 has finished its first row (on the other side of the border) plus a clearance
-function TestCourseField:testSplitLandsKeepsTheBorderRowsApartInTime()
-    -- a single short row first: land 1 would reach the border while land 2 is still on its long first row
-    lu.assertEquals(FieldCourse.splitLands({ 100, 10, 10, 10, 10, 10 }, 2, 1), { { 1, 2 }, { 3, 6 } })
-    lu.assertEquals(FieldCourse.splitLands({ 50, 50, 50, 10, 10, 10 }, 2, 2, 0), { { 1, 2 }, { 3, 6 } })
-    lu.assertEquals(FieldCourse.splitLands({ 50, 50, 50, 10, 10, 10 }, 2, 2, 5), { { 1, 3 }, { 4, 6 } })
-    local lands, reason = FieldCourse.splitLands({ 10, 10, 100, 100 }, 2, 2, 0)
-    lu.assertNil(lands)
-    lu.assertEquals(reason, "timing")
-end
-
 -- shapes ---------------------------------------------------------------------------------------------------
 
 function TestCourseField:testDenseBoundaryLikeTheGameDelivers()

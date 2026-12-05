@@ -46,6 +46,64 @@ function TestChopperEscort:testDrivesBesideThePipeWhenGoingStraight()
     lu.assertAlmostEquals(r.longitudinal, P.alongOffset, 1e-9)
 end
 
+-- how far the unloader lags behind its place at the pipe (the chopper waits for it) ----------------
+
+function TestChopperEscort:testAtThePipeTheUnloaderDoesNotLag()
+    lu.assertAlmostEquals(ChopperEscort.compute(harvester(), besideUnloader()).lag, 0, 1e-9)
+end
+
+function TestChopperEscort:testBesideButFurtherBackItLags()
+    local r = ChopperEscort.compute(harvester(), unloaderAt(P.pipeLateral, P.alongOffset - 20))
+    lu.assertAlmostEquals(r.lag, 20, 1e-9)
+end
+
+function TestChopperEscort:testStillBehindTheChopperBeforeMovingOutItLagsToo()
+    -- rejoin: it first moves out sideways, its target is level with it, but its place at the pipe is ahead
+    local r = ChopperEscort.compute(harvester(), unloaderAt(0, -20))
+    lu.assertEquals(r.mode, "rejoin")
+    lu.assertAlmostEquals(r.lag, 20 + P.alongOffset, 1e-9)
+end
+
+function TestChopperEscort:testBehindTheChopperTheLagIsMeasuredFromItsPlaceBehind()
+    local h = harvester({ pipeSide = false, speed = 0 })
+    local r = ChopperEscort.compute(h, unloaderAt(0, -30))
+    lu.assertEquals(r.mode, "behind")
+    lu.assertAlmostEquals(r.lag, 30 + r.longitudinal, 1e-9)
+end
+
+function TestChopperEscort:testAnOldPassOfTheTrackNearbyIsNoLag()
+    -- beside the chopper, but on the track it drove one row earlier: along the track that is far back
+    local trail = { length = function() return 400 end, pointBack = function(_, d) return 0, -d, 0, 1 end,
+                    distanceBack = function() return 364 end, pursuitPoint = function() return 0, -10 end }
+    local h = harvester({ pipeSide = false, trail = trail })
+    local r = ChopperEscort.compute(h, unloaderAt(7, -2))
+    lu.assertEquals(r.mode, "behind")
+    lu.assertEquals(r.lag, 0)
+end
+
+function TestChopperEscort:testTooCloseIsNoLag()
+    local h = harvester({ pipeSide = false, speed = 0 })
+    lu.assertEquals(ChopperEscort.compute(h, unloaderAt(0, -6)).lag, 0)
+end
+
+function TestChopperEscort:testWhileTheChopperTurnsNothingLags()
+    local r = ChopperEscort.compute(harvester({ isTurning = true }), unloaderAt(0, -40))
+    lu.assertEquals(r.lag, 0)
+end
+
+function TestChopperEscort:testAWaitingChopperIsReachedWhileMovingOut()
+    -- the chopper waits for its unloader: the unloader moves out sideways while driving on slowly
+    local r = ChopperEscort.compute(harvester({ speed = 0 }), unloaderAt(0, -20))
+    lu.assertEquals(r.mode, "rejoin")
+    lu.assertTrue(r.speed >= P.rejoinSpeed - 1e-9, string.format("%.2f m/s", r.speed))
+end
+
+function TestChopperEscort:testRightBehindTheWaitingChopperItDoesNotDriveIntoIt()
+    local r = ChopperEscort.compute(harvester({ speed = 0 }), unloaderAt(0, -9))
+    lu.assertEquals(r.mode, "rejoin")
+    lu.assertEquals(r.speed, 0)
+end
+
 function TestChopperEscort:testWorldTargetFollowsHeadingAndPipeSide()
     -- facing +x: left is -z, so a right pipe is at +z
     local h = harvester({ x = 100, z = 50, dirX = 1, dirZ = 0 })

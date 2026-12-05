@@ -46,6 +46,10 @@ FieldSim.DEFAULTS = {
     ringGap = 40,                   -- m, FieldCoordinator.minGap: the outer unloader (behind its chopper) keeps
                                     -- 15 m from the inner chopper, also when a corner lies between them
     arrivedDistance = 3,            -- m, the unloader has reached its harvester once this close to its target
+    closeUnloaders = 10,            -- m, unloaders closer than this are listed (result.closeUnloaders)
+    -- outlines for the room between vehicles: across, ahead of and behind the vehicle's position
+    parkedOutline = { width = 3.3, front = 5, rear = 4 },      -- chopper with its header folded
+    unloaderOutline = { width = 3.0, front = 4, rear = 12 },   -- tractor and wagon as one body (for now)
     dt = 0.05,                      -- s
     maxTime = 6000,                 -- s
     sampleEvery = nil,              -- s, record positions for pictures; nil: none
@@ -55,9 +59,68 @@ local function cellKey(ix, iz)
     return ix * 100000 + iz
 end
 
+--- corners of the outline of a vehicle at (x, z) facing yaw
+local function outlineCorners(x, z, yaw, o)
+    local fx, fz, lx, lz = math.sin(yaw), math.cos(yaw), math.cos(yaw), -math.sin(yaw)
+    local hw = o.width / 2
+    local out = {}
+    for _, c in ipairs({ { o.front, hw }, { o.front, -hw }, { -o.rear, -hw }, { -o.rear, hw } }) do
+        table.insert(out, { x = x + fx * c[1] + lx * c[2], z = z + fz * c[1] + lz * c[2] })
+    end
+    return out
+end
+
+local function pointSegment(p, a, b)
+    local ex, ez = b.x - a.x, b.z - a.z
+    local l2 = ex * ex + ez * ez
+    local f = l2 > 0 and math.max(0, math.min(1, ((p.x - a.x) * ex + (p.z - a.z) * ez) / l2)) or 0
+    return math.sqrt((a.x + ex * f - p.x) ^ 2 + (a.z + ez * f - p.z) ^ 2)
+end
+
+local function inside(p, poly)
+    local sign
+    for i = 1, #poly do
+        local a, b = poly[i], poly[i % #poly + 1]
+        local c = (b.x - a.x) * (p.z - a.z) - (b.z - a.z) * (p.x - a.x)
+        if sign == nil then
+            sign = c > 0
+        elseif (c > 0) ~= sign then
+            return false
+        end
+    end
+    return true
+end
+
+--- room between two convex outlines, 0 if they overlap
+local function room(pa, pb)
+    for _, p in ipairs(pa) do
+        if inside(p, pb) then return 0 end
+    end
+    for _, p in ipairs(pb) do
+        if inside(p, pa) then return 0 end
+    end
+    local best = math.huge
+    for _, pair in ipairs({ { pa, pb }, { pb, pa } }) do
+        local poly = pair[2]
+        for _, p in ipairs(pair[1]) do
+            for i = 1, #poly do
+                best = math.min(best, pointSegment(p, poly[i], poly[i % #poly + 1]))
+            end
+        end
+    end
+    return best
+end
+FieldSim.room, FieldSim.outlineCorners = room, outlineCorners
+
 ---@param opts table|nil overrides of FieldSim.DEFAULTS
 ---@return table time, harvested (0..1), units = {{finishedAt, outsideTime, maxOutside, outsideOnLand (s outside
----         while its chopper harvests its land), cropTime, minToUnloader, minToForeignHarvester, maxToHarvester,
+---         while its chopper harvests its land), cropTime, minToUnloader, minToForeignHarvester (centre distance to
+---         another team's chopper while that one harvests), minRoomToParked (m between the outlines of the unloader
+---         and another team's parked chopper), cutWhileParking, harvesterEnd, unloaderEnd {x, z, yaw}, area,
+---         areaHeadland (m^2 this chopper cut first, all / on its headland), landStart (s, it reached its land),
+---         stoodTime (s it stood before it was done), maxToHarvester, neighbours { oppositeWay (s two choppers were
+---         on neighbouring rows going opposite ways), minGap (m, smallest distance along the rows between two choppers
+---         on neighbouring rows going the same way), secondAhead (s the second of a pair was ahead of the first) },
 ---         minRingGap (m the chopper was at least behind the one on the next outer ring while both harvested their
 ---         headland, measured along the outer one's course; negative = ahead of it; nil for the outermost)}}, minUnloaderDistance, minUnloaderToForeignHarvester, samples, courses
 function FieldSim.run(opts)
@@ -178,18 +241,27 @@ function FieldSim.run(opts)
             course = c, team = team, h = h, u = u, arrived = false,
             firstRow = firstRowStart(c), line = headlandLine(c), outer = v > 1 and v - 1 or nil,
             m = { outsideTime = 0, maxOutside = 0, outsideOnLand = 0, cropTime = 0, cropAt = {},
-                  minToUnloader = math.huge, minToForeignHarvester = math.huge, maxToHarvester = 0 },
+                  minToUnloader = math.huge, minToForeignHarvester = math.huge, maxToHarvester = 0,
+                  minRoomToParked = math.huge, cutWhileParking = false,
+                  area = 0, areaHeadland = 0, stoodTime = 0 },
         })
     end
 
 
-    local function cut(pose)
+    --- cells of 1 m^2 cut by the header; the first chopper to cut a cell gets its area
+    local function cut(pose, unit, onHeadland)
         local half = o.workingWidth / 2
         for off = -half + 0.25, half - 0.25, 0.5 do
             local cx, cz = pose.x + pose.dirZ * off, pose.z - pose.dirX * off
             if outside(cx, cz) == 0 then
                 local k = cellKey(math.floor(cx), math.floor(cz))
-                cutAt[k] = cutAt[k] or true
+                if not cutAt[k] then
+                    cutAt[k] = true
+                    unit.m.area = unit.m.area + 1
+                    if onHeadland then
+                        unit.m.areaHeadland = unit.m.areaHeadland + 1
+                    end
+                end
             end
         end
     end
@@ -197,6 +269,10 @@ function FieldSim.run(opts)
     -- the field's operations lead: keeps the choppers on the headland rings in order (mod code)
     local coordinator = FieldCoordinator.new(courses, { minGap = o.ringGap })
 
+    -- every time two unloaders came closer than closeUnloaders m: { a, b, from, to, minDistance }
+    local close, openClose = {}, {}
+    -- two choppers on neighbouring rows at the same time (not in a turn): how they drove
+    local neighbours = { oppositeWay = 0, minGap = math.huge, secondAhead = 0 }
     local dt, t = o.dt, 0
     local samples, nextSample = {}, 0
     while t < o.maxTime do
@@ -226,11 +302,25 @@ function FieldSim.run(opts)
             s.done = s.team:isFinished()
             allDone = allDone and s.done
             s.mode = s.team:unloaderMode() ~= "escort" and s.team:unloaderMode() or r.mode
+            if o.trace then
+                o.trace(t, _, s, harvesterCmd, unloaderCmd)
+            end
             s.u:step(dt, unloaderCmd)
             s.h:step(dt, harvesterCmd)
             local working = state.isWorking and pose.speed > 0.5
             if working then
-                cut(pose)
+                cut(pose, s, state.section == "headland")
+            end
+            if not s.done and math.abs(pose.speed) < 0.1 then
+                s.m.stoodTime = s.m.stoodTime + dt
+            end
+            if s.onLand and not s.m.landStart then
+                s.m.landStart = t
+            end
+            -- harvesting its land or headland; parked: on the way to its parking place or there
+            s.parked = s.done or state.section == "park"
+            if state.section == "park" and state.isWorking then
+                s.m.cutWhileParking = true
             end
             s.started = s.started or (s.h.x - s.course.waypoints[1].x) ^ 2 + (s.h.z - s.course.waypoints[1].z) ^ 2 > 1
             if not s.onLand and s.firstRow and (s.h.x - s.firstRow.x) ^ 2 + (s.h.z - s.firstRow.z) ^ 2 < 9 then
@@ -244,6 +334,29 @@ function FieldSim.run(opts)
             end
         end
         t = t + dt
+
+        for i = 1, #units - 1 do
+            for j = i + 1, #units do
+                local si, sj = units[i].team:harvesterState(), units[j].team:harvesterState()
+                if si and sj and si.section == "row" and sj.section == "row" and not si.isTurning
+                        and not sj.isTurning and si.rowIndex and sj.rowIndex
+                        and math.abs(si.rowIndex - sj.rowIndex) == 1 then
+                    local hi, hj = units[i].h, units[j].h
+                    local dx, dz = math.sin(hi.yaw), math.cos(hi.yaw)
+                    if dx * math.sin(hj.yaw) + dz * math.cos(hj.yaw) < 0 then
+                        neighbours.oppositeWay = neighbours.oppositeWay + dt
+                    else
+                        -- along i's heading: > 0 means j is ahead of i
+                        local along = (hj.x - hi.x) * dx + (hj.z - hi.z) * dz
+                        neighbours.minGap = math.min(neighbours.minGap, math.abs(along))
+                        -- the second of a pair (j = i + 1, i odd) ahead of the first
+                        if i % 2 == 1 and j == i + 1 and along > 0 then
+                            neighbours.secondAhead = neighbours.secondAhead + dt
+                        end
+                    end
+                end
+            end
+        end
 
         for i, a in ipairs(units) do
             if a.done and not a.finishedAt then
@@ -284,9 +397,31 @@ function FieldSim.run(opts)
                     local duu = math.sqrt((a.u.x - b.u.x) ^ 2 + (a.u.z - b.u.z) ^ 2)
                     local duh = math.sqrt((a.u.x - b.h.x) ^ 2 + (a.u.z - b.h.z) ^ 2)
                     a.m.minToUnloader = math.min(a.m.minToUnloader, duu)
+                    if i < j then
+                        local key = i * 1000 + j
+                        local e = openClose[key]
+                        if duu < o.closeUnloaders then
+                            if not e then
+                                e = { a = i, b = j, from = t, minDistance = duu }
+                                openClose[key] = e
+                                table.insert(close, e)
+                            end
+                            e.to = t
+                            if duu < e.minDistance then
+                                e.minDistance, e.at = duu, t
+                                e.where = { ax = a.u.x, az = a.u.z, bx = b.u.x, bz = b.u.z, amode = a.mode, bmode = b.mode }
+                            end
+                        else
+                            openClose[key] = nil
+                        end
+                    end
                     -- a harvester that has not started yet would wait at the field edge in the game
-                    if b.started then
+                    if b.started and not b.parked then
                         a.m.minToForeignHarvester = math.min(a.m.minToForeignHarvester, duh)
+                    elseif b.parked and duh < 30 then
+                        a.m.minRoomToParked = math.min(a.m.minRoomToParked, room(
+                                outlineCorners(a.u.x, a.u.z, a.u.yaw, o.unloaderOutline),
+                                outlineCorners(b.h.x, b.h.z, b.h.yaw, o.parkedOutline)))
                     end
                 end
             end
@@ -317,14 +452,19 @@ function FieldSim.run(opts)
         end
     end
     local result = { time = t, harvested = harvested / cells, units = {}, samples = samples, courses = courses,
-                     minUnloaderDistance = math.huge, minUnloaderToForeignHarvester = math.huge }
+                     minUnloaderDistance = math.huge, minUnloaderToForeignHarvester = math.huge,
+                     minRoomToParkedHarvester = math.huge, width = W, height = H, closeUnloaders = close,
+                     neighbours = neighbours }
     for _, s in ipairs(units) do
         local m = s.m
         m.finishedAt = s.finishedAt
+        m.harvesterEnd = { x = s.h.x, z = s.h.z, yaw = s.h.yaw }
+        m.unloaderEnd = { x = s.u.x, z = s.u.z, yaw = s.u.yaw }
         m.arrived = s.arrived
         table.insert(result.units, m)
         result.minUnloaderDistance = math.min(result.minUnloaderDistance, m.minToUnloader)
         result.minUnloaderToForeignHarvester = math.min(result.minUnloaderToForeignHarvester, m.minToForeignHarvester)
+        result.minRoomToParkedHarvester = math.min(result.minRoomToParkedHarvester, m.minRoomToParked)
     end
     return result
 end
