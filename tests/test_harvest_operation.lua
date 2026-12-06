@@ -433,3 +433,16 @@ function TestHarvestOperation:testOneThatMustFindAnotherWayPlansRoundTheOneInIts
     op:afterTraffic({ A = { replanAround = "C" } })
     lu.assertNotNil(d.legs)
 end
+
+function TestHarvestOperation:testAnUnloaderWithinReachOfThePipeIsInPositionWhateverItsDriverIsDoing()
+    -- measured (v56): the active unloader stood within reach of the pipe, but its driver was still following the
+    -- track; the dispatcher held the chopper for want of an unloader in position, for 50 minutes
+    local op = newOperation()
+    local d = op:getDriver("A")
+    d.chopperId, d.state, d.inPlace = 1, "following", false
+    local input = { choppers = { at(0, 50, 0, 1), at(250, 120) }, unloaders = { A = at(-7, 48, 0, 1) } }
+    lu.assertTrue(op:inPositionFor("A", 1, input))
+    input.unloaders.A = at(-7, 20, 0, 1)
+    lu.assertFalse(op:inPositionFor("A", 1, input), "out of reach and not in place")
+    lu.assertFalse(op:inPositionFor("A", 2, input), "not its chopper")
+end

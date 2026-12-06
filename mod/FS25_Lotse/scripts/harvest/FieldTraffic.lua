@@ -628,13 +628,24 @@ function FieldTraffic:resolve(list, byId, edges, comes, out)
                         if ben then
                             self:makeWay(victim, ben, list, out)
                         end
+                    else
+                        -- nobody in it may be moved (choppers, and an unloader its chopper waits for): the unloader
+                        -- its chopper waits for finds another way round the one in its way
+                        for i = seen[cur.id], n do
+                            local c = chain[i]
+                            local pred = chain[i == seen[cur.id] and n or i - 1]
+                            if c.kind ~= "chopper" and comes[pred.id] and edges[c.id] and not comes[c.id] then
+                                out[c.id].replanAround = edges[c.id]
+                            end
+                        end
                     end
                     break
                 end
                 if isMoving(self, cur) or self.clearings[cur.id] then
                     break                               -- queuing behind one that moves
                 end
-                if edges[cur.id] and not comes[cur.id] then
+                -- one that waits for another to come stands for its own reasons, unless that one is in this chain
+                if edges[cur.id] and (not comes[cur.id] or seen[edges[cur.id]]) then
                     table.insert(chain, cur)
                     seen[cur.id] = #chain
                     cur = byId[edges[cur.id]]

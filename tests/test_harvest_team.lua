@@ -212,6 +212,31 @@ function TestHarvestTeam:testItKeepsHarvestingWhileItsUnloaderIsWithinReachWhate
     lu.assertFalse(h.allowedToDrive)
 end
 
+--- the chopper stands at (0, 53) waiting for its unloader, which stands beside it `ahead` m ahead of its place
+local function aheadOfItsPlace(ahead, isDrivable)
+    local team = HarvestTeam.new(SimCourses.straight(200, 2, "right"), { driver = DRIVER, isDrivable = isDrivable })
+    local u = pose(-ChopperEscort.DEFAULTS.pipeLateral, 53 + ChopperEscort.DEFAULTS.alongOffset + ahead, 0)
+    for i = 0, 10 do
+        local z = 50 + 0.3 * i
+        team:update(0.1, pose(0, z, 3), pose(u.x, z + ahead - 2, 0))
+    end
+    local h, uc
+    for _ = 1, 5 do
+        h, uc = team:update(0.1, pose(0, 53, 0), u)
+    end
+    return h, uc
+end
+
+function TestHarvestTeam:testAheadOfItsPlaceItBacksUpOnlyOverDrivableGround()
+    local _, uc = aheadOfItsPlace(9)
+    lu.assertFalse(uc.moveForwards, "it backs up to its place")
+    lu.assertTrue(uc.speed > 0)
+    -- behind it the ground is not drivable (measured, v55: it backed off the field onto the road)
+    local _, stuck = aheadOfItsPlace(9, function(x, z) return z > 55 end)
+    lu.assertEquals(stuck.speed, 0)
+    lu.assertTrue(stuck.stalled, "it says it cannot get to its place by itself")
+end
+
 function TestHarvestTeam:testAtTheStartTheChopperOpensItsWayAloneSoThatAnUnloaderCanFollow()
     -- nothing is harvested yet: no unloader can get to it before it has cut the first metres
     local team = HarvestTeam.new(SimCourses.straight(200, 2, "right"), { driver = DRIVER })

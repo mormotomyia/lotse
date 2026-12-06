@@ -323,3 +323,21 @@ function TestFieldTraffic:testOneStandingBehindAChopperThatWaitsForItsUnloaderPl
     lu.assertEquals(out.A.waitsFor, "H1")
     lu.assertEquals(out.A.replanAround, "H1", "the chopper stands for its own reasons: A finds another way")
 end
+
+function TestFieldTraffic:testACircleThroughAChopperWaitingForItsUnloaderTheUnloaderFindsAnotherWay()
+    -- measured (v57): H1 stood for H2's outline, H2 waited for its unloader A2 to come, A2 stood for H1's outline.
+    -- Choppers never make way, and A2 cannot be asked to make way for its own chopper: A2 finds another way round H1
+    local t = FieldTraffic.new()
+    local h1 = chopper("H1", pose(0, 0, 1, 0, 0), ahead(3))
+    local h2 = chopper("H2", pose(10.5, 0, 0, 1, 0))
+    h2.waitsFor = "A2"
+    local a2 = unloader("A2", R.pipe, pose(-10, 0, 1, 0, 0), ahead(3))
+    local out
+    for _ = 1, 40 do
+        out = t:update(0.05, { h1, h2, a2 })
+    end
+    lu.assertEquals(out.H1.waitsFor, "H2")
+    lu.assertEquals(out.H1.cmd.speed, 0, "H1 stands for H2")
+    lu.assertEquals(out.A2.waitsFor, "H1")
+    lu.assertEquals(out.A2.replanAround, "H1")
+end

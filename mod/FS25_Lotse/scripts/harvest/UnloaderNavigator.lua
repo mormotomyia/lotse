@@ -55,6 +55,7 @@ UnloaderNavigator.DEFAULTS = {
                                 -- shortest first, then further if no curve fits         -- m, this close to a lane node (and heading along it) it is on the road
     etaDetour = 1.3,            -- straight line times this
     escapeRadius = 20,          -- m, an unloader standing in crop may leave it this far through the crop
+    startClearance = 2.5,       -- m kept between where it stands and a shrunk obstacle (its half width + margin)
     reverseSpeed = 1.5,         -- m/s backing up (reverseTo)
     maxTripOptions = 3,         -- tripTo tries only the fastest of its ways (across the field, over the road)
     -- turning round (decided by the user: never a round of the field only to change direction)
@@ -88,12 +89,16 @@ end
 
 --- runs fn with the escape from the crop allowed if the unloader stands in it
 function UnloaderNavigator:escaping(pose, fn)
+    -- where it stands: an obstacle too close to it is shrunk, so it can always leave (see drivable)
+    self.from = { x = pose.x, z = pose.z }
     if self:standsFree(pose) then
-        return fn()
+        local a, b = fn()
+        self.from = nil
+        return a, b
     end
     self.escape = { x = pose.x, z = pose.z }
     local a, b = fn()
-    self.escape = nil
+    self.escape, self.from = nil, nil
     return a, b
 end
 
@@ -119,11 +124,22 @@ end
 function UnloaderNavigator:drivable()
     local isDrivable, escape, ownId = self.isDrivable, self.escape, self.ownId
     local obstacles = self.obstacles
-    if ownId ~= nil then
+    local from = self.from
+    if ownId ~= nil or from ~= nil then
         obstacles = {}
         for _, o in ipairs(self.obstacles) do
-            if o.id ~= ownId then
-                table.insert(obstacles, o)
+            if o.id == nil or o.id ~= ownId then
+                if from then
+                    -- one whose circle (with its own half width) covers where it stands is shrunk so that it can
+                    -- leave (measured, v58: 7.9 m from its standing chopper every plan failed, 26 times)
+                    local d = math.sqrt((o.x - from.x) ^ 2 + (o.z - from.z) ^ 2) - self.startClearance
+                    if d < o.r then
+                        o = d >= 0.5 and { x = o.x, z = o.z, r = d, id = o.id } or nil
+                    end
+                end
+                if o then
+                    table.insert(obstacles, o)
+                end
             end
         end
     end

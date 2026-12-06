@@ -96,6 +96,7 @@ UnloaderDriver.DEFAULTS = {
     meetLead = 15,              -- m: meetAhead, it is at its meeting point at least this far before the chopper
     meetTurnMargin = 20,        -- m: no meeting point closer than this to the chopper's next turn
     pipeCreepSpeed = 1.0,       -- m/s: called to the pipe, on the track at its place but not yet facing along it,
+    escortStall = 3,            -- s the escort may not move it while its chopper waits for it, then it plans a way
     pipeCreepMin = 9,           -- it creeps on along the track (straightening up) down to this far behind the
                                 -- chopper (measured: it stood crooked at its place, the chopper waited for it)
 }
@@ -843,10 +844,20 @@ function UnloaderDriver:updateState(c)
                 return cmd
             end
         end
+        if self.state == "escort" and c.escortCommand and c.escortCommand.stalled then
+            self.stalledFor = (self.stalledFor or 0) + self.dtNow
+        else
+            self.stalledFor = 0
+        end
         if role == "active" and team and self.state == "escort" and not self:nearChopper(team, pose) then
             -- far from its chopper: a planned way there, not the escort's steering
             self.state, self.legs = "approaching", nil
             self.why = "far from its chopper: plans a way there instead of the escort steering it"
+        elseif role == "active" and self.state == "escort" and c.escortCommand and c.escortCommand.stalled
+                and (self.stalledFor or 0) + self.dtNow >= self.escortStall then
+            -- the escort cannot bring it to its place and the chopper waits for it: a planned way there
+            self.state, self.legs, self.stalledFor, self.stallPlan = "approaching", nil, 0, true
+            self.why = "cannot get to its place beside the waiting chopper: plans a way there"
         elseif role == "active" and self.state == "escort" and c.escortCommand and c.escortCommand.turnAround then
             -- the escort would turn it round blindly (not looking at the ground or the traffic): a planned way
             self.state, self.legs = "approaching", nil
@@ -880,7 +891,8 @@ function UnloaderDriver:updateState(c)
         do
             -- on the chopper's track: keep the place behind it
             -- on the track (for the next one: and the track is long enough for its place)
-            local cmd = team and (role == "active" or team:standbyTarget(c.activePose))
+            -- (not while it drives the way it planned because the escort could not bring it there)
+            local cmd = not self.stallPlan and team and (role == "active" or team:standbyTarget(c.activePose))
                     and (self.state == "following" or self.approach.facesAlong(self, team, pose))
                     and self.approach.follow(self, team, pose, c.activePose)
             if cmd then
@@ -940,11 +952,12 @@ function UnloaderDriver:updateState(c)
                 and self:nearChopper(team, pose) then
             -- at its place behind the chopper, also where the chopper has no track yet to be "on" (right after its
             -- corner turn; measured: it planned anew and drove in circles)
-            self.state, self.legs, self.inPlace = "escort", nil, true
+            self.state, self.legs, self.inPlace, self.stallPlan = "escort", nil, true, nil
             self.why = "arrived behind the chopper: takes over at the pipe"
             return c.escortCommand or STOP
         end
         if done then
+            self.stallPlan = nil
             self.atSpot = self.toSpot    -- at the waiting spot it stays until it has a way
             self.legs, self.toSpot = nil, nil   -- arrived but not on the track (it moved on): plan again
         end

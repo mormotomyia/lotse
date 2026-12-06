@@ -371,6 +371,7 @@ function ChopperEscort.compute(harvester, unloader, params)
             and unloaderSide >= p("pipeReachMinLateral") and unloaderSide <= p("pipeReachMaxLateral") then
         velocity = -p("closeInSpeed")
         result.aimX, result.aimZ = unloader.x - fx * p("aimLead"), unloader.z - fz * p("aimLead")
+        result.backUpToPlace = true
         why = why .. ", ahead of its place: backing up to it"
     end
     -- how far it lags behind its place at the pipe (while rejoining its target is level with it, its place is not)

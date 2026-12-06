@@ -86,6 +86,19 @@ function TestUnloaderNavigator:testItKeepsClearOfObstacles()
     end
 end
 
+function TestUnloaderNavigator:testItCanAlwaysLeaveWhereItStandsAnObstacleTooCloseIsShrunk()
+    -- measured (v58): A2 stood 7.9 m from its standing chopper, whose circle (7 m) plus its own half width covered
+    -- its start; every plan failed, 26 times, and it never moved again
+    local n = nav()
+    n:setObstacles({ { x = 107.9, z = 100, r = 7, id = "H2" } }, "A2")
+    local legs = n:tripTo({ x = 100, z = 100, yaw = math.pi }, { x = 100, z = 60, yaw = math.pi })
+    lu.assertNotNil(legs, "it finds a way away from the chopper")
+    -- the obstacle still keeps it from driving into the chopper
+    for _, p in ipairs(legs[1].path) do
+        lu.assertTrue((p.x - 107.9) ^ 2 + (p.z - 100) ^ 2 >= 3 ^ 2)
+    end
+end
+
 function TestUnloaderNavigator:testItIgnoresItsOwnEntryInTheObstacles()
     local n = nav()
     n:setObstacles({ { x = 100, z = 100, r = 3.5, id = "A" } }, "A")

@@ -312,7 +312,7 @@ function HarvestOperation:update(dt, input)
                 return nav:eta(u.pose, p)
             end,
             inPosition = function(cid)
-                return d.chopperId == cid and d:isInPositionFor(self.teams[cid])
+                return self:inPositionFor(id, cid, input)
             end,
         })
     end
@@ -372,6 +372,21 @@ end
 
 local PIPE = { escort = true, following = true, makingRoom = true }
 local CALLED = { approaching = true, escort = true, following = true, meeting = true, makingRoom = true }
+
+--- is unloader `id` in position for chopper `cid` (FieldLogistics)? In its place behind it, or within reach of its
+--- pipe: where it is counts, not only what its driver is doing (measured, v56: within reach but still following the
+--- track, the chopper was held for 50 minutes)
+function HarvestOperation:inPositionFor(id, cid, input)
+    local d, team = self.drivers[id], self.teams[cid]
+    if d.chopperId ~= cid or team == nil then
+        return false
+    end
+    if d:isInPositionFor(team) then
+        return true
+    end
+    local c, u = input.choppers[cid], input.unloaders[id]
+    return c ~= nil and u ~= nil and team:inPipeReach(c.pose, u.pose)
+end
 
 --- the priority of unloader `id` in the room on the field (FieldTraffic.RANK; agreed: chopper > full to the silo >
 --- at the pipe > called > going to park)

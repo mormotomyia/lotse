@@ -501,6 +501,9 @@ function HarvestTeam:update(dt, harvesterPose, unloaderPose, activePose)
     if r.mode == "closeIn" then
         unloaderCmd = self:closeInCommand(unloaderPose, r, unloaderCmd)
     end
+    if r.backUpToPlace and self.isDrivable and not self:lineIsDrivable(unloaderPose, r.aimX, r.aimZ) then
+        unloaderCmd.speed = 0              -- backing up to its place only over drivable ground (v55: off the field)
+    end
     -- a chopper never harvests without an unloader within reach of its pipe (decided by the user; agreed: at most
     -- pipeGapAllowance m, e.g. while its unloader makes room at a corner): after that it stands until one is there,
     -- whatever the unloader is doing. Only an unloader close behind it (too close to get to its place, or swinging
@@ -517,6 +520,12 @@ function HarvestTeam:update(dt, harvesterPose, unloaderPose, activePose)
         elseif self.withoutPipe >= self.pipeGapAllowance then
             harvesterCmd.speed, harvesterCmd.maxSpeedKmh, harvesterCmd.allowedToDrive = 0, 0, false
         end
+    end
+    -- the chopper waits for it and the escort does not move it: it cannot get to its place by itself (the driver
+    -- plans a way there after a while)
+    if not self.atPipe and (harvesterCmd.allowedToDrive == false or (harvesterCmd.speed or 0) <= 0)
+            and (unloaderCmd.speed or 0) < 0.1 then
+        unloaderCmd.stalled = true
     end
     return harvesterCmd, unloaderCmd
 end
@@ -566,6 +575,11 @@ end
 --- keeps the escort's way without closing in (approachAimX/Z, approachSpeed), as before there was closeIn. So it
 --- does within closeInClearance of another team's chopper (its unloader may pass there; measured: 2.3 m apart).
 --- Remembers what it did (closingIn: "forwards", "backwards"; ChopperEscort goes on with it).
+--- can the unloader drive straight from its pose to (wx, wz) over drivable ground, all its width?
+function HarvestTeam:lineIsDrivable(unloaderPose, wx, wz)
+    return lineIsDrivable(unloaderPose, wx, wz, withWidth(self.isDrivable, self.unloaderHalfWidth))
+end
+
 function HarvestTeam:closeInCommand(unloaderPose, r, cmd)
     local drivable = self.isDrivable and withWidth(self.isDrivable, self.unloaderHalfWidth)
     local crowded = false

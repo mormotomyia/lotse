@@ -1048,6 +1048,21 @@ function TestUnloaderDriver:testWhenTheEscortWouldTurnItRoundItPlansAWayInstead(
     lu.assertEquals(#nav.asked, 1)
 end
 
+function TestUnloaderDriver:testStuckBesideItsWaitingChopperItPlansAWayToItsPlace()
+    -- measured (v55, H1 at the west corner): the escort could not bring it into the pipe's reach (no drivable ground
+    -- for it), the chopper waited for it, both stood for 50 minutes. After escortStall s it plans a way instead.
+    local nav, d, team = fakeNav(), UnloaderDriver.new("B"), teamDrivenTo(80)
+    local stalled = { localX = 0, localZ = 5, speed = 0, moveForwards = true, allowedToDrive = true, stalled = true }
+    d.state = "escort"
+    local c = ctx({ pose = pose(-7, 70, 0), role = "active", team = team, nav = nav, escortCommand = stalled })
+    d:update(c)
+    lu.assertEquals(#nav.asked, 0, "not at once")
+    for _ = 1, math.ceil(UnloaderDriver.DEFAULTS.escortStall / 0.05) + 1 do
+        d:update(c)
+    end
+    lu.assertTrue(#nav.asked >= 1, "it plans a way to its place")
+end
+
 -- making way for a stuck vehicle (StuckWatch, decided by the user: stuck vehicles must get unstuck) -------------
 
 function TestUnloaderDriver:testItMakesWayAwayFromTheStuckOneAndThenLetsItPass()
