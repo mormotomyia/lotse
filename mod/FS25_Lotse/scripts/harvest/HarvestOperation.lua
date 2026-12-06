@@ -15,9 +15,12 @@ Per frame:
   3. every team with the pose of its active unloader, once that unloader is on the chopper's track (until then
      the chopper waits for it)
   4. every unloader: UnloaderDriver with its role and the traffic around it (indexVehicles once per frame in a
-     grid, trafficFor: the vehicles within trafficRadius, with who stands for whom and their priority, so the
-     drivers can settle a standoff); waiting unloaders are kept clear of when planning (obstacleRadius); the
-     unloader at a standing chopper that another one near it stands for makes room (roomWanted, UnloaderDriver)
+     grid, trafficFor: the vehicles within trafficRadius; the RoadDriver keeps its gap on the lane with it);
+     waiting unloaders are kept clear of when planning (obstacleRadius)
+  5. the room on the field (decided by the user, 2026-12-06): every command of every chopper and unloader goes
+     through one FieldTraffic, which hands out the room in one order of priority (trafficRank) and says who gets
+     out of whose way. One that made way plans again; one that must find another way plans round the other one.
+     A chopper that stands for want of its unloader at the pipe says so (waitsFor), so a circle through it is seen.
 No all-pairs work per frame (decided by the user): FieldLogistics evaluates only ready unloaders, a few real
 estimates per update, and keeps its choices; the traffic is looked up in a grid.
 
@@ -107,7 +110,8 @@ function HarvestOperation.new(courses, params)
     local coordinatorParams = { minGap = self.ringGap, contestAlong = self.ringGap - self.contestMargin }
     for k, v in pairs(params.coordinator or {}) do coordinatorParams[k] = v end
     self.coordinator = FieldCoordinator.new(courses, coordinatorParams)
-    self.stuck = StuckWatch.new(params.stuck)
+    self.traffic = FieldTraffic.new(params.traffic)
+    self.traffic.onEvent = function(id, e) self:addEvent(id, e) end
     self.logistics = FieldLogistics.new(params.logistics)
     self.drivers, self.order = {}, {}
     for _, id in ipairs(params.unloaders) do
@@ -136,50 +140,6 @@ function HarvestOperation.new(courses, params)
 end
 
 HarvestOperation.maxEvents = 50000
-
-HarvestOperation.makeWayBehind = 40     -- m: another team's unloader this far behind in the same lane ...
-HarvestOperation.makeWayAcross = 4      -- m: ... and this close across: the one beside its chopper makes way
-HarvestOperation.makeWayPassed = 10     -- m: until the other one is this far ahead of it (or gone)
-
---- the side of chopper i whose unloader must make way (decided by the user: beside its chopper in the way of another
---- team's unloader driving up behind it in the same lane, it moves in behind its own chopper), and why; nil if none.
---- Kept until the other one has passed it.
-function HarvestOperation:makeWaySide(i, input)
-    self.makingWay = self.makingWay or {}
-    local cp = self.plan and self.plan.choppers and self.plan.choppers[i]
-    local uid = cp and cp.activeId
-    local c = input.choppers[i] and input.choppers[i].pose
-    local u = uid and input.unloaders[uid] and input.unloaders[uid].pose
-    if c == nil or u == nil then
-        self.makingWay[i] = nil
-        return nil
-    end
-    local lx, lz = c.dirZ, -c.dirX                      -- GIANTS: the left of the chopper
-    local side = ((u.x - c.x) * lx + (u.z - c.z) * lz) > 0 and "left" or "right"
-    local kept = self.makingWay[i]
-    for _, id in ipairs(self.order) do
-        local d = self.drivers[id]
-        local v = input.unloaders[id] and input.unloaders[id].pose
-        if id ~= uid and v and d.chopperId ~= i then
-            local fx, fz = v.dirX or 0, v.dirZ or 1
-            local dx, dz = u.x - v.x, u.z - v.z
-            local ahead, across = dx * fx + dz * fz, math.abs(dx * fz - dz * fx)
-            local sameWay = fx * (u.dirX or 0) + fz * (u.dirZ or 0) > 0.7
-            if kept and kept.id == id and kept.uid == uid and across < self.makeWayAcross
-                    and ahead > -self.makeWayPassed and ahead < self.makeWayBehind then
-                return kept.side, kept.why                       -- until it has passed
-            end
-            if math.abs(v.speed or 0) > 1 and sameWay and ahead > 0 and ahead < self.makeWayBehind
-                    and across < self.makeWayAcross then
-                local why = string.format("%s (chopper %s) needs to pass", id, tostring(d.chopperId))
-                self.makingWay[i] = { id = id, uid = uid, side = side, why = why }
-                return side, why
-            end
-        end
-    end
-    self.makingWay[i] = nil
-    return nil
-end
 
 --- an entry of the event log: e = { kind, from, to, why }, with the time, the vehicle and where it is
 function HarvestOperation:addEvent(id, e)
@@ -322,11 +282,7 @@ function HarvestOperation:update(dt, input)
     for i, limit in pairs(self.coordinator:update(states)) do
         local team = self.teams[i]
         team:setHarvesterLimit(limit.maxSpeed, limit.hold)
-        -- decided by the user: beside its chopper in the way of another team's unloader coming up behind it, it moves
-        -- in behind its own chopper
-        local side, why = self:makeWaySide(i, input)
-        team:setBlockedSides(limit.blockLeft or side == "left", limit.blockRight or side == "right",
-                side == "left" and why or nil, side == "right" and why or nil)
+        team:setBlockedSides(limit.blockLeft, limit.blockRight)
         local others = {}
         for j, st in ipairs(states) do
             if j ~= i then table.insert(others, { x = st.x, z = st.z }) end
@@ -368,11 +324,14 @@ function HarvestOperation:update(dt, input)
         team:setUnloader(activeId)
         team:setUnloadLimit(cp.speedFactor or 1, cp.mustWait or false)
         local d = activeId and self.drivers[activeId]
-        local activePose
-        if d and (d:getState() == "following" or d:getState() == "escort") then
-            activePose = poseFrom(input.unloaders[activeId].pose)
+        local activePose, anyPose
+        if d then
+            anyPose = poseFrom(input.unloaders[activeId].pose)
+            if d:getState() == "following" or d:getState() == "escort" then
+                activePose = anyPose
+            end
         end
-        local hc, uc = team:update(dt, poseFrom(input.choppers[i].pose), activePose)
+        local hc, uc = team:update(dt, poseFrom(input.choppers[i].pose), activePose, anyPose)
         out.choppers[i] = hc
         team.escortCommand = uc
     end
@@ -397,63 +356,109 @@ function HarvestOperation:update(dt, input)
         local activeId = role.chopperId and plan.choppers[role.chopperId] and plan.choppers[role.chopperId].activeId
         local traffic, obstacles = self:trafficFor(id)
         nav:setObstacles(obstacles, id)
-        -- at its standing chopper an unloader makes room for one that cannot get past it
-        local chopperPose = role.chopperId and input.choppers[role.chopperId] and input.choppers[role.chopperId].pose
-        local makeRoom = role.role == "active" and chopperPose ~= nil and math.abs(chopperPose.speed or 0) < 0.1
-                and self:roomWanted(id)
         out.unloaders[id] = d:update({
             pose = poseFrom(u.pose), fill = u.fill, role = role.role, team = team, nav = nav, traffic = traffic,
             activePose = activeId and activeId ~= id and input.unloaders[activeId].pose or nil,
-            escortCommand = team and team.escortCommand, dt = dt, makeRoom = makeRoom, passages = self.passages,
+            escortCommand = team and team.escortCommand, dt = dt, passages = self.passages, centralTraffic = true,
             waitingSpot = function(driver) return self:waitingSpotFor(driver, choppers, unloaders) end,
         })
     end
-    -- 5. stuck vehicles get unstuck
-    self:watchStuck(dt, input, out)
+    -- 5. the room on the field
+    self:passTraffic(dt, input, out)
     return out
 end
 
+local PIPE = { escort = true, following = true, makingRoom = true }
 local CALLED = { approaching = true, escort = true, following = true, meeting = true, makingRoom = true }
 
---- decided by the user: a vehicle that wants to drive and does not move says so ("nothing moves here"), with the
---- one in its way, in the event log; of the two the lower priority makes way (agreed: chopper > full to the silo >
---- called > the others; StuckWatch). A chopper never backs off.
-function HarvestOperation:watchStuck(dt, input, out)
-    local vehicles = {}
-    local function wants(cmd)
-        return cmd ~= nil and cmd.allowedToDrive ~= false and (cmd.speed or 0) > 0.1
+--- the priority of unloader `id` in the room on the field (FieldTraffic.RANK; agreed: chopper > full to the silo >
+--- at the pipe > called > going to park)
+function HarvestOperation:trafficRank(id)
+    local R = FieldTraffic.RANK
+    local d = self.drivers[id]
+    local st = d:getState()
+    local role = self.plan and self.plan.unloaders and self.plan.unloaders[id]
+    role = role and role.role
+    if st == "toSilo" or role == "leaving" then
+        return R.toSilo
+    elseif role == "active" and PIPE[st] then
+        return R.pipe
+    elseif CALLED[st] then
+        return R.called
     end
+    return R.park
+end
+
+local function stands(cmd)
+    return cmd == nil or cmd.allowedToDrive == false or (cmd.speed or 0) <= 0
+end
+
+--- every chopper and unloader as FieldTraffic takes them, with the commands their own logic wants
+function HarvestOperation:trafficVehicles(input, out)
+    local list = {}
     for i, c in ipairs(input.choppers) do
-        local cmd = out.choppers[i]
-        table.insert(vehicles, { key = "H" .. i, pose = c.pose, wants = wants(cmd), rank = StuckWatch.CHOPPER,
-                                 backwards = cmd and cmd.moveForwards == false })
+        local team, cmd = self.teams[i], out.choppers[i]
+        local cp = self.plan and self.plan.choppers and self.plan.choppers[i]
+        local waitsFor
+        if cp and cp.activeId and not team.atPipe and stands(cmd) and not team:isFinished() then
+            waitsFor = cp.activeId              -- it stands for want of its unloader at the pipe
+        end
+        table.insert(list, { id = "H" .. i, kind = "chopper", rank = FieldTraffic.RANK.chopper, pose = c.pose,
+                             cmd = cmd, waitsFor = waitsFor })
     end
     for _, id in ipairs(self.order) do
-        local u, d, cmd = input.unloaders[id], self.drivers[id], out.unloaders[id]
+        local u, d = input.unloaders[id], self.drivers[id]
         if u then
-            local st = d:getState()
-            local role = self.plan and self.plan.unloaders and self.plan.unloaders[id]
-            -- of two called ones the one for the pipe goes first (measured: the next one stood in its way on the
-            -- track, the one for the pipe gave way again and again)
-            local rank = st == "toSilo" and 3 or CALLED[st] and (role and role.role == "active" and 2.5 or 2) or 1
-            table.insert(vehicles, { key = id, pose = u.pose, wants = wants(cmd), rank = rank,
-                                     backwards = cmd and cmd.moveForwards == false })
+            local v = { id = id, kind = "unloader", rank = self:trafficRank(id), pose = u.pose, cmd = out.unloaders[id] }
+            local leg = d.legs and d.legs[d.legIndex or 1]
+            if leg and type(leg) == "table" then
+                v.onRoad = leg.kind == "road"
+                if leg.path and leg.getIndex and not v.onRoad then
+                    v.path, v.pathIndex = leg.path, leg:getIndex()
+                end
+            end
+            table.insert(list, v)
         end
     end
-    local poses = {}
-    for _, v in ipairs(vehicles) do
-        poses[v.key] = v.pose
-        self.poses[v.key] = self.poses[v.key] or v.pose
+    return list
+end
+
+--- every command through the room on the field (FieldTraffic); writes what each may do into `out`
+function HarvestOperation:passTraffic(dt, input, out)
+    local nav = self.nav
+    if self.traffic.isDrivable == nil and nav and nav.isDrivable then
+        local onField = nav.isOnFieldOrStrip
+        self.traffic.isDrivable = function(x, z)
+            return nav.isDrivable(x, z) and (onField == nil or onField(x, z))
+        end
     end
-    for _, r in ipairs(self.stuck:update(dt, vehicles)) do
-        self:addEvent(r.stuck, { kind = "stuck", from = "", to = r.blocker or "", why = r.why })
-        local d = r.yielder and self.drivers[r.yielder]
+    local res = self.traffic:update(dt, self:trafficVehicles(input, out))
+    for i in ipairs(input.choppers) do
+        local r = res["H" .. i]
+        if r then out.choppers[i] = r.cmd end
+    end
+    for _, id in ipairs(self.order) do
+        if res[id] then out.unloaders[id] = res[id].cmd end
+    end
+    self.trafficResult = res
+    self:afterTraffic(res)
+end
+
+--- what the drivers learn from the room on the field: one that made way plans again, one that must find another way
+--- plans round the one in its way
+function HarvestOperation:afterTraffic(res)
+    for id, r in pairs(res) do
+        local d = self.drivers[id]
         if d then
-            local other = r.yielder == r.stuck and r.blocker or r.stuck
-            local p = poses[other]
-            if p and not d:clearWayFor(other, p) then
-                self:addEvent(r.yielder, { kind = "stuck", from = "", to = other,
-                                           why = "cannot move away from " .. other .. " here" })
+            if r.released then
+                d:afterMakingWay()
+            end
+            if r.replanAround then
+                local p = self.poses[r.replanAround]
+                local isChopper = self.drivers[r.replanAround] == nil
+                if p then
+                    d:replanAround(r.replanAround, p, isChopper and self.chopperObstacleRadius or nil)
+                end
             end
         end
     end
@@ -503,19 +508,6 @@ function HarvestOperation:indexVehicles(vehicles)
         table.insert(grid[key], entry)
     end
     self.grid, self.entries, self.obstacles = grid, entries, obstacles
-end
-
---- does an unloader of another chopper near `id` (within trafficRadius) stand for it or give way to it?
---- (from indexVehicles)
-function HarvestOperation:roomWanted(id)
-    local mine = self.drivers[id] and self.drivers[id].chopperId
-    for _, e in ipairs(self:trafficFor(id)) do
-        local other = self.drivers[e.id]
-        if (e.blockedBy == id or e.givingWayTo == id) and not (other and mine ~= nil and other.chopperId == mine) then
-            return true
-        end
-    end
-    return false
 end
 
 --- the traffic around unloader `id`: the other vehicles within trafficRadius (from indexVehicles; with vehicles

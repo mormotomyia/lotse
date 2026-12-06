@@ -91,23 +91,38 @@ Steps:define("^every unloader that was not called waited only in its own bay$", 
             at and string.format(" (%s from %.0f s)", at.id, at.t) or ""))
 end)
 
-Steps:define('^no vehicle said "nothing moves here" for more than ([%d%.]+) seconds in a row$', function(world, s)
-    -- StuckWatch says it again every stuckTime s while the vehicle is still stuck: a row of them is one episode
-    local again = StuckWatch.DEFAULTS.stuckTime + 0.5
-    local open, worst = {}, { d = 0 }
-    for _, e in ipairs(demo(world).events) do
-        if e.kind == "stuck" and e.why and e.why:find("^nothing moves here") then
-            local o = open[e.id]
-            if o == nil or e.t - o.last > again then
-                o = { first = e.t, last = e.t, why = e.why }
-                open[e.id] = o
-            end
-            o.last = e.t
-            if o.last - o.first > worst.d then
-                worst = { d = o.last - o.first, id = e.id, t = o.first, why = e.why }
-            end
-        end
+Steps:define("^no vehicle stood for another one for more than ([%d%.]+) seconds in a row$", function(world, s)
+    local r = demo(world).m
+    local at = r.trafficWaitAt
+    lu.assertTrue(r.maxTrafficWait <= tonumber(s), string.format("%.0f s%s", r.maxTrafficWait,
+            at and string.format(" (%s for %s, until %.0f s)", at.id, at.other, at.t) or ""))
+end)
+
+Steps:define("^no two vehicles touched each other$", function(world)
+    local r = demo(world)
+    local n = r.loss.parts.collision / SimLoss.DEFAULTS.collisionPenalty
+    local first
+    for _, e in ipairs(r.loss.events) do
+        if e.kind == "collision" then first = e; break end
     end
-    lu.assertTrue(worst.d <= tonumber(s), string.format("%s stuck %.0f s from %.0f s (%s)", tostring(worst.id),
-            worst.d, worst.t or 0, tostring(worst.why)))
+    lu.assertTrue(n == 0, string.format("%d collisions%s", n,
+            first and string.format(", the first at %.0f s: %s / %s at %.0f, %.0f", first.t, first.id,
+                    tostring(first.other), first.x or 0, first.z or 0) or ""))
+end)
+
+Steps:define("^no chopper stood for more than ([%d%.]+) seconds while its unloader was within reach of its pipe$",
+        function(world, s)
+            local r = demo(world).m
+            local at = r.pipeStandAt
+            lu.assertTrue(r.maxPipeStand <= tonumber(s), string.format("%.0f s%s", r.maxPipeStand,
+                    at and string.format(" (%s with %s, until %.0f s)", at.id, at.unloader, at.t) or ""))
+        end)
+
+Steps:define("^no chopper stood for more than ([%d%.]+) percent of its time on the field$", function(world, p)
+    local r = demo(world)
+    for v, c in ipairs(r.choppers) do
+        local share = (c.waited or 0) / math.max(1, c.finishedAt or r.time)
+        lu.assertTrue(share <= tonumber(p) / 100, string.format("H%d stood %.0f %% (%.0f s)", v, share * 100,
+                c.waited or 0))
+    end
 end)

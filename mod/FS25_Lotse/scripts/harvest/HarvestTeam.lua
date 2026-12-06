@@ -345,9 +345,11 @@ end
 
 ---@param dt number s
 ---@param harvesterPose table x, z, dirX, dirZ, speed of the chopper
----@param unloaderPose table x, z, dirX, dirZ, speed of the unloader
+---@param unloaderPose table x, z, dirX, dirZ, speed of the unloader at the pipe (nil: none steered by the escort)
+---@param activePose table optional: where its active unloader is, whatever it is busy with. Within reach of the pipe
+---       the chopper harvests on (only where it is counts, not what its driver does)
 ---@return table harvesterCommand, table unloaderCommand
-function HarvestTeam:update(dt, harvesterPose, unloaderPose)
+function HarvestTeam:update(dt, harvesterPose, unloaderPose, activePose)
     self.time = self.time + dt
     local harvesterCmd = self.driver:update(dt, harvesterPose)
     local state = self.driver:getState()
@@ -376,7 +378,9 @@ function HarvestTeam:update(dt, harvesterPose, unloaderPose)
         self.state, self.result, self.atPipe = state, nil, false
         local opening = not self.hadUnloader
                 and (harvesterPose.x - self.startX) ^ 2 + (harvesterPose.z - self.startZ) ^ 2 < self.openingDistance ^ 2
-        if not self:isWaiting() and not opening and not inCorner then
+        local inReach = activePose ~= nil and self:inPipeReach(harvesterPose, activePose)
+        self.atPipe = inReach
+        if not self:isWaiting() and not opening and not inCorner and not inReach then
             harvesterCmd.speed, harvesterCmd.maxSpeedKmh, harvesterCmd.allowedToDrive = 0, 0, false
         end
         return self:isWaiting() and STOP or harvesterCmd, nil

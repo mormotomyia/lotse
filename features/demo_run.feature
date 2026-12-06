@@ -39,6 +39,18 @@ Feature: The demo run keeps every agreed rule
     Then every unloader that was not called waited only in its own bay
 
   Scenario: Nobody stays stuck
-    # decided by the user: a vehicle that wants to drive and does not move says "nothing moves here", with the one in
-    # its way; the one with the lower priority makes way (StuckWatch)
-    Then no vehicle said "nothing moves here" for more than 30 seconds in a row
+    # decided by the user (2026-12-06): one place hands out the room (FieldTraffic); of vehicles that stand for each
+    # other the lower priority gets out of the way, so nobody stands for another one for long
+    Then no vehicle stood for another one for more than 30 seconds in a row
+
+  Scenario: No two vehicles touch
+    Then no two vehicles touched each other
+
+  Scenario: A chopper does not stand while its unloader is at its pipe
+    # measured (v52): the unloader at the pipe switched to planning a way for a moment, the chopper counted that as
+    # "no unloader" and stood although the unloader was 8.5 m beside it
+    Then no chopper stood for more than 5 seconds while its unloader was within reach of its pipe
+
+  @proposal
+  Scenario: The choppers stand only a small part of the time
+    Then no chopper stood for more than 15 percent of its time on the field

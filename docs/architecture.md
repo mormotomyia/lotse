@@ -172,6 +172,8 @@ bay, uses the waiting spots below (`parking = false`: only those).
 3. Waiting happens only in the own bay, before a narrow passage, or in the queue at the silo. Never on the road,
    in a narrow passage or in the crop.
 4. Of two that block each other, the lower priority gives way. It clears the way completely and plans again.
+   Since 2026-12-06 one place decides this for everybody (`FieldTraffic`, see "The room on the field"), with the
+   unloader at the pipe between full and called: chopper > full > at the pipe > called > going to park.
 5. A called unloader comes. If it hangs, that is a bug to fix, never a reason to call another one. The sim reports
    every such standstill.
 6. Road: keep right, never against the lane, 15 m ahead and behind on the same lane, no standing on the road.
@@ -211,17 +213,39 @@ corners (depth + length / 2 from every other edge), at least minSpacing from tak
 The strip and the outer 4.5 m of the headland stay a free lane for the others. `HarvestOperation:waitingSpotFor`
 uses it (depth = headlandWidth, avoid = working choppers with chopperClearance 15 m) and falls back to the strip.
 
-**Traffic on the field** (`UnloaderDriver`, entries from `HarvestOperation:trafficFor`): an unloader stops only for a
-vehicle closer than 5 m (a chopper: 6 m) to its planned way within 12 m ahead, not for one beside it. Behind a moving
-one it queues; for a standing one it waits at most `patience` (3 s), then gives way: it plans again with that vehicle
-as an obstacle (3.5 m, a chopper 5 m) and, without a way round, backs off 6 m straight back (if the ground behind is
-drivable and free) and keeps making room while the other still stands for it. Two that stand for each other: the lower
-priority gives way first (full to the silo > to a chopper > to a waiting spot), the other after twice the patience.
-A full unloader without a way out (in a cut) follows its chopper's track until there is one. Waiting unloaders are
-obstacles (3.5 m; parked ones see the car park) when planning; the navigator keeps them in an 8 m grid, so a point
-checks only the circles of its cell. At a standing chopper its unloader makes room (backs up onto the chopper's track,
-25 m back) for another one near it that stands for it or gives way to it. An unloader without a way to its chopper
-waits at a waiting spot (not on the road); failed plans are tried again after 2, 4, 8, then every 10 s.
+**The room on the field** (`FieldTraffic`, decided by the user 2026-12-06; behaviour: `features/field_traffic.feature`).
+One place hands out the room on the field. It replaces the rules by which each unloader decided alone whether to give
+way: patience and back-off, standing for oncoming traffic on the chopper's track, making room at a standing chopper,
+StuckWatch, and making way beside the chopper. Measured before (v52): eight such rules with two priority orders that
+contradicted each other, 355 collisions, 56 % harvested.
+- Every frame `HarvestOperation:passTraffic` puts the command of every chopper and unloader through it, whatever
+  produced the command: driver, escort, harvester driver.
+- Each command sweeps room until the vehicle could stand: stopping distance at 2 m/s² plus 1 m, along its path or
+  along the arc of its command. The outline is tractor plus wagon on its own track, or chopper body plus header.
+- The room is handed out in one order (`FieldTraffic.RANK`, `HarvestOperation:trafficRank`): chopper > full to the
+  silo > at the pipe > called > going to park. A vehicle gets its room up to the first place where it would come
+  closer than 1 m to another vehicle's outline, or to the room of a higher one. A higher one also holds 4 s of its
+  way ahead. A vehicle drives only as fast as lets it stop in its room. If it cannot move, it waits for the one in
+  its way.
+- From one that has stood for 1 s, follow who waits for whom. A chopper that stands for want of its unloader at the
+  pipe waits for that unloader.
+  - At one that moves: it queues.
+  - At one that stands and is lower: that one makes way.
+  - At one that is not lower: it plans a way round it (`replanAround`).
+  - In a circle: the lowest in it makes way.
+- Making way: back along its own track, on along its path, or straight over drivable ground, whichever is shortest.
+  It moves until it is 2.5 m clear of the other's way (60 m ahead plus its outline), with the other's priority, and
+  waits there until the other has passed. Then its driver plans again (`afterMakingWay`). Without a way out it says
+  so, and the other one plans round it.
+- On the road the RoadDriver keeps the gap on its lane; pairs that are both on the road are left to it.
+
+Waiting unloaders are obstacles (3.5 m; parked ones see the car park) when planning; the navigator keeps them in an
+8 m grid, so a point checks only the circles of its cell. An unloader without a way to its chopper waits at a
+waiting spot (not on the road); failed plans are tried again after 2, 4, 8, then every 10 s.
+
+A chopper stops for want of an unloader only when no unloader of its own is within reach of its pipe. What that
+unloader's driver is doing does not count (measured, v52: the unloader switched to planning for a moment, and the
+chopper stood although the unloader was 8.5 m beside it).
 
 **Frame time** (decided by the user: no all-pairs work per frame): FieldLogistics computes nothing for unloaders
 that are not ready; it takes the first candidate (straight-line order) that arrives in time, else the 37 % rule, keeps

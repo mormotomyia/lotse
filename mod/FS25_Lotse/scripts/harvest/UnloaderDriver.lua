@@ -312,12 +312,37 @@ function UnloaderDriver:driveTrip(pose, traffic)
         return STOP, false
     end
     local cmd = leg:update(pose, traffic)
-    if leg.kind ~= "road" then
+    if leg.kind ~= "road" and not self.centralTraffic then
         cmd = self:yieldOnField(leg, cmd, pose, traffic)
     else
         self.blocked = nil
     end
     return cmd, false
+end
+
+--- it made way for another vehicle (FieldTraffic moved it): the way it had is gone, it plans anew
+function UnloaderDriver:afterMakingWay()
+    self.legs, self.retry, self.backOff = nil, 0, nil
+    if self.onEvent then
+        self.onEvent({ kind = "state", from = self.state, to = self.state, why = "made way: plans anew" })
+    end
+end
+
+--- it must find another way round vehicle `id` standing at `p` (FieldTraffic): it plans with that place as an
+--- obstacle (radius r, default avoidRadius) for avoidTime; not again while it still avoids it
+function UnloaderDriver:replanAround(id, p, r)
+    for _, a in ipairs(self.avoid) do
+        if a.id == id and a.untilTime > self.time then
+            return
+        end
+    end
+    table.insert(self.avoid, { id = id, x = p.x, z = p.z, r = r or self.avoidRadius,
+                               untilTime = self.time + self.avoidTime })
+    self.legs, self.retry = nil, 0
+    if self.onEvent then
+        self.onEvent({ kind = "state", from = self.state, to = self.state,
+                       why = "plans a way round " .. tostring(id) .. ", which stands in its way" })
+    end
 end
 
 --- parked in its bay (lastBay, with the car park's way out `exit`): first that way out, then the way `fn(pose)` from
@@ -724,8 +749,9 @@ function UnloaderDriver:update(c)
     if self.state == "waiting" and self.spot and self.spot.bay then
         self.lastBay = self.spot                -- parked: it leaves on the car park's way out (fromBay)
     end
+    self.centralTraffic = c.centralTraffic
     local cmd = self:updateState(c)
-    if self.passages and (self.state == "escort" or self.state == "following") then
+    if self.passages and not self.centralTraffic and (self.state == "escort" or self.state == "following") then
         cmd = self:keepOutOfOncoming(c.pose, cmd)
     elseif self.state ~= "escort" and self.state ~= "following" then
         self.backingOut = nil

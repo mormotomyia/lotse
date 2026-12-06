@@ -9,7 +9,7 @@ for _, f in ipairs({ "course/CourseGeometry", "course/HeadlandPlan", "course/Cou
                      "drive/HarvesterDriver", "harvest/HarvesterTrail", "harvest/ChopperEscort",
                      "drive/PathFollower", "harvest/UnloaderTurnPlanner", "harvest/HarvestTeam",
                      "harvest/FieldCoordinator", "harvest/FillRateEstimator", "harvest/UnloaderCoordinator",
-                     "harvest/FieldLogistics", "harvest/ParkingLot", "harvest/NarrowPassages", "harvest/ApproachStrategies", "harvest/UnloaderDriver", "harvest/StuckWatch",
+                     "harvest/FieldLogistics", "harvest/ParkingLot", "harvest/NarrowPassages", "harvest/ApproachStrategies", "harvest/UnloaderDriver", "harvest/FieldTraffic",
                      "harvest/HarvestOperation" }) do
     dofile(ROOT .. "/mod/FS25_Lotse/scripts/" .. f .. ".lua")
 end
@@ -127,21 +127,6 @@ function TestHarvestOperation:testTrafficOnlyContainsTheVehiclesNearIt()
     for _, t in ipairs(op:trafficFor("A")) do ids[#ids + 1] = t.id end
     table.sort(ids)
     lu.assertEquals(ids, { "B", "c1" })
-end
-
-function TestHarvestOperation:testWhoIsAskedToMakeRoom()
-    -- an unloader that another one near it stands for (or gives way to)
-    local op = newOperation()
-    op:getDriver("B").blocked = { id = "A", time = 5 }
-    op:getDriver("C").givingWay = { id = "B", untilTime = 1e9 }
-    op:getDriver("C").time = 0
-    op:indexVehicles({ vehicle("A", 0, 0), vehicle("B", 0, 12), vehicle("C", 0, 60) })
-    lu.assertTrue(op:roomWanted("A"))
-    lu.assertFalse(op:roomWanted("B"), "C is 48 m away")
-    lu.assertFalse(op:roomWanted("C"))
-    -- not for an unloader of its own chopper (that one waits behind it anyway)
-    op:getDriver("A").chopperId, op:getDriver("B").chopperId = 1, 1
-    lu.assertFalse(op:roomWanted("A"))
 end
 
 function TestHarvestOperation:testWaitingUnloadersAreKeptClearOfWhenPlanning()
@@ -345,32 +330,6 @@ end
 local function poseAt(x, z, dirX, dirZ, speed)
     return { x = x, z = z, dirX = dirX, dirZ = dirZ, speed = speed or 0 }
 end
-
-function TestHarvestOperation:testBesideItsChopperItMakesWayForAnotherTeamsUnloaderComingUpBehind()
-    -- decided by the user: the one beside its chopper that is in the way of another team's unloader moves in behind
-    -- its own chopper, so the other one gets through (seen: A5 beside H2 in H1's lane, A1 coming up behind it to
-    -- H1: 0.5 m between them)
-    local op = newOperation()
-    op.plan = { choppers = { [2] = { activeId = "A" } }, unloaders = {} }
-    op:getDriver("A").chopperId, op:getDriver("A").state = 2, "escort"
-    op:getDriver("B").chopperId, op:getDriver("B").state = 1, "escort"
-    -- chopper 2 drives east along z = 71, A beside it on its left in the lane z = 78.5; B comes up east in that lane
-    local input = { choppers = { { pose = poseAt(180, 78.5, 1, 0, 3) }, { pose = poseAt(130, 71, 1, 0, 3) } },
-                    unloaders = { A = { pose = poseAt(128, 78.5, 1, 0, 3) }, B = { pose = poseAt(100, 78.5, 1, 0, 5) },
-                                  C = { pose = poseAt(0, -20, 0, 1, 0) } } }
-    local side, why = op:makeWaySide(2, input)
-    lu.assertEquals(side, "right")              -- GIANTS: facing +x the left side is -z, A is at +z
-    lu.assertStrContains(why, "B")
-    lu.assertStrContains(why, "needs to pass")
-    -- B far behind, or not driving, or in another lane: nothing to do
-    input.unloaders.B.pose = poseAt(60, 78.5, 1, 0, 5)
-    lu.assertNil(op:makeWaySide(2, input))
-    input.unloaders.B.pose = poseAt(100, 78.5, 1, 0, 0)
-    lu.assertNil(op:makeWaySide(2, input))
-    input.unloaders.B.pose = poseAt(100, 90, 1, 0, 5)
-    lu.assertNil(op:makeWaySide(2, input))
-end
-
 function TestHarvestOperation:testTheChoppersGapIsTheOneRuleTheUnloadersSideRuleFollowsFromIt()
     -- decided by the user: the distance between two choppers is the one rule; a rule for their unloaders is never
     -- stricter. Measured (v17): two choppers on neighbouring rings 49.6 to 53.1 m apart along, the side of the rear
@@ -396,49 +355,81 @@ function TestHarvestOperation:testANeighbourParkedInItsBayDoesNotBlockTheWayOut(
     lu.assertEquals(traffic[1].clearance, 3.5)
 end
 
-function TestHarvestOperation:testAStuckChopperSaysSoAndTheUnloaderInItsWayMakesWay()
-    -- decided by the user: stuck vehicles must get unstuck; the chopper says "nothing moves here", with the one in
-    -- its way; that one (lower priority) makes way
-    local op = newOperation()
-    local asked
-    op:getDriver("A").clearWayFor = function(_, id, p) asked = { id = id, p = p }; return true end
-    local function at(x, z) return { pose = { x = x, z = z, dirX = 0, dirZ = 1, speed = 0 } } end
-    local input = { choppers = { at(50, 50), at(250, 120) }, unloaders = { A = at(50, 58), B = at(150, -20), C = at(160, -20) } }
-    local drive, stand = { speed = 3, allowedToDrive = true, moveForwards = true }, { speed = 0, allowedToDrive = false }
-    local out = { choppers = { drive, stand }, unloaders = { A = stand, B = stand, C = stand } }
-    for _ = 1, math.ceil(StuckWatch.DEFAULTS.stuckTime / 0.05) + 1 do
-        op:watchStuck(0.05, input, out)
-    end
-    lu.assertNotNil(asked, "A was asked to make way")
-    lu.assertEquals(asked.id, "H1")
-    lu.assertEquals(asked.p.z, 50)
-    local said
-    for _, e in ipairs(op.events) do
-        if e.kind == "stuck" then said = e end
-    end
-    lu.assertNotNil(said, "in the event log")
-    lu.assertEquals(said.id, "H1")
-    lu.assertStrContains(said.why, "A")
+-- the room on the field: one place hands it out (FieldTraffic, decided by the user 2026-12-06) -----------------------
+
+local DRIVE = { localX = 0, localZ = 5, speed = 3, allowedToDrive = true, moveForwards = true }
+local STAND = { localX = 0, localZ = 1, speed = 0, allowedToDrive = false, moveForwards = true }
+
+local function at(x, z, dirX, dirZ, speed)
+    return { pose = { x = x, z = z, dirX = dirX or 0, dirZ = dirZ or 1, speed = speed or 0 }, fill = 0, capacity = 1 }
 end
 
-function TestHarvestOperation:testTheUnloaderForThePipeGoesBeforeTheNextOne()
-    -- measured (300 x 150, v51): the unloader called to the pipe found the chopper's next one (also called) standing
-    -- in its way; with equal priority the greater id gave way - the one for the pipe -, drove back in, gave way
-    -- again, for 45 minutes. The one for the pipe (here C) goes first, the next one (B) makes way.
+function TestHarvestOperation:testTheRankOfAnUnloaderComesFromWhatItDoes()
     local op = newOperation()
-    local asked = {}
-    for _, id in ipairs({ "B", "C" }) do
-        op:getDriver(id).clearWayFor = function(_, other) asked[id] = other; return true end
-        op:getDriver(id).state = "following"
+    local R = FieldTraffic.RANK
+    local d = op:getDriver("A")
+    op.plan = { unloaders = { A = { role = "active", chopperId = 1 } } }
+    for state, rank in pairs({ toSilo = R.toSilo, escort = R.pipe, following = R.pipe, approaching = R.called,
+                               meeting = R.called, toWaiting = R.park, waiting = R.park }) do
+        d.state = state
+        lu.assertEquals(op:trafficRank("A"), rank, state)
     end
-    op.plan = { unloaders = { B = { role = "approaching", chopperId = 1 }, C = { role = "active", chopperId = 1 } } }
-    local function at(x, z) return { pose = { x = x, z = z, dirX = 0, dirZ = 1, speed = 0 } } end
-    local input = { choppers = { at(50, 80), at(250, 120) }, unloaders = { A = at(150, -20), B = at(50, 50), C = at(50, 42) } }
-    local drive, stand = { speed = 3, allowedToDrive = true, moveForwards = true }, { speed = 0, allowedToDrive = false }
-    local out = { choppers = { stand, stand }, unloaders = { A = stand, B = stand, C = drive } }
-    for _ = 1, math.ceil(StuckWatch.DEFAULTS.stuckTime / 0.05) + 1 do
-        op:watchStuck(0.05, input, out)
+    op.plan.unloaders.A.role = "standby"
+    d.state = "following"
+    lu.assertEquals(op:trafficRank("A"), R.called, "the next one behind the chopper is called, not at the pipe")
+    op.plan.unloaders.A.role = "leaving"
+    d.state = "approaching"
+    lu.assertEquals(op:trafficRank("A"), R.toSilo, "leaving full")
+end
+
+function TestHarvestOperation:testEveryCommandGoesThroughTheOnePlaceThatHandsOutTheRoom()
+    -- the unloader's own logic wants to drive on, a chopper stands 9 m ahead of it: it is stopped before it
+    local op = newOperation()
+    op.plan = { choppers = {}, unloaders = {} }
+    local input = { choppers = { at(50, 9, 1, 0), at(250, 120) },
+                    unloaders = { A = at(50, 3), B = at(150, -20), C = at(160, -20) } }
+    local out = { choppers = { STAND, STAND }, unloaders = { A = DRIVE, B = STAND, C = STAND } }
+    op:passTraffic(0.05, input, out)
+    lu.assertEquals(out.unloaders.A.allowedToDrive, false)
+    lu.assertEquals(out.choppers[1], STAND)
+end
+
+function TestHarvestOperation:testAChopperWaitingForItsUnloaderSaysWhoItWaitsFor()
+    local op = newOperation()
+    op.plan = { choppers = { [1] = { activeId = "B" } }, unloaders = { B = { role = "active", chopperId = 1 } } }
+    local input = { choppers = { at(50, 50), at(250, 120) },
+                    unloaders = { A = at(150, -20), B = at(150, -40), C = at(160, -20) } }
+    local out = { choppers = { STAND, STAND }, unloaders = { A = STAND, B = STAND, C = STAND } }
+    local list = op:trafficVehicles(input, out)
+    local h1
+    for _, v in ipairs(list) do
+        if v.id == "H1" then h1 = v end
     end
-    lu.assertEquals(asked.B, "C", "the next one makes way for the one for the pipe")
-    lu.assertNil(asked.C)
+    lu.assertEquals(h1.kind, "chopper")
+    lu.assertEquals(h1.waitsFor, "B", "it stands for want of its unloader at the pipe")
+end
+
+function TestHarvestOperation:testOneThatMadeWayPlansAgain()
+    local op = newOperation()
+    local d = op:getDriver("A")
+    d.state, d.legs = "approaching", { "old way" }
+    op:afterTraffic({ A = { released = true } })
+    lu.assertNil(d.legs, "its old way is dropped, it plans anew")
+    lu.assertEquals(d.retry, 0)
+end
+
+function TestHarvestOperation:testOneThatMustFindAnotherWayPlansRoundTheOneInItsWay()
+    local op = newOperation()
+    local d = op:getDriver("A")
+    d.state, d.legs = "approaching", { "old way" }
+    d.lastPose = { x = 0, z = 0, dirX = 0, dirZ = 1 }
+    op.poses.C = { x = 0, z = 12, dirX = 1, dirZ = 0 }
+    op:afterTraffic({ A = { replanAround = "C" } })
+    lu.assertNil(d.legs)
+    lu.assertEquals(#d.avoid, 1, "it plans round C")
+    lu.assertEquals(d.avoid[1].id, "C")
+    -- not again and again while C is still there
+    d.legs = { "new way" }
+    op:afterTraffic({ A = { replanAround = "C" } })
+    lu.assertNotNil(d.legs)
 end

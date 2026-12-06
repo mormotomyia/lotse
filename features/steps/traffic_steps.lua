@@ -11,7 +11,7 @@ for _, f in ipairs({ "course/CourseGeometry", "course/HeadlandPlan", "course/Cou
                      "drive/PathFollower", "drive/FieldPathPlanner", "harvest/UnloaderTurnPlanner",
                      "harvest/HarvestTeam", "harvest/FieldCoordinator", "harvest/FillRateEstimator",
                      "harvest/UnloaderCoordinator", "harvest/FieldLogistics", "road/RoadNetwork", "road/RoadDriver",
-                     "harvest/NarrowPassages", "harvest/UnloaderNavigator", "harvest/ParkingLot", "harvest/ApproachStrategies", "harvest/UnloaderDriver", "harvest/StuckWatch",
+                     "harvest/NarrowPassages", "harvest/UnloaderNavigator", "harvest/ParkingLot", "harvest/ApproachStrategies", "harvest/UnloaderDriver", "harvest/FieldTraffic",
                      "harvest/HarvestOperation" }) do
     dofile(ROOT .. "/mod/FS25_Lotse/scripts/" .. f .. ".lua")
 end

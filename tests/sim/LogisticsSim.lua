@@ -22,7 +22,7 @@ for _, f in ipairs({ "course/CourseGeometry", "course/HeadlandPlan", "course/Cou
                      "drive/PathFollower", "drive/FieldPathPlanner", "harvest/UnloaderTurnPlanner",
                      "harvest/HarvestTeam", "harvest/FieldCoordinator", "harvest/FillRateEstimator",
                      "harvest/UnloaderCoordinator", "harvest/FieldLogistics", "road/RoadNetwork", "road/RoadDriver",
-                     "harvest/NarrowPassages", "harvest/UnloaderNavigator", "harvest/ParkingLot", "harvest/ApproachStrategies", "harvest/UnloaderDriver", "harvest/StuckWatch",
+                     "harvest/NarrowPassages", "harvest/UnloaderNavigator", "harvest/ParkingLot", "harvest/ApproachStrategies", "harvest/UnloaderDriver", "harvest/FieldTraffic",
                      "harvest/HarvestOperation" }) do
     dofile(ROOT .. "/mod/FS25_Lotse/scripts/" .. f .. ".lua")
 end
@@ -243,7 +243,10 @@ function LogisticsSim.run(opts)
         maxRound = 0, roundAt = nil,    -- degrees driven round the field on the road in one go (and where)
         waitingNotInBay = 0, waitingNotInBayAt = nil,   -- s waiting (not called) anywhere but in its bay
         parkedField = 0, parkedJunction = 0,            -- s parked in a bay on the field / at the junction
+        maxTrafficWait = 0, trafficWaitAt = nil,        -- s the longest one stood for another (FieldTraffic)
+        maxPipeStand = 0, pipeStandAt = nil,            -- s the longest a chopper stood with its unloader at the pipe
     }
+    local pipeStand = {}
     for _, id in ipairs(ids) do m.cropTime[id] = 0 end
     local stand, prevState, calledAt, siloWait, gapRun = {}, {}, {}, {}, {}
     -- the start places are only set up for the example (decided by the user): standing there until it first drives
@@ -725,6 +728,11 @@ function LogisticsSim.run(opts)
             input.unloaders[id] = { pose = pose(units[id].v), fill = units[id].fill, capacity = o.capacity }
         end
         local out = op:update(dt, input)
+        for id, w in pairs(op.traffic.waits) do
+            if w.time > m.maxTrafficWait then
+                m.maxTrafficWait, m.trafficWaitAt = w.time, { t = t, id = id, other = w.id }
+            end
+        end
         for v, c in ipairs(choppers) do
             local before = c.h:getPose()
             stepWithBodies("H" .. v, c.h, out.choppers[v])
@@ -766,6 +774,20 @@ function LogisticsSim.run(opts)
             if not op:getTeam(v):isFinished() and not op:getTeam(v):isWaiting() and c.h.speed < 0.05 then
                 m.choppersWaiting = m.choppersWaiting + dt
                 c.waited = (c.waited or 0) + dt
+            end
+            -- standing although its unloader is within reach of its pipe (only measured here)
+            local cp = op.plan and op.plan.choppers and op.plan.choppers[v]
+            local aid = cp and cp.activeId
+            local team = op:getTeam(v)
+            local st = team:harvesterState()
+            if aid and units[aid] and not team:isFinished() and st and st.isWorking and not st.isTurning
+                    and c.h.speed < 0.05 and team:inPipeReach(pose(c.h), pose(units[aid].v)) then
+                pipeStand[v] = (pipeStand[v] or 0) + dt
+                if pipeStand[v] > m.maxPipeStand then
+                    m.maxPipeStand, m.pipeStandAt = pipeStand[v], { t = t, id = "H" .. v, unloader = aid }
+                end
+            else
+                pipeStand[v] = 0
             end
         end
         for _, id in ipairs(ids) do

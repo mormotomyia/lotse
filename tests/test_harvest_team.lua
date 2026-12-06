@@ -199,6 +199,19 @@ function TestHarvestTeam:testWithoutAnUnloaderTheChopperDoesNotHarvest()
     lu.assertFalse(team:unloaderAtPipe())
 end
 
+function TestHarvestTeam:testItKeepsHarvestingWhileItsUnloaderIsWithinReachWhateverThatUnloaderIsBusyWith()
+    -- measured (v52): the unloader at the pipe switched to planning a way for a moment, the chopper counted that as
+    -- "no unloader" and stopped at once, although the unloader was 8.5 m beside it. Only where it is counts.
+    local team = HarvestTeam.new(SimCourses.straight(200, 2, "right"), { driver = DRIVER })
+    team:update(0.1, pose(0, 49.9, 3), pose(-7, 48, 3))
+    local h = team:update(0.1, pose(0, 50, 3), nil, pose(-7, 48, 3))
+    lu.assertTrue(h.allowedToDrive)
+    lu.assertTrue(h.speed > 0)
+    -- out of reach: it stops
+    h = team:update(0.1, pose(0, 50.1, 3), nil, pose(-7, 20, 3))
+    lu.assertFalse(h.allowedToDrive)
+end
+
 function TestHarvestTeam:testAtTheStartTheChopperOpensItsWayAloneSoThatAnUnloaderCanFollow()
     -- nothing is harvested yet: no unloader can get to it before it has cut the first metres
     local team = HarvestTeam.new(SimCourses.straight(200, 2, "right"), { driver = DRIVER })
