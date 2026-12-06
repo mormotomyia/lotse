@@ -728,6 +728,7 @@ function LogisticsSim.run(opts)
             input.unloaders[id] = { pose = pose(units[id].v), fill = units[id].fill, capacity = o.capacity }
         end
         local out = op:update(dt, input)
+        if o.onStep then o.onStep(t, op, input, out) end      -- for looking inside (debugging), changes nothing
         for id, w in pairs(op.traffic.waits) do
             if w.time > m.maxTrafficWait then
                 m.maxTrafficWait, m.trafficWaitAt = w.time, { t = t, id = id, other = w.id }

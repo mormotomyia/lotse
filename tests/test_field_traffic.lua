@@ -307,3 +307,19 @@ function TestFieldTraffic:testNobodyMakesWayForOneThatDoesNotWantToDrive()
     end
     lu.assertFalse(t:isClearing("B"))
 end
+
+function TestFieldTraffic:testOneStandingBehindAChopperThatWaitsForItsUnloaderPlansRoundTheChopper()
+    -- measured (v53): the full unloader stood behind its chopper, which waited for its next unloader to come, which
+    -- could not come because the full one stood in its place: nobody was asked to do anything for 50 minutes
+    local t = FieldTraffic.new()
+    local h = chopper("H1", pose(0, 0, -1, 0, 0))
+    h.waitsFor = "C"
+    local a = unloader("A", R.toSilo, pose(10, 0, -1, 0, 0), ahead(3))
+    local c = unloader("C", R.pipe, pose(200, 0, -1, 0, 4), ahead(4))
+    local out
+    for _ = 1, 40 do
+        out = t:update(0.05, { h, a, c })
+    end
+    lu.assertEquals(out.A.waitsFor, "H1")
+    lu.assertEquals(out.A.replanAround, "H1", "the chopper stands for its own reasons: A finds another way")
+end

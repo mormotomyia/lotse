@@ -364,6 +364,15 @@ function ChopperEscort.compute(harvester, unloader, params)
             why = why .. ", backing up first to swing in"
         end
     end
+    -- the harvester waits for it and it stands beside it, but ahead of its place out of the pipe's reach: it backs
+    -- up straight to its place (measured, v54: it waited for the harvester to drive, the harvester for it, 50 min)
+    if mode == "beside" and place ~= nil and not harvester.reversing and speed <= p("closeInMaxHarvesterSpeed")
+            and unloaderLong > place + p("closeInAhead") and unloaderLong <= place + p("closeInRange")
+            and unloaderSide >= p("pipeReachMinLateral") and unloaderSide <= p("pipeReachMaxLateral") then
+        velocity = -p("closeInSpeed")
+        result.aimX, result.aimZ = unloader.x - fx * p("aimLead"), unloader.z - fz * p("aimLead")
+        why = why .. ", ahead of its place: backing up to it"
+    end
     -- how far it lags behind its place at the pipe (while rejoining its target is level with it, its place is not)
     -- along the track only as far as it is straight back: an old pass of the track nearby is not its way to the place
     local lagError = mode == "rejoin" and (place - unloaderLong) or math.min(longError, long - unloaderLong)

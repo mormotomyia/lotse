@@ -347,6 +347,9 @@ end)
 Steps:define("^the unloader stands level with its place, but ([%d%.]+) m to the side of the chopper$", function(world, m)
     world.u = { x = -tonumber(m), z = ChopperEscort.DEFAULTS.alongOffset }
 end)
+Steps:define("^the unloader stands beside the chopper, but ([%d%.]+) m ahead of its place$", function(world, m)
+    world.u = { x = -ChopperEscort.DEFAULTS.pipeLateral, z = ChopperEscort.DEFAULTS.alongOffset + tonumber(m) }
+end)
 Steps:define("^the unloader drives for ([%d%.]+) s$", function(world, seconds)
     local team, offX, offZ = world.team, world.u.x, world.u.z
     local hc

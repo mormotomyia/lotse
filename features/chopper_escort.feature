@@ -117,6 +117,17 @@ Feature: The unloader escorts the chopper
     And the unloader drives at most 8 km/h
     And it never comes closer to the chopper than the pipe reaches
 
+  # Measured (v54, 300 x 150 m, 2 choppers, 6 unloaders): the unloader stood beside the chopper, but 8 m ahead of its
+  # place, out of the pipe's reach. The chopper waited for it, the unloader waited for the chopper to drive (it never
+  # reversed on its own). Both stood for 50 minutes.
+  Scenario: Ahead of its place while the chopper waits: the unloader backs up to it
+    Given the chopper has stopped because its unloader is out of reach of the pipe
+    And the unloader stands beside the chopper, but 9 m ahead of its place
+    When the unloader drives for 30 s
+    Then within 15 s it is within reach of the pipe
+    And until then the chopper does not move
+    And the unloader drives at most 8 km/h
+
   Scenario: Chopper is standing still: steering does not move the unloader
     Given the chopper is standing still
     When the chopper steers sharply to the right

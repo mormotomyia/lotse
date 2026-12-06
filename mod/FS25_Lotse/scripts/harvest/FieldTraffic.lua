@@ -634,7 +634,7 @@ function FieldTraffic:resolve(list, byId, edges, comes, out)
                 if isMoving(self, cur) or self.clearings[cur.id] then
                     break                               -- queuing behind one that moves
                 end
-                if edges[cur.id] then
+                if edges[cur.id] and not comes[cur.id] then
                     table.insert(chain, cur)
                     seen[cur.id] = #chain
                     cur = byId[edges[cur.id]]
