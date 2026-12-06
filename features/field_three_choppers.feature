@@ -63,9 +63,29 @@ Feature: Three choppers with one unloader each on one field
     When the field has been harvested
     Then no unloader ever came closer than 1 m to a parked chopper of another team
 
+  # Nobody starts in the middle of the field: every chopper starts in the strip beside the field and drives in to
+  # its first headland round, cutting its way through the outer rounds. Who has to wait for the others waits there,
+  # outside the field, with its header folded.
+  Scenario: Every chopper comes in from the side of the field
+    When the field has been harvested
+    Then every chopper started outside the field, at most 5 m from its edge
+    And no chopper stood still in the field on its way in
+
+  # The cross lane (decided by the user): with more than 2 choppers and rows of 400 m or more the innermost one drives
+  # its headland round only to the middle of the long side it reaches last (about 3/4), turns off there and cuts a
+  # lane across the rows, one working width wide, then back along its round to its land. The rest of its round is
+  # cut by the land beside it as its very last pass. Every land starts when its chopper gets there; the split of
+  # the rows knows who comes later or has more to do. The others drive their rows straight through the lane; a
+  # full unloader can leave its row there instead of following its chopper to the end of the row.
+  Scenario: With more than 2 choppers the innermost one turns off its round into a cross lane through the middle
+    When the field has been harvested
+    Then the lane across the middle of the field was cut within 2 minutes after the first chopper reached its land
+    And no chopper turned in the middle of the field
+    And at least 98 percent is harvested
+
   Scenario: A finished chopper is parked at the field edge
     When the field has been harvested
-    Then every chopper finally stands with its front at the field edge, in line with its last row
+    Then every chopper finally stands with its front at the field edge, in line with its last pass
     And it did not cut on its way there
     And its unloader stands beside it
 

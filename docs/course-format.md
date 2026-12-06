@@ -27,7 +27,10 @@ course = {
 ```lua
 wp = {
     x = 12.5, z = -40.0,
-    section = "headland",    -- "headland" | "row" | "connect" (connecting drive without work)
+    section = "headland",    -- "entry" (the way in from outside the field edge to the first headland round or row,
+                             -- header down: it cuts through the outer rounds) | "headland" | "row"
+                             -- | "park" (when done: straight on to the field edge, header folded)
+                             -- | "connect" (connecting drive without work)
     headlandIndex = 1,       -- only if section == "headland": 1 = outermost round
     rowIndex = 7,            -- only if section == "row": running number of the row in the whole field
     turnStart = true,        -- last point before a turn manoeuvre

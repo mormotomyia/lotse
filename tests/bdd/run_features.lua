@@ -1,5 +1,6 @@
 -- Runs all features/*.feature with the step definitions in features/steps/*.lua.
 -- usage: luajit tests/bdd/run_features.lua        exit code 1 if a scenario fails or a step is missing
+-- SCENARIO_ONLY=<text>: only the scenarios whose name contains <text>
 local script = (arg and arg[0] or "tests/bdd/run_features.lua"):gsub("\\", "/")
 local bddDir = script:match("^(.*)/[^/]*$") or "."
 ROOT = bddDir:gsub("/?tests/bdd$", "")
@@ -41,7 +42,19 @@ end
 local results = {}
 for _, name in ipairs(list(ROOT .. "/features", ".feature")) do
     local feature = Gherkin.parse(readFile(ROOT .. "/features/" .. name), "features/" .. name)
-    table.insert(results, Gherkin.runFeature(feature, Steps))
+    local only = os.getenv("SCENARIO_ONLY")
+    if only then
+        local kept = {}
+        for _, sc in ipairs(feature.scenarios) do
+            if sc.name:find(only, 1, true) then
+                table.insert(kept, sc)
+            end
+        end
+        feature.scenarios = kept
+    end
+    if #feature.scenarios > 0 then
+        table.insert(results, Gherkin.runFeature(feature, Steps))
+    end
 end
 
 local summary = Gherkin.report(results)

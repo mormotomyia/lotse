@@ -67,17 +67,18 @@ Feature: Unloaders coordinate at the chopper
     And over the last 20 seconds the chopper has harvested 200 litres per second
     Then B is called earlier than at 100 litres per second
 
-  Scenario: The yield can double: B is called early enough that it still works out
+  # Decided by the user: how long A lasts at the measured rate against B's way and settling in, with a 20 % buffer
+  Scenario: B is called when A lasts no longer than its way with a 20 percent buffer
     Given A is already escorting the chopper
     And B is empty and needs 60 seconds to reach the chopper
     And B needs 10 seconds to catch up and get into position
-    When A is 50 percent full
+    When A is 75 percent full
     Then B is still waiting
-    When A is 60 percent full
+    When A is 80 percent full
     Then B drives to the chopper
-    # 40000 l, 100 l/s measured, the calculation uses 200 l/s and a 10 % reserve. B needs 60 s + 10 s.
-    # at 50 %: (90 % - 50 %) * 40000 l / 200 l/s = 80 s, that is still enough
-    # at 60 %: (90 % - 60 %) * 40000 l / 200 l/s = 60 s, now B has to go
+    # 40000 l, 100 l/s measured. B needs 1.2 * (60 s + 10 s) = 84 s.
+    # at 75 %: 25 % * 40000 l / 100 l/s = 100 s, that is still enough
+    # at 80 %: 20 % * 40000 l / 100 l/s = 80 s, now B has to go
 
   @pending
   Scenario: Whoever is not needed waits at the field edge, not just anywhere

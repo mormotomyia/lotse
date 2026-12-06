@@ -28,7 +28,7 @@ API
           blockLeft, blockRight  contested sides: the side of v is blocked for v's unloader because another
                     chopper (any team, headland or rows) is on that side within contestLateral (across v's
                     heading, > 0) and within contestAlong (|along v's heading|). The unloader rides beside at
-                    about 7 m; two unloaders must stay >= 15 m apart, so the choppers must be >= 29 m apart.
+                    about 7 m; two unloaders must stay >= 5 m apart (agreed), so the choppers must be >= 19 m apart.
                     Symmetric: both choppers block the side toward each other. Without a heading nothing is
                     blocked for v (v still blocks for the others). GIANTS: facing +z, left is +x.
   fc:progress(v)  -- m along v's own headland waypoints, as last tracked (nil before v was seen)
@@ -64,7 +64,9 @@ Mapping inner -> outer (precomputed in new)
 
 Release
   The constraint for ring k ends when the outer harvester has left its headland (onHeadland = false) or its
-  progress has reached the end of its ring k-1 (it has finished that ring). Constraints of later rings of the
+  progress is minGap past the end of its ring k-1: right after that end it crosses ring k on its way to its next
+  ring (measured: released at the end, the inner one drove into the crossing and both stood for each other). Until
+  then the inner one keeps minGap to the end of the outer ring. Constraints of later rings of the
   inner harvester stay.
 
 With FieldCourse every inner start lies about one land width behind the outer start: at time 0 the gap is that
@@ -81,18 +83,25 @@ FieldCoordinator.DEFAULTS = {
     searchWindow = 50.0,        -- m, forward search of the monotonic projection
     startTolerance = 2.0,       -- m, first projection: earliest point at most this much farther than the nearest
     reacquireDistance = 10.0,   -- m, tracked progress further off than this: search the whole rest of the course
-    contestLateral = 30.0,      -- m, another chopper on a side this close (across the heading) blocks that side
+    contestLateral = 19.0,      -- m, another chopper on a side this close (across the heading) blocks that side:
+                                -- both unloaders beside their choppers (7 m) and 5 m between them (agreed: 5 m is the
+                                -- hard limit for unloaders, passing at 5 m is fine)
     contestAlong = 50.0,        -- m, ... and at most this far ahead or behind (along the heading)
 }
 
 local EPS = 1e-9
+-- before its first headland round: the way in from the field edge (FieldCourse)
+local BEFORE_HEADLAND = { entry = true }
 
---- headland polyline of a course: points 1..n with arc length s, and the ring of every point
+--- headland polyline of a course: points 1..n with arc length s, and the ring of every point. The way in from the
+--- field edge (section "entry", before the first headland waypoint) is its start, on no ring.
 local function headlandPolyline(course)
     local poly = { x = {}, z = {}, s = {}, ring = {}, n = 0 }
-    local len = 0
+    local len, seenHeadland = 0, false
     for i, wp in ipairs(course.waypoints or {}) do
-        if wp.section ~= "headland" then
+        if wp.section == "headland" then
+            seenHeadland = true
+        elseif not BEFORE_HEADLAND[wp.section] or seenHeadland then
             break
         end
         if i > 1 then
@@ -323,6 +332,12 @@ function FieldCoordinator.new(courses, params)
     return self
 end
 
+--- onHeadland for a state: true before the driver has a state, on the way in from the field edge and on the rounds
+---@param harvesterState table|nil HarvesterDriver state ({ section, ... })
+function FieldCoordinator.isOnHeadland(harvesterState)
+    return harvesterState == nil or harvesterState.section == "headland" or BEFORE_HEADLAND[harvesterState.section] == true
+end
+
 --- track the progress of v along its own headland from its position
 function FieldCoordinator:track(veh, x, z)
     local poly = veh.poly
@@ -366,9 +381,12 @@ function FieldCoordinator:update(states)
             for _, c in ipairs(veh.constraints) do
                 local outer = self.vehicles[c.outer]
                 local sOuter = outer.s or 0
-                local released = outer.off or sOuter >= c.ringEnd - EPS
+                -- the outer one crosses the inner ring on its way to its next ring right after the end of its ring
+                -- (measured: released at the ring end, the inner one drove into the crossing): released only
+                -- minGap past it; until then the inner one keeps the gap to the end of the outer ring
+                local released = outer.off or sOuter >= c.ringEnd + self.p.minGap - EPS
                 if c.pTo >= p and not released then
-                    limit = math.min(limit, allowedProgress(c, sOuter - self.p.minGap))
+                    limit = math.min(limit, allowedProgress(c, math.min(sOuter, c.ringEnd) - self.p.minGap))
                     -- on this ring (at the boundary it is still on its previous ring, at 0 on its first one)
                     if gap == nil and (p > c.pFrom or c.pFrom <= 0) then
                         gap = sOuter - mapAt(c, p)

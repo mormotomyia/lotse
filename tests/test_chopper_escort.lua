@@ -104,6 +104,166 @@ function TestChopperEscort:testRightBehindTheWaitingChopperItDoesNotDriveIntoIt(
     lu.assertEquals(r.speed, 0)
 end
 
+-- out of pipe reach to the side (measured: a 300 x 150 m field, 2 choppers, the unloader stood level with its
+-- place but 16 m out while its chopper waited for it, both for good) ----------------------------------------
+
+--- the standing chopper, the unloader facing the chopper's way
+local function standing()
+    return harvester({ speed = 0 })
+end
+local function facingAt(sideOffset, longitudinal)
+    local u = unloaderAt(sideOffset, longitudinal)
+    u.dirX, u.dirZ = 0, 1
+    return u
+end
+--- the unloader's aim point in the harvester's frame: sideways toward the pipe side, along
+local function aimInFrame(r)
+    return -r.aimX, r.aimZ
+end
+
+function TestChopperEscort:testLevelWithItsPlaceButTooFarOutItClosesIn()
+    local r = ChopperEscort.compute(standing(), facingAt(16, P.alongOffset))
+    lu.assertEquals(r.mode, "closeIn")
+    lu.assertTrue(r.speed > 0, "it stands")
+    lu.assertTrue(r.speed <= P.closeInSpeed + 1e-9, string.format("%.1f km/h", r.speed * 3.6))
+end
+
+function TestChopperEscort:testLevelWithItsPlaceThereIsNoRoomToSwingInSoItBacksUpFirst()
+    -- forwards it would pass the pipe before it is in reach: back up straight along the chopper first
+    local r = ChopperEscort.compute(standing(), facingAt(16, P.alongOffset))
+    lu.assertFalse(r.moveForwards)
+    local side, along = aimInFrame(r)
+    lu.assertAlmostEquals(side, 16, 1e-9)
+    lu.assertTrue(along < P.alongOffset)
+end
+
+--- closing in, it backed up (HarvestTeam passes on what it did last: closingIn = "backwards" or "forwards")
+local function closingInAt(sideOffset, longitudinal, closingIn)
+    local u = facingAt(sideOffset, longitudinal)
+    u.closingIn = closingIn
+    return u
+end
+
+function TestChopperEscort:testBehindItsPlaceItKeepsComingAsUsual()
+    -- measured in the field sim: 12 m behind its place, closing in made it dither in another team's lane, where the
+    -- usual approach had brought it to the pipe. Closing in starts only once it is (nearly) level with its place.
+    local r = ChopperEscort.compute(standing(), facingAt(16, P.alongOffset - P.closeInBehind - 1))
+    lu.assertEquals(r.mode, "beside")
+    lu.assertTrue(r.speed > 0)
+end
+
+function TestChopperEscort:testFarEnoughBackItSwingsInForwardsIntoPipeReach()
+    local r = ChopperEscort.compute(standing(), closingInAt(16, P.alongOffset - 10, "backwards"))
+    lu.assertEquals(r.mode, "closeIn")
+    lu.assertTrue(r.moveForwards)
+    lu.assertTrue(r.speed > 0 and r.speed <= P.closeInSpeed + 1e-9)
+    -- it aims into the pipe's reach, at most closeInAhead ahead of its place
+    local side, along = aimInFrame(r)
+    lu.assertTrue(side >= P.pipeReachMinLateral and side <= P.pipeReachMaxLateral, side .. " m to the side")
+    lu.assertTrue(along > P.alongOffset - 10 and along <= P.alongOffset + P.closeInAhead + 1e-9, along .. " m along")
+end
+
+function TestChopperEscort:testItSwingsInOnlyWhereItCanSteerThatTightly()
+    -- 8 m back, but facing out away from the chopper: it cannot make the turn in, it backs up
+    local u = closingInAt(16, P.alongOffset - 8, "backwards")
+    u.dirX, u.dirZ = -math.sin(math.rad(70)), math.cos(math.rad(70))
+    lu.assertFalse(ChopperEscort.compute(standing(), u).moveForwards)
+end
+
+function TestChopperEscort:testItDoesNotSwingInSoSharplyThatItEndsUpFacingBack()
+    -- 25 m out and 8 m back: one arc it can steer, but it would turn more than 90 degrees and face back past
+    -- the chopper: back up further first
+    lu.assertFalse(ChopperEscort.compute(standing(), closingInAt(25, P.alongOffset - 8, "backwards")).moveForwards)
+end
+
+function TestChopperEscort:testTooFarInAlongsideTheChopperItMovesOutToo()
+    -- alongside the chopper (not behind its rear, where rejoin moves it out)
+    local r = ChopperEscort.compute(standing(), facingAt(3.5, P.alongOffset - 3))
+    lu.assertEquals(r.mode, "closeIn")
+    lu.assertTrue(r.moveForwards)
+    local side = aimInFrame(r)
+    lu.assertTrue(side >= P.pipeReachMinLateral, side .. " m to the side")
+end
+
+function TestChopperEscort:testTooFarInAndAheadOfItsPlaceItBacksUpAlongsideFirst()
+    local r = ChopperEscort.compute(standing(), facingAt(3.5, P.alongOffset + 4))
+    lu.assertEquals(r.mode, "closeIn")
+    lu.assertFalse(r.moveForwards)
+    local side = aimInFrame(r)
+    lu.assertAlmostEquals(side, 3.5, 1e-9)
+end
+
+function TestChopperEscort:testItBacksUpOnlySoFarThenItSwingsInAsWellAsItCan()
+    -- measured in the field sim: backing up took it out of closeInRange, the escort then drove it forwards again,
+    -- and so on every 0.1 s. Near the end of the range it does not back up any further.
+    local u = closingInAt(16, P.alongOffset - P.closeInRange + 1, "backwards")
+    u.dirX, u.dirZ = -math.sin(math.rad(70)), math.cos(math.rad(70))
+    local r = ChopperEscort.compute(standing(), u)
+    lu.assertEquals(r.mode, "closeIn")
+    lu.assertTrue(r.moveForwards)
+end
+
+function TestChopperEscort:testOnceSwingingInItKeepsGoingForwards()
+    -- measured in the field sim: half way through its swing it backed up again, and back and forth
+    local u = closingInAt(16, P.alongOffset - 6, "forwards")
+    u.dirX, u.dirZ = -math.sin(math.rad(40)), math.cos(math.rad(40))
+    local r = ChopperEscort.compute(standing(), u)
+    lu.assertEquals(r.mode, "closeIn")
+    lu.assertTrue(r.moveForwards)
+end
+
+function TestChopperEscort:testPastItsSwingPointItBacksUpAgain()
+    local r = ChopperEscort.compute(standing(), closingInAt(16, P.alongOffset + P.closeInAhead + 1, "forwards"))
+    lu.assertEquals(r.mode, "closeIn")
+    lu.assertFalse(r.moveForwards)
+end
+
+function TestChopperEscort:testRightBehindTheStandingChopperIsNotTooFarInButRejoin()
+    -- measured in the field sim: 0.0 m to the side, 5.5 m behind the chopper counted as too far in
+    lu.assertEquals(ChopperEscort.compute(standing(), facingAt(0.01, -5.5)).mode, "rejoin")
+end
+
+function TestChopperEscort:testWhileTheChopperCreepsOnTheNormalEscortBringsItIn()
+    -- the chopper creeps on (HarvestTeam.creepSpeed, 0.5 m/s) to give an unloader close behind it room
+    lu.assertNotEquals(ChopperEscort.compute(harvester({ speed = 0.5 }), facingAt(16, P.alongOffset)).mode, "closeIn")
+end
+
+function TestChopperEscort:testTooFarInBesideTheHeaderItDoesNotBackUpIntoTheChopper()
+    lu.assertNotEquals(ChopperEscort.compute(standing(), facingAt(3.5, P.alongOffset + 10)).mode, "closeIn")
+end
+
+function TestChopperEscort:testWithinPipeReachItStaysPut()
+    local r = ChopperEscort.compute(standing(), facingAt(11, P.alongOffset))
+    lu.assertEquals(r.mode, "beside")
+    lu.assertEquals(r.speed, 0)
+end
+
+function TestChopperEscort:testWhileTheChopperDrivesTheNormalEscortBringsItIn()
+    lu.assertEquals(ChopperEscort.compute(harvester(), facingAt(16, P.alongOffset)).mode, "beside")
+end
+
+function TestChopperEscort:testOnTheOtherSideOfTheChopperItDoesNotCloseInAcrossIt()
+    lu.assertNotEquals(ChopperEscort.compute(standing(), facingAt(-7, P.alongOffset)).mode, "closeIn")
+end
+
+function TestChopperEscort:testFarAwayItIsNotClosingInButComing()
+    lu.assertNotEquals(ChopperEscort.compute(standing(), facingAt(60, P.alongOffset)).mode, "closeIn")
+end
+
+function TestChopperEscort:testASidewaysMissIsLagToo()
+    -- the chopper waits for its unloader: a miss to the side counts like one along
+    local r = ChopperEscort.compute(standing(), facingAt(16, P.alongOffset))
+    lu.assertAlmostEquals(r.lag, 16 - P.pipeLateral, 1e-9)
+    r = ChopperEscort.compute(harvester(), facingAt(16, P.alongOffset))
+    lu.assertAlmostEquals(r.lag, 16 - P.pipeLateral, 1e-9)
+    r = ChopperEscort.compute(standing(), facingAt(16, P.alongOffset - 20))
+    lu.assertAlmostEquals(r.lag, 20, 1e-9)
+end
+
+function TestChopperEscort:testWithinPipeReachASidewaysOffsetIsNoLag()
+    lu.assertAlmostEquals(ChopperEscort.compute(standing(), facingAt(11, P.alongOffset)).lag, 0, 1e-9)
+end
+
 function TestChopperEscort:testWorldTargetFollowsHeadingAndPipeSide()
     -- facing +x: left is -z, so a right pipe is at +z
     local h = harvester({ x = 100, z = 50, dirX = 1, dirZ = 0 })
@@ -569,4 +729,52 @@ function TestChopperEscort:testFarAwayAndMovingSlightlyAwayNoCatchUpSpeed()
     local u = { x = -60, z = -10, dirX = -0.2, dirZ = math.sqrt(1 - 0.04) }
     local r = ChopperEscort.compute(harvester({ speed = 2 }), u)
     lu.assertTrue(r.speed <= P.awaySpeed + 1e-9)
+end
+-- every decision has a named reason (decided by the user: no change of mode without a reason, in an event log) ----
+
+function TestChopperEscort:testEveryModeHasAReason()
+    local cases = {
+        { harvester(), besideUnloader(), "beside", "side free" },
+        { harvester({ isTurning = true }), besideUnloader(), "turn", "chopper turns" },
+        { harvester({ pipeSide = false, freeLeft = false, freeRight = false }), unloaderAt(0, -12), "behind", "no side free" },
+        { harvester({ distanceToHeadland = 10 }), besideUnloader(), "headland", "headland ahead" },
+        { harvester({ turnRate = 0.02 * TURN_RIGHT }), besideUnloader(), "yield", "chopper steers towards it" },
+        { harvester({ turnRate = 0.4 * TURN_RIGHT }), besideUnloader(), "fallBack", "chopper steers hard towards it" },
+        { harvester(), unloaderAt(0, -15), "rejoin", "behind its place, moving out first" },
+        { harvester({ speed = 0 }), unloaderAt(16, -2), "closeIn", "out of pipe reach to the side" },
+    }
+    for _, c in ipairs(cases) do
+        local r = ChopperEscort.compute(c[1], c[2])
+        lu.assertEquals(r.mode, c[3])
+        lu.assertStrContains(r.reason, c[4])
+    end
+end
+
+function TestChopperEscort:testBehindNamesWhySideIsNotFree()
+    -- the caller says why a side is not free (not harvested, another chopper there)
+    local r = ChopperEscort.compute(harvester({ pipeSide = false, freeLeft = false, freeRight = false,
+                                                whyNotLeft = "not harvested", whyNotRight = "another chopper there" }),
+            unloaderAt(0, -12))
+    lu.assertStrContains(r.reason, "left: not harvested")
+    lu.assertStrContains(r.reason, "right: another chopper there")
+end
+
+-- no change of mode without a real reason (decided by the user) -----------------------------------------------------
+-- Measured (v19, H2 10:05-10:15): eleven changes in 10 s between rejoin, yield, fallBack and beside in a curve
+
+function TestChopperEscort:testAFewCentimetresBehindItsPlaceIsNoRejoin()
+    lu.assertEquals(P.rejoinBehind, 3)
+    local r = ChopperEscort.compute(harvester(), unloaderAt(P.pipeLateral, P.alongOffset - 1))
+    lu.assertEquals(r.mode, "beside")
+end
+
+function TestChopperEscort:testMovingFurtherOutToYieldIsNoRejoin()
+    -- the chopper steers towards it: its place moves out; it is beside the chopper, not behind it
+    local r = ChopperEscort.compute(harvester({ turnRate = 0.06 * TURN_RIGHT }), unloaderAt(P.pipeLateral, P.alongOffset - 1))
+    lu.assertEquals(r.mode, "yield")
+end
+
+function TestChopperEscort:testClearlyBehindAndInsideItRejoins()
+    local r = ChopperEscort.compute(harvester(), unloaderAt(1, P.alongOffset - P.rejoinBehind - 1))
+    lu.assertEquals(r.mode, "rejoin")
 end

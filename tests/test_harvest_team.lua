@@ -165,6 +165,9 @@ function TestHarvestTeam:testATargetBehindMeansTurningAtFullLock()
     local curvature = 2 * u.localX / (u.localX ^ 2 + u.localZ ^ 2)
     lu.assertTrue(math.abs(curvature) >= 1 / HarvestTeam.DEFAULTS.unloaderTurningRadius - 1e-9,
             string.format("curvature %.3f, radius %.1f m", curvature, 1 / math.abs(curvature)))
+    -- and it says so: the driver plans a way instead (measured: the full-lock turn took it through another team's
+    -- chopper and 62 m away into the crop)
+    lu.assertTrue(u.turnAround)
 end
 
 function TestHarvestTeam:testOnAStraightTheUnloaderMayCatchUpFast()
@@ -213,15 +216,150 @@ function TestHarvestTeam:testOnceItHadAnUnloaderTheOpeningIsOver()
     lu.assertFalse(h.allowedToDrive)
 end
 
+--- drives the chopper from z = 50 at 3 m/s for `seconds` with the unloader at a fixed offset; the last commands
+local function driveWithUnloaderAt(team, ux, udz, uspeed, seconds)
+    local h
+    for i = 0, seconds * 10 do
+        local z = 50 + 0.3 * i
+        h = team:update(0.1, pose(0, z, 3), pose(ux, z + udz, uspeed))
+    end
+    return h
+end
+
 function TestHarvestTeam:testTheChopperDoesNotHarvestWhileItsUnloaderIsOutOfReachOfThePipe()
+    -- (at most pipeGapAllowance m: after 1 s at 3 m/s it stands)
     local team = HarvestTeam.new(SimCourses.straight(200, 2, "right"), { driver = DRIVER })
-    local h = team:update(0.1, pose(0, 50, 3), pose(-7, 20, 3))      -- 28 m behind the pipe
+    local h = driveWithUnloaderAt(team, -7, -30, 3, 1)               -- 28 m behind the pipe
     lu.assertFalse(team:unloaderAtPipe())
     lu.assertEquals(h.speed, 0)
     lu.assertFalse(h.allowedToDrive)
     h = team:update(0.1, pose(0, 50, 3), pose(-7, 44, 3))            -- 4 m behind the pipe
     lu.assertTrue(team:unloaderAtPipe())
     lu.assertAlmostEquals(h.speed, 3, 1e-9)
+end
+
+-- Decided by the user: a chopper never harvests without an unloader within reach of its pipe ("das ist illegal"):
+-- also not while its unloader drives a manoeuvre of its own, stands, or moves out from behind it. Only if the
+-- unloader is too close behind it to get to its place it may creep on (creepSpeed) to give it room.
+function TestHarvestTeam:testItNeverHarvestsWithoutAnUnloaderAtThePipe()
+    local team = HarvestTeam.new(SimCourses.straight(200, 2, "right"), { driver = DRIVER })
+    -- the unloader stands 25 m to the side (out of reach), not coming
+    local h = driveWithUnloaderAt(team, -25, 0, 0, 1)
+    lu.assertFalse(team:unloaderAtPipe())
+    lu.assertEquals(h.speed, 0)
+    lu.assertFalse(h.allowedToDrive)
+    -- gone more than 20 m back (e.g. a manoeuvre of its own)
+    team = HarvestTeam.new(SimCourses.straight(200, 2, "right"), { driver = DRIVER })
+    h = driveWithUnloaderAt(team, -5, -24, 3, 1)
+    lu.assertFalse(team:unloaderAtPipe())
+    lu.assertEquals(h.speed, 0)
+end
+
+-- Measured (300 x 150 m field, 2 choppers): the chopper waited for its unloader, which stood level with its place
+-- but 16 m out to the side, and both stood for good. Closed loop: the chopper stands, the unloader is a SimVehicle.
+dofile(ROOT .. "/tests/sim/Vehicle.lua")
+
+--- the chopper drove 3 m with its unloader `side` m out level with its place: it stands at (0, 53). Then the
+--- unloader drives the team's commands for up to `seconds`. Returns what happened.
+local function closeInRun(side, params, seconds)
+    params = params or {}
+    params.driver = DRIVER
+    local team = HarvestTeam.new(SimCourses.straight(200, 2, "right"), params)
+    local h = driveWithUnloaderAt(team, -side, -2, 0, 1)
+    local run = { stoodAtFirst = h.speed == 0 and not h.allowedToDrive, minLateral = math.huge, maxSpeed = 0,
+                  chopperDroveWithout = false, path = {} }
+    local chopper = pose(0, 53, 0)
+    local u = SimVehicle.new({ x = -side, z = 51, yaw = 0, wheelbase = 3 })
+    for i = 1, seconds * 10 do
+        local hc, uc = team:update(0.1, chopper, u:getPose())
+        if team:unloaderAtPipe() then
+            run.reachedAfter = i / 10
+            run.chopperDrives = hc.allowedToDrive and hc.speed > 0
+            break
+        end
+        if hc.allowedToDrive and hc.speed > 0 then
+            run.chopperDroveWithout = true
+        end
+        u:step(0.1, uc)
+        run.minLateral = math.min(run.minLateral, math.abs(u.x))
+        run.maxSpeed = math.max(run.maxSpeed, math.abs(u.speed))
+        table.insert(run.path, { x = u.x, z = u.z })
+    end
+    run.team = team
+    return run
+end
+
+function TestHarvestTeam:testTooFarOutToTheSideTheUnloaderClosesInWhileTheChopperWaits()
+    local run = closeInRun(16, nil, 60)
+    lu.assertTrue(run.stoodAtFirst)
+    lu.assertFalse(run.chopperDroveWithout)
+    lu.assertNotNil(run.reachedAfter, "the unloader never reached the pipe")
+    lu.assertTrue(run.reachedAfter < 30, run.reachedAfter .. " s")
+    lu.assertTrue(run.chopperDrives)
+    lu.assertTrue(run.maxSpeed <= ChopperEscort.DEFAULTS.closeInSpeed + 0.01, run.maxSpeed .. " m/s")
+end
+
+function TestHarvestTeam:testTooFarInBesideTheChopperTheUnloaderMovesOut()
+    local run = closeInRun(3.5, nil, 60)
+    lu.assertNotNil(run.reachedAfter, "the unloader never reached the pipe")
+    lu.assertTrue(run.minLateral >= 3.5 - 0.05, run.minLateral .. " m beside the chopper's line")
+end
+
+function TestHarvestTeam:testClosingInTheUnloaderStaysOnDrivableGround()
+    -- it would back up first, but behind it the ground is not drivable: it swings in forwards at once instead
+    local drivable = function(_, z) return z >= 48 end
+    local run = closeInRun(16, { isDrivable = drivable }, 20)
+    for _, p in ipairs(run.path) do
+        lu.assertTrue(drivable(p.x, p.z - 1.5), string.format("at (%.1f, %.1f)", p.x, p.z))
+    end
+    lu.assertNotNil(run.reachedAfter, "it swings in forwards instead")
+end
+
+function TestHarvestTeam:testNoClosingInNextToAnotherTeamsChopper()
+    -- measured in the field sim (600 x 200 m, 3 choppers): backing up to swing in, the unloader came within 2.3 m of
+    -- the unloader of another team's chopper passing there. Near another chopper it keeps the usual approach.
+    local team = HarvestTeam.new(SimCourses.straight(200, 2, "right"), { driver = DRIVER })
+    driveWithUnloaderAt(team, -16, -2, 0, 1)
+    team:setOtherHarvesters({ { x = -24, z = 45 } })
+    local _, u = team:update(0.1, pose(0, 53, 0), pose(-16, 51, 0))
+    lu.assertEquals(team:escortResult().mode, "closeIn")
+    lu.assertTrue(u.moveForwards)
+    lu.assertAlmostEquals(u.speed, team:escortResult().approachSpeed, 1e-9)
+    team:setOtherHarvesters({ { x = -60, z = 45 } })
+    _, u = team:update(0.1, pose(0, 53, 0), pose(-16, 51, 0))
+    lu.assertFalse(u.moveForwards)
+end
+
+function TestHarvestTeam:testWhereClosingInIsNotDrivableItKeepsTheNormalApproach()
+    -- measured in the field sim: neither backing up nor swinging in was drivable, the unloader stood, where before it
+    -- had driven on towards its place (and got there)
+    -- (2 m behind its place: the usual approach drives on slowly)
+    local drivable = function(x, z) return x <= -14 and z >= 47.5 end
+    local team = HarvestTeam.new(SimCourses.straight(200, 2, "right"), { driver = DRIVER, isDrivable = drivable })
+    driveWithUnloaderAt(team, -16, -4, 0, 1)
+    local _, u = team:update(0.1, pose(0, 53, 0), pose(-16, 49, 0))
+    lu.assertEquals(team:escortResult().mode, "closeIn")
+    lu.assertTrue(u.moveForwards)
+    lu.assertTrue(u.allowedToDrive)
+    lu.assertAlmostEquals(u.speed, team:escortResult().approachSpeed, 1e-9)
+    lu.assertTrue(u.speed > 0)
+end
+
+function TestHarvestTeam:testWhileItsUnloaderSwingsIntoTheLaneBehindItTheChopperCreepsOn()
+    -- half way out of its lane 14 m behind: it needs the chopper to move to get into the lane, but not at full speed
+    local team = HarvestTeam.new(SimCourses.straight(200, 2, "right"), { driver = DRIVER })
+    local h = driveWithUnloaderAt(team, -5, -14, 3, 1)
+    lu.assertFalse(team:unloaderAtPipe())
+    lu.assertTrue(h.speed > 0)
+    lu.assertTrue(h.speed <= HarvestTeam.DEFAULTS.creepSpeed + 1e-9)
+end
+
+function TestHarvestTeam:testWithItsUnloaderTooCloseBehindItTheChopperOnlyCreepsOn()
+    local team = HarvestTeam.new(SimCourses.straight(200, 2, "right"), { driver = DRIVER })
+    local h = team:update(0.1, pose(0, 50, 3), pose(0, 46, 0))     -- 4 m behind it in its lane
+    lu.assertFalse(team:unloaderAtPipe())
+    lu.assertTrue(h.speed > 0)
+    lu.assertTrue(h.speed <= HarvestTeam.DEFAULTS.creepSpeed + 1e-9)
 end
 
 function TestHarvestTeam:testBehindTheChopperThePipeReachesTheUnloaderInItsLane()
@@ -325,12 +463,59 @@ function TestHarvestTeam:testOffTheTrackTheNextUnloaderNeedsAPlannedWay()
     lu.assertNil(team:standbyCommand(pose(12, 50), pose(-7, 78)))
 end
 
+function TestHarvestTeam:testFarBackOnItsTrackItStillFollowsTheChopper()
+    -- decided by the user: it gets onto the chopper's track where it can first and follows it, also far back.
+    -- (Measured before: an unloader on the track of the round before got the commands for the pipe there and drove in
+    -- circles; the pipe is taken over only from behind the chopper now, UnloaderDriver.behindChopper.)
+    local team = HarvestTeam.new(SimCourses.straight(400, 2, "right"), { driver = DRIVER })
+    for z = 0, 300, 0.5 do
+        team:update(0.05, pose(0, z, 3), pose(-7, z - 2, 3))
+    end
+    lu.assertNotNil(team:standbyCommand(pose(0, 260, 3), nil), "40 m behind it: on its track")
+    lu.assertNotNil(team:standbyCommand(pose(0, 150, 3), nil), "150 m back: it follows the track too")
+    lu.assertNil(team:standbyCommand(pose(10, 150, 3), nil), "beside the track: not on it")
+end
+
 function TestHarvestTeam:testWithoutEnoughTrackThereIsNoStandbyTarget()
     local team = HarvestTeam.new(SimCourses.straight(200, 2, "right"), { driver = DRIVER })
     for z = 0, 5, 0.5 do
         team:update(0.05, pose(0, z, 3), pose(-7, z - 2, 3))
     end
     lu.assertNil(team:standbyTarget(pose(-7, 3)))
+end
+
+function TestHarvestTeam:testWithAShortTrackTheNextUnloaderWaitsStraightBehindTheChopperIfThatIsHarvested()
+    -- measured: after its 3-point turn at a corner the chopper's track starts anew; it waited there for its next
+    -- unloader, which found no place behind it, for the rest of the run
+    local function shortTrack(isDrivable)
+        local team = HarvestTeam.new(SimCourses.straight(200, 2, "right"), { driver = DRIVER, isAllowed = isDrivable })
+        for z = 0, 5, 0.5 do
+            team:update(0.05, pose(0, z, 3), pose(-7, z - 2, 3))
+        end
+        return team
+    end
+    local t = shortTrack(function() return true end):standbyTarget(nil, 20)
+    lu.assertNotNil(t)
+    lu.assertAlmostEquals(t.x, 0, 1e-6)
+    lu.assertAlmostEquals(t.z, 5 - 20, 0.6)
+    lu.assertAlmostEquals(t.yaw, 0, 1e-6)
+    lu.assertNil(shortTrack(function(_, z) return z > -8 end):standbyTarget(nil, 20), "standing crop behind it")
+    lu.assertNil(shortTrack(function() return true end):standbyTarget(nil, 45), "only up to maxExtension")
+end
+
+function TestHarvestTeam:testRightAfterItsTurnTheNextUnloaderWaitsStraightBehindTheStandingChopper()
+    -- measured (300 x 150, v45): the chopper stood right after its corner turn, waiting for its next unloader; its
+    -- new track was one point long, so there was no place behind it and the unloader never came
+    local team = HarvestTeam.new(SimCourses.straight(200, 2, "right"), { driver = DRIVER, isAllowed = function() return true end })
+    for _ = 1, 10 do
+        team:update(0.05, pose(0, 5, 0), nil)
+    end
+    lu.assertTrue(team:trail():length() < 0.5)
+    local t = team:standbyTarget(nil, 20)
+    lu.assertNotNil(t, "straight behind the chopper as it stands")
+    lu.assertAlmostEquals(t.x, 0, 1e-6)
+    lu.assertAlmostEquals(t.z, 5 - 20, 0.6)
+    lu.assertAlmostEquals(t.yaw, 0, 1e-6)
 end
 
 function TestHarvestTeam:testWhenTheHarvesterIsDoneBothStop()
@@ -475,4 +660,79 @@ end
 
 function TestHarvestTeam:testAtACornerTheUnloaderStaysWithin10mOfTheField()
     lu.assertTrue(corner().maxOutside <= 10, string.format("%.1f m outside", corner().maxOutside))
+end
+function TestHarvestTeam:testEveryChangeOfTheEscortModeIsLoggedWithItsReason()
+    -- decided by the user: no change between beside and behind without a reason, written to an event log
+    local course = SimCourses.straight(200, 2, "right")
+    local team = HarvestTeam.new(course, { driver = DRIVER, isAllowed = function(x) return x < -3.75 end })
+    local events = {}
+    team.onEvent = function(e) table.insert(events, e) end
+    team:update(0.1, pose(0, 50, 3), pose(-7, 48, 3))
+    team:update(0.1, pose(0, 50, 3), pose(-7, 48, 3))
+    lu.assertEquals(#events, 1, "the first mode")
+    lu.assertEquals({ events[1].kind, events[1].to }, { "escort", "beside" })
+    team:setBlockedSides(false, true)
+    team:update(0.1, pose(0, 50, 3), pose(-7, 48, 3))
+    lu.assertEquals(#events, 2)
+    local e = events[2]
+    lu.assertEquals({ e.kind, e.from, e.to }, { "escort", "beside", "behind" })
+    lu.assertStrContains(e.why, "chopper wants it right, right not free (another chopper there)")
+    team:update(0.1, pose(0, 50, 3), pose(-7, 48, 3))
+    lu.assertEquals(#events, 2, "no change, no entry")
+end
+
+function TestHarvestTeam:testTheChopperSaysOnWhichSideItWantsItsUnloader()
+    -- decided by the user: the chopper tells its unloader where it wants it (its course plans the side, e.g. outside
+    -- while circling the field); if that side is not free the unloader goes behind, never to the other side
+    -- (seen: A6 beside H1 on the field side right before a turn towards that side)
+    local course = SimCourses.straight(200, 2, "right")              -- the course plans the unloader on the right
+    local team = HarvestTeam.new(course, { driver = DRIVER, isAllowed = function() return true end })
+    team:update(0.1, pose(0, 50, 3), pose(-7, 48, 3))
+    lu.assertEquals({ team:escortResult().mode, team:escortResult().side }, { "beside", "right" })
+    team:setBlockedSides(false, true)
+    team:update(0.1, pose(0, 50, 3), pose(-7, 48, 3))
+    local r = team:escortResult()
+    lu.assertEquals(r.mode, "behind", "not to the left, although the left side is harvested too")
+    lu.assertStrContains(r.reason, "chopper wants it right")
+end
+
+function TestHarvestTeam:testInACurveTheUnloaderDoesNotSwitchBackAndForth()
+    -- measured (v19, H2 10:05-10:15): the chopper steered towards its unloader a little more and a little less, the
+    -- unloader switched mode eleven times in 10 s. Yielding is held for yieldHold s after the chopper stops steering
+    -- towards it.
+    lu.assertEquals(HarvestTeam.DEFAULTS.yieldHold, 1.5)
+    local course = SimCourses.straight(400, 2, "right")
+    local team = HarvestTeam.new(course, { driver = DRIVER, isAllowed = function() return true end })
+    local changes = 0
+    team.onEvent = function(e) if e.from then changes = changes + 1 end end
+    local t = 0
+    for z = 50, 110, 0.15 do
+        t = t + 0.05
+        -- steering towards the unloader (right) on and off every 0.4 s
+        local rate = (math.floor(t / 0.4) % 2 == 0) and -0.03 or 0
+        team.turnRateOverride = rate
+        team:update(0.05, pose(0, z, 3), pose(-7, z - 2, 3))
+    end
+    lu.assertTrue(changes <= 2, changes .. " changes")
+end
+
+function TestHarvestTeam:testOnItsTrackFarBehindTheUnloaderCatchesUp()
+    -- decided by the user: it gets onto the chopper's track where it can first and follows it, catching up
+    local team = teamDrivenTo(200)
+    local cmd = team:standbyCommand(pose(0, 50), pose(-7, 198))        -- 150 m back
+    lu.assertNotNil(cmd)
+    lu.assertTrue(cmd.speed > 3, string.format("%.1f m/s", cmd.speed))
+    lu.assertTrue(cmd.moveForwards)
+end
+
+function TestHarvestTeam:testAtARowChangeTheUnloadersOwnTurnIsPlannedAlsoFromFarOut()
+    -- measured (v26, H1 at 15:59): at the row change the unloader stood 14.5 m beside the next row; the planning of
+    -- its own turn took the chopper as standing there and chose "close in" instead of "beside", so no own turn was
+    -- planned; the unloader followed the turning chopper at full lock through the crop and stood in it for 200 s
+    local team = HarvestTeam.new(SimCourses.straight(200, 2, "right"), { driver = DRIVER })
+    local turn = { nextHarvestedSide = "right", endPose = { x = 0, z = 0, yaw = 0 } }
+    -- facing +z the right side is -x: the unloader 14.5 m out, level with its place
+    local goal = team:poseAfterTurn(turn, { x = -14.5, z = -2 })
+    lu.assertNotNil(goal, "its own turn is planned")
+    lu.assertAlmostEquals(goal.x, -ChopperEscort.DEFAULTS.pipeLateral, 1e-6)
 end

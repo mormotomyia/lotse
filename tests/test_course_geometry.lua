@@ -83,6 +83,15 @@ function TestCourseGeometry:testOffsetInwardShrinksRectangleBothOrientations()
     end
 end
 
+function TestCourseGeometry:testANegativeOffsetGrowsThePolygon()
+    -- outside the field: the way round the field edge
+    for _, r in ipairs({ rect(100, 50), { { x = 0, z = 50 }, { x = 100, z = 50 }, { x = 100, z = 0 }, { x = 0, z = 0 } } }) do
+        local o = assert(G.offsetInward(r, -3))
+        lu.assertEquals(#o, 4)
+        lu.assertAlmostEquals(math.abs(G.signedArea(o)), 106 * 56, 1e-6)
+    end
+end
+
 function TestCourseGeometry:testOffsetZeroReturnsCopy()
     local r = rect(10, 10)
     local o = G.offsetInward(r, 0)

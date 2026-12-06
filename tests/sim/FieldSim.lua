@@ -113,16 +113,20 @@ end
 FieldSim.room, FieldSim.outlineCorners = room, outlineCorners
 
 ---@param opts table|nil overrides of FieldSim.DEFAULTS
----@return table time, harvested (0..1), units = {{finishedAt, outsideTime, maxOutside, outsideOnLand (s outside
+---@return table time, harvested (0..1), units = {{finishedAt, outsideTime, maxOutside, outsideOnLand (s outside on its rows
 ---         while its chopper harvests its land), cropTime, minToUnloader, minToForeignHarvester (centre distance to
 ---         another team's chopper while that one harvests), minRoomToParked (m between the outlines of the unloader
 ---         and another team's parked chopper), cutWhileParking, harvesterEnd, unloaderEnd {x, z, yaw}, area,
 ---         areaHeadland (m^2 this chopper cut first, all / on its headland), landStart (s, it reached its land),
+---         harvesterStart {x, z, yaw}, stoodOnWayIn (s it stood inside the field on its way in from the edge),
+---         turnedInMiddle (s it turned within 20 m of the middle of the field, x = width / 2),
 ---         stoodTime (s it stood before it was done), maxToHarvester, neighbours { oppositeWay (s two choppers were
 ---         on neighbouring rows going opposite ways), minGap (m, smallest distance along the rows between two choppers
 ---         on neighbouring rows going the same way), secondAhead (s the second of a pair was ahead of the first) },
 ---         minRingGap (m the chopper was at least behind the one on the next outer ring while both harvested their
----         headland, measured along the outer one's course; negative = ahead of it; nil for the outermost)}}, minUnloaderDistance, minUnloaderToForeignHarvester, samples, courses
+---         headland, measured along the outer one's course; negative = ahead of it; nil for the outermost)}}, minUnloaderDistance, minUnloaderToForeignHarvester, samples, courses,
+---         laneCutAtFirstLand (0..1 of the middle 2 m across the field cut 2 minutes after the first chopper reached
+---         its land)
 function FieldSim.run(opts)
     local o = {}
     for k, v in pairs(FieldSim.DEFAULTS) do o[k] = v end
@@ -243,7 +247,8 @@ function FieldSim.run(opts)
             m = { outsideTime = 0, maxOutside = 0, outsideOnLand = 0, cropTime = 0, cropAt = {},
                   minToUnloader = math.huge, minToForeignHarvester = math.huge, maxToHarvester = 0,
                   minRoomToParked = math.huge, cutWhileParking = false,
-                  area = 0, areaHeadland = 0, stoodTime = 0 },
+                  area = 0, areaHeadland = 0, stoodTime = 0, stoodOnWayIn = 0,
+                  harvesterStart = { x = h.x, z = h.z, yaw = h.yaw } },
         })
     end
 
@@ -271,6 +276,7 @@ function FieldSim.run(opts)
 
     -- every time two unloaders came closer than closeUnloaders m: { a, b, from, to, minDistance }
     local close, openClose = {}, {}
+    local laneCutAtFirstLand, firstLand
     -- two choppers on neighbouring rows at the same time (not in a turn): how they drove
     local neighbours = { oppositeWay = 0, minGap = math.huge, secondAhead = 0 }
     local dt, t = o.dt, 0
@@ -281,7 +287,7 @@ function FieldSim.run(opts)
         for v, s in ipairs(units) do
             local st = s.team:harvesterState()
             states[v] = { x = s.h.x, z = s.h.z, dirX = math.sin(s.h.yaw), dirZ = math.cos(s.h.yaw),
-                          onHeadland = st == nil or st.section == "headland" }
+                          onHeadland = FieldCoordinator.isOnHeadland(st) }
         end
         for v, limit in pairs(coordinator:update(states)) do
             units[v].team:setHarvesterLimit(limit.maxSpeed, limit.hold)
@@ -307,15 +313,38 @@ function FieldSim.run(opts)
             end
             s.u:step(dt, unloaderCmd)
             s.h:step(dt, harvesterCmd)
-            local working = state.isWorking and pose.speed > 0.5
+            local working = state.isWorking and math.abs(pose.speed) > 0.05      -- (also while it creeps)
             if working then
-                cut(pose, s, state.section == "headland")
+                cut(pose, s, FieldCoordinator.isOnHeadland(state))
+            end
+            -- on its way in from the field edge: standing still inside the field
+            if state.section == "entry" and outside(pose.x, pose.z) == 0 and math.abs(pose.speed) < 0.1 then
+                s.m.stoodOnWayIn = s.m.stoodOnWayIn + dt
             end
             if not s.done and math.abs(pose.speed) < 0.1 then
                 s.m.stoodTime = s.m.stoodTime + dt
             end
             if s.onLand and not s.m.landStart then
                 s.m.landStart = t
+                firstLand = firstLand or t
+            end
+            -- the cross lane: how much of the middle (the middle 2 m, across the whole field) was cut 2 minutes after
+            -- the first chopper reached its land (an unloader is full after about 2 minutes)
+            if firstLand and t >= firstLand + 120 then
+                if laneCutAtFirstLand == nil then
+                    local cutCells, all = 0, 0
+                    for ix = math.floor(W / 2) - 1, math.floor(W / 2) do
+                        for iz = 0, H - 1 do
+                            all = all + 1
+                            if cutAt[cellKey(ix, iz)] then cutCells = cutCells + 1 end
+                        end
+                    end
+                    laneCutAtFirstLand = cutCells / all
+                end
+            end
+            -- a turn from row to row in the middle of the field (not at the headland)
+            if state.isTurning and state.section == "row" and math.abs(pose.x - W / 2) < 20 and outside(pose.x, pose.z) == 0 then
+                s.m.turnedInMiddle = (s.m.turnedInMiddle or 0) + dt
             end
             -- harvesting its land or headland; parked: on the way to its parking place or there
             s.parked = s.done or state.section == "park"
@@ -382,7 +411,8 @@ function FieldSim.run(opts)
                 if out > 0 then
                     a.m.outsideTime = a.m.outsideTime + dt
                     a.m.maxOutside = math.max(a.m.maxOutside, out)
-                    if a.onLand then
+                    local ast = a.team:harvesterState()
+                    if a.onLand and ast and ast.section == "row" then
                         a.m.outsideOnLand = a.m.outsideOnLand + dt
                     end
                 elseif not cutAt[cellKey(math.floor(a.u.x), math.floor(a.u.z))] then
@@ -454,7 +484,7 @@ function FieldSim.run(opts)
     local result = { time = t, harvested = harvested / cells, units = {}, samples = samples, courses = courses,
                      minUnloaderDistance = math.huge, minUnloaderToForeignHarvester = math.huge,
                      minRoomToParkedHarvester = math.huge, width = W, height = H, closeUnloaders = close,
-                     neighbours = neighbours }
+                     neighbours = neighbours, laneCutAtFirstLand = laneCutAtFirstLand }
     for _, s in ipairs(units) do
         local m = s.m
         m.finishedAt = s.finishedAt

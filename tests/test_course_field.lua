@@ -84,7 +84,12 @@ function TestCourseField:testSeveralHarvestersNeedHeadersNarrowerThanTwoRows()
     local courses, err = FieldCourse.generate(params({ nVehicles = 2, headerWidth = 11.5 }))
     lu.assertNil(courses)
     lu.assertStrContains(err, "headerWidth")
-    lu.assertNotNil(FieldCourse.generate(params({ nVehicles = 2, headerWidth = 10.5 })))
+    -- (with a headland: without one the second of the pair waits at the field edge right beside the first one's row,
+    -- too close to a header almost twice as wide as a row)
+    -- (a header almost twice as wide as a row: not refused for its width; side by side at the corner they may not
+    -- find a plan without conflicts)
+    local _, err10 = FieldCourse.generate(params({ nVehicles = 2, headerWidth = 10.5, nHeadlands = 1 }))
+    lu.assertFalse(err10 ~= nil and err10:find("headerWidth") ~= nil)
     lu.assertNotNil(FieldCourse.generate(params({ nVehicles = 1, headerWidth = 11.5 })))
 end
 
@@ -200,8 +205,11 @@ function TestCourseField:testHeadlandRoundsComeFirstFromOutsideIn()
     local c = generate({ nHeadlands = 2 })[1]
     local seenRow, lastHeadland = false, 0
     for _, wp in ipairs(c.waypoints) do
-        if wp.section == "row" or wp.section == "park" then
+        if wp.section == "row" or wp.section == "park" or wp.section == "connect" then
+            -- (connect: after its rounds on along its harvested round to its first row)
             seenRow = true
+        elseif wp.section == "entry" then
+            lu.assertEquals(lastHeadland, 0, "the way in from the field edge comes first")
         else
             lu.assertEquals(wp.section, "headland")
             lu.assertFalse(seenRow)
@@ -242,7 +250,8 @@ function TestCourseField:testHeadlandCornersAreTurnsAtOnePoint()
             corners = corners + 1
         end
     end
-    lu.assertEquals(corners, 8)
+    -- (the first corner is where it starts: it drives in in line with its first side)
+    lu.assertEquals(corners, 7)
 end
 
 function TestCourseField:testNoCornerTurnsWhenTheVehicleCanTurnOnTheSpot()
@@ -257,7 +266,7 @@ end
 function TestCourseField:testHeadlandEndsWithATurnIntoTheFirstRow()
     local wps = generate({ nHeadlands = 1 })[1].waypoints
     for i = 1, #wps - 1 do
-        if wps[i].section == "headland" and wps[i + 1].section == "row" then
+        if (wps[i].section == "headland" or wps[i].section == "connect") and wps[i + 1].section == "row" then
             lu.assertTrue(wps[i].turnStart)
             lu.assertTrue(wps[i + 1].turnEnd)
             return
@@ -411,6 +420,41 @@ local function finishOf(costs, l)
     return sum
 end
 
+-- Every land starts as soon as its harvester is there (decided by the user: nobody waits for the others outside),
+-- only the second of a pair at least pairGap after the first, and no land before the land before it. A harvester
+-- that arrives later (e.g. it cut the cross lane) or has more to do at the end of its land (the rest of the headland
+-- the cross lane left) gets fewer rows: the split still gives the earliest end of the whole field.
+local function sizesOf(plan)
+    local s = {}
+    for k, l in ipairs(plan) do
+        s[k] = l.last - l.first + 1
+    end
+    return s
+end
+
+function TestCourseField:testALandStartsWhenItsHarvesterArrives()
+    local costs = { 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100 }
+    local plan = FieldCourse.planLands(costs, 3, 2, 40, { arrival = { 0, 0, 300 } })
+    lu.assertEquals(plan[1].start, 0)
+    lu.assertEquals(plan[2].start, 40)
+    lu.assertTrue(plan[3].start >= 300)
+end
+
+function TestCourseField:testAHarvesterThatArrivesLaterGetsFewerRows()
+    local costs = { 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100 }
+    local early = sizesOf(FieldCourse.planLands(costs, 3, 2, 40))
+    local late = sizesOf(FieldCourse.planLands(costs, 3, 2, 40, { arrival = { 0, 0, 300 } }))
+    lu.assertTrue(late[3] < early[3], string.format("%d rows instead of %d", late[3], early[3]))
+end
+
+function TestCourseField:testMoreToDoAtTheEndOfALandCountsForTheSplit()
+    local costs = { 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100 }
+    local early = sizesOf(FieldCourse.planLands(costs, 3, 2, 40))
+    local plan = FieldCourse.planLands(costs, 3, 2, 40, { extra = { 300, 0, 0 } })
+    lu.assertTrue(sizesOf(plan)[1] < early[1])
+    lu.assertEquals(plan[1].finish, plan[1].start + plan[1].work + 300)
+end
+
 function TestCourseField:testTheSplitWithTheEarliestEndIsChosen()
     -- 12 rows of 100 m, 3 harvesters: 4/4/4. Lands 2 and 3 would enter their neighbouring last rows at the same
     -- moment, the same way: one of them starts pairGap later and follows the other (end after 480 m of work, not
@@ -489,8 +533,11 @@ end
 function TestCourseField:testWithoutHeadlandRowsStayInsideTheField()
     local p = params({ boundary = NARROW_ARM, workingWidth = 12, headerWidth = 13, nHeadlands = 0, rowAngle = math.pi / 2 })
     local courses = assert(FieldCourse.generate(p))
+    -- apart from the way in from outside the field edge
     for _, wp in ipairs(courses[1].waypoints) do
-        lu.assertTrue(CourseGeometry.isInside(NARROW_ARM, wp.x, wp.z) or distanceToBoundary(NARROW_ARM, wp.x, wp.z) < 1e-6)
+        if wp.section ~= "entry" then
+            lu.assertTrue(CourseGeometry.isInside(NARROW_ARM, wp.x, wp.z) or distanceToBoundary(NARROW_ARM, wp.x, wp.z) < 1e-6)
+        end
     end
 end
 

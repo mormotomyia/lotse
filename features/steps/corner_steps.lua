@@ -143,7 +143,16 @@ local function cornerRun(world)
                                                     headerWidth = WORKING_WIDTH, nVehicles = 1, nHeadlands = 1,
                                                     turningRadius = TURNING_RADIUS, options = options })
         assert(courses, err)
-        runs[key] = driveAround(f, courses[1], world.cornerAngle)
+        -- the corners of the headland round: the chopper starts on its round, the way in from the field edge
+        -- (section "entry") is not part of these scenarios
+        local course, wps = courses[1], {}
+        for _, wp in ipairs(course.waypoints) do
+            if wp.section ~= "entry" or #wps > 0 then
+                table.insert(wps, wp)
+            end
+        end
+        course.waypoints = wps
+        runs[key] = driveAround(f, course, world.cornerAngle)
     end
     world.run = runs[key]
     return runs[key]

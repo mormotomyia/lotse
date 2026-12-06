@@ -37,10 +37,15 @@ FieldCourse.DEFAULTS = {
     preferredSide = "left",     -- harvestedSide when both sides are harvested (combine pipe side)
     pairGap = 40.0,             -- m, the second harvester of a pair enters its first row this far behind the first
                                 -- (and where two lands meet, the one behind its last row)
+    ringGap = 40.0,             -- m, an inner harvester sets off so that it ends its rounds this far behind the outer one
     parkInset = 5.0,            -- m, when done the harvester drives straight on out of its last row (section
                                 -- "park", header folded) and stops this far inside the field edge: its front at the
                                 -- edge
     headerMargin = 1.0,         -- m, room between two headers (as ConflictChecker.DEFAULTS.margin)
+    crossLane = true,           -- more than 2 harvesters: the innermost one cuts a lane across the rows in the middle
+    crossLaneMinRowLength = 400,-- m, only where rows are at least this long (an unloader is full after about 400 m)
+    startOutside = 3.0,         -- m, every harvester starts this far outside the field edge (in the strip between
+                                -- field and road), header folded, and drives in from there
 }
 
 local EPS = 1e-6
@@ -87,7 +92,8 @@ end
 --- Where two lands meet (the upward land k and the downward land k + 1) their last rows are neighbours. Harvested at
 --- the same time they are driven as a pair opens: the same way, one entering pairGap m or more after the other;
 --- otherwise land k + 1 starts later (and the lands after it with it).
-local function workLands(costs, prefix, sizes, pairGap)
+local function workLands(costs, prefix, sizes, pairGap, timing)
+    local arrival, extra = timing and timing.arrival or {}, timing and timing.extra or {}
     local n, lands, first = #sizes, {}, 1
     for k = 1, n do
         local l = { first = first, last = first + sizes[k] - 1 }
@@ -99,14 +105,16 @@ local function workLands(costs, prefix, sizes, pairGap)
         end
         l.firstRow = l.step == 1 and l.first or l.last
         l.work = prefix[l.last] - prefix[l.first - 1]
+        l.extra = extra[k] or 0
         lands[k] = l
     end
     local delay = {}
     local function setStarts()
         for k, l in ipairs(lands) do
+            -- as soon as its harvester is there, not before the land before it, the second of a pair pairGap after
             local before = k > 1 and lands[k - 1].start or 0
-            l.start = ((k % 2 == 0) and before + pairGap or before) + (delay[k] or 0)
-            l.finish = l.start + l.work
+            l.start = math.max(arrival[k] or 0, (k % 2 == 0) and before + pairGap or before) + (delay[k] or 0)
+            l.finish = l.start + l.work + l.extra
         end
     end
     setStarts()
@@ -133,7 +141,9 @@ end
 ---@param costs number[] work per row (metres incl. turn), in row order
 ---@param pairGap number|nil metres, default 0
 ---@return table|nil list of plans (see planLands), or nil and "rows" (too few rows)
-function FieldCourse.planCandidates(costs, n, minRows, pairGap, limit)
+---@param timing table|nil arrival[k] (m: when the harvester of land k can be at its first row, all set off at 0),
+---       extra[k] (m of work at the end of land k besides its rows)
+function FieldCourse.planCandidates(costs, n, minRows, pairGap, limit, timing)
     pairGap, limit = pairGap or 0, limit or 20
     local m = #costs
     if m < n * minRows then
@@ -145,7 +155,7 @@ function FieldCourse.planCandidates(costs, n, minRows, pairGap, limit)
     end
     local best, sizes = {}, {}
     local function consider()
-        local lands = workLands(costs, prefix, sizes, pairGap)
+        local lands = workLands(costs, prefix, sizes, pairGap, timing)
         local latest, waiting = 0, 0
         for _, l in ipairs(lands) do
             latest = math.max(latest, l.finish)
@@ -184,8 +194,8 @@ end
 --- The best way to split the rows into n lands (FieldCourse.planCandidates).
 ---@return table|nil list of { first, last, firstRow, step (+1 up, -1 down), start (m), finish (m) }, or nil and
 ---        "rows" (too few rows)
-function FieldCourse.planLands(costs, n, minRows, pairGap)
-    local plans, err = FieldCourse.planCandidates(costs, n, minRows, pairGap, 1)
+function FieldCourse.planLands(costs, n, minRows, pairGap, timing)
+    local plans, err = FieldCourse.planCandidates(costs, n, minRows, pairGap, 1, timing)
     if plans == nil then
         return nil, err
     end
@@ -319,20 +329,15 @@ local function newBuilder(spacing)
     return b
 end
 
---- one full round on a ring, from start point s (already the last waypoint) back to s
-local function addRound(b, ring, s, headlandIndex, R, opt)
-    local n = #ring
-    local keys = { { x = s.x, z = s.z } }
-    local function push(p)
+--- along the points `pts` from the last waypoint (keys[1], at its place) on, with a corner turn where the
+--- harvester cannot round a corner within maxCrossTrackError
+local function addPath(b, pts, attrs, R, opt)
+    local keys = { { x = b.last().x, z = b.last().z } }
+    for _, p in ipairs(pts) do
         if distance(keys[#keys], p) > EPS then
             table.insert(keys, { x = p.x, z = p.z })
         end
     end
-    for j = 1, n do
-        push(ring[(s.edge + j - 1) % n + 1])
-    end
-    push(s)
-    local attrs = { section = "headland", headlandIndex = headlandIndex }
     for j = 2, #keys do
         b.lineTo(keys[j].x, keys[j].z, attrs)
         if j < #keys then
@@ -344,6 +349,16 @@ local function addRound(b, ring, s, headlandIndex, R, opt)
             end
         end
     end
+end
+
+--- one full round on a ring, from start point s (already the last waypoint) back to s
+local function addRound(b, ring, s, headlandIndex, R, opt)
+    local n, pts = #ring, {}
+    for j = 1, n do
+        table.insert(pts, ring[(s.edge + j - 1) % n + 1])
+    end
+    table.insert(pts, s)
+    addPath(b, pts, { section = "headland", headlandIndex = headlandIndex }, R, opt)
 end
 
 --- distance along the ray from (x, z) in the unit direction (dx, dz) to where it leaves the polygon, nil if never
@@ -363,6 +378,72 @@ local function rayExit(polygon, x, z, dx, dz)
         end
     end
     return best
+end
+
+--- The cross lane: across the rows in the middle of the field (u half way between the field's ends), from `out` m
+--- outside one side to `out` m outside the other; dir 1 from the side of the first row, -1 the other way.
+--- nil if the middle line does not cross the first and the last row (the lane would not cut through all lands).
+---@return table|nil { from {x, z}, to {x, z} }
+local function crossLane(rows, f, boundary, out, dir)
+    local uMin, uMax = math.huge, -math.huge
+    for _, p in ipairs(boundary) do
+        local u = CourseGeometry.toFrame(f, p.x, p.z)
+        uMin, uMax = math.min(uMin, u), math.max(uMax, u)
+    end
+    local uMid = (uMin + uMax) / 2
+    local first, last = rows[1], rows[#rows]
+    if first.w > last.w then
+        first, last = last, first
+    end
+    for _, r in ipairs({ first, last }) do
+        if uMid < math.min(r.u0, r.u1) or uMid > math.max(r.u0, r.u1) then
+            return nil
+        end
+    end
+    local ax, az = CourseGeometry.fromFrame(f, uMid, first.w)
+    local bx, bz = CourseGeometry.fromFrame(f, uMid, last.w)
+    local dx, dz = bx - ax, bz - az
+    local len = math.sqrt(dx * dx + dz * dz)
+    if len < EPS then
+        return nil
+    end
+    dx, dz = dx / len, dz / len
+    local hitA, hitB = rayExit(boundary, ax, az, -dx, -dz), rayExit(boundary, bx, bz, dx, dz)
+    if not hitA or not hitB then
+        return nil
+    end
+    local a = { x = ax - dx * (hitA + out), z = az - dz * (hitA + out) }
+    local b = { x = bx + dx * (hitB + out), z = bz + dz * (hitB + out) }
+    if dir == -1 then
+        a, b = b, a
+    end
+    return { a, b }
+end
+
+--- the points along the ring in driving order from point a to point b (both on the ring: { x, z, edge, t }), ending
+--- with b
+local function edgeT(ring, p)
+    if p.t then
+        return p.t
+    end
+    local s, e = ring[p.edge], ring[p.edge % #ring + 1]
+    local len = distance(s, e)
+    return len > EPS and distance(s, p) / len or 0
+end
+
+local function ringForward(ring, a, b)
+    local n, pts, e = #ring, {}, a.edge
+    local at, bt = edgeT(ring, a), edgeT(ring, b)
+    for _ = 1, n + 1 do
+        if e == b.edge and (#pts > 0 or bt >= at) then
+            break
+        end
+        local v = ring[e % n + 1]
+        table.insert(pts, { x = v.x, z = v.z })
+        e = e % n + 1
+    end
+    table.insert(pts, { x = b.x, z = b.z })
+    return pts
 end
 
 --- the last `dist` m of the ring before start point s (in driving order, ending just before s)
@@ -400,14 +481,56 @@ local function ringPointBehind(ring, f, x, z)
     return best or CourseGeometry.nearestOnPolygon(ring, x, z)
 end
 
+--- length of a polyline of points { x, z }
+local function polyLength(pts)
+    local len = 0
+    for i = 2, #pts do
+        len = len + distance(pts[i - 1], pts[i])
+    end
+    return len
+end
+
+--- the corner where every round starts (decided by the user: everybody starts at the same corner, side by side):
+--- the vertex of the ring where its low-u side begins (the side it runs along towards -w), as { x, z, edge, t }
+local function ringCorner(ring, f)
+    local best, bestScore
+    for i, p in ipairs(ring) do
+        local u, w = CourseGeometry.toFrame(f, p.x, p.z)
+        local score = w - u
+        if bestScore == nil or score > bestScore then
+            best, bestScore = i, score
+        end
+    end
+    return { x = ring[best].x, z = ring[best].z, edge = best, t = 0 }
+end
+
+--- start points of the vehicle's headland rounds from the common corner: the first at the corner of its first ring,
+--- every next one where the transition from the round before ends (on the next ring, beside the round's end)
+local function cornerStarts(rings, ringIds, f, W, R)
+    local starts = {}
+    for j, k in ipairs(ringIds) do
+        if j == 1 then
+            starts[j] = ringCorner(rings[k], f)
+        else
+            local ring, s = rings[ringIds[j - 1]], starts[j - 1]
+            local a, c = ring[s.edge], ring[s.edge % #ring + 1]
+            local len = distance(a, c)
+            local length = HeadlandPlan.getTransitionLength((k - ringIds[j - 1]) * W, R)
+            local px, pz = s.x + length * (c.x - a.x) / len, s.z + length * (c.z - a.z) / len
+            starts[j] = CourseGeometry.nearestOnPolygon(rings[k], px, pz)
+        end
+    end
+    return starts
+end
+
 --- start points of the vehicle's headland rounds, so that the last round ends straight behind (x, z)
-local function roundStarts(rings, ringIds, f, x, z, W, R)
+local function roundStarts(rings, ringIds, f, x, z, W, R, lastStart)
     local starts = {}
     local m = #ringIds
     if m == 0 then
         return starts
     end
-    starts[m] = ringPointBehind(rings[ringIds[m]], f, x, z)
+    starts[m] = lastStart or ringPointBehind(rings[ringIds[m]], f, x, z)
     for j = m - 1, 1, -1 do
         local ring, s = rings[ringIds[j + 1]], starts[j + 1]
         local a, c = ring[s.edge], ring[s.edge % #ring + 1]
@@ -549,13 +672,34 @@ function FieldCourse.generate(p)
     -- the earliest end first; every plan is checked as a whole (ConflictChecker): where the rows change length close
     -- to a pair border (e.g. at the inner corner of an L) the first of the pair may have to drive back along its row
     -- beside the second; then the next best split is taken
-    for _, plan in ipairs(FieldCourse.planCandidates(costs, n, 2, opt.pairGap) or {}) do
-        do
+    -- with more than 2 the innermost one cuts the cross lane: it gets to its land later and the land beside the rest
+    -- of its round has more to do; measured on the best plan without that, then the split is made again knowing it
+    -- (only where the rows are long: on shorter ones a full unloader gets to the end of the row anyway; and if no
+    -- plan with it is free of conflicts, without it)
+    local longest = 0
+    for _, r in ipairs(rows) do
+        longest = math.max(longest, r.u1 - r.u0)
+    end
+    local withLane = n > 2 and opt.crossLane and nHeadlands > 0 and longest >= opt.crossLaneMinRowLength
+    for _, lane in ipairs(withLane and { true, false } or { false }) do
+        local crossLane = opt.crossLane
+        opt.crossLane = lane
+        local plans = FieldCourse.planCandidates(costs, n, 2, opt.pairGap) or {}
+        if plans[1] then
+            -- when every harvester gets to its land (and who has the rest of the innermost round to do), measured on
+            -- the best plan without that; then the split is made again knowing it
+            local timing = build(plans[1]).timing
+            plans = FieldCourse.planCandidates(costs, n, 2, opt.pairGap, nil, timing) or {}
+        end
+        for _, plan in ipairs(plans) do
             local courses = build(plan)
             if ConflictChecker.check(courses, { headerWidth = H, margin = opt.headerMargin }).ok then
+                courses.timing = nil
+                opt.crossLane = crossLane
                 return courses
             end
         end
+        opt.crossLane = crossLane
     end
     return nil, string.format("no plan without conflicts for %d harvesters on this field, use fewer harvesters", n)
 end
@@ -563,14 +707,29 @@ end
 --- the courses of all vehicles for a land plan (FieldCourse.planLands)
 function FieldCourse.buildCourses(lands, rows, rings, f, boundary, n, nHeadlands, W, H, R, opt)
     local courses, headlandLength, firstRings = {}, {}, {}
-    for v = 1, n do
+    local leftover, leftoverLand, extraLength
+    local roundLength = {}          -- per vehicle: its way in and its rounds (as if whole), for the order on the rings
+    -- the innermost first (with more than 2 its cross lane leaves the rest of its round to the land beside it)
+    local order = {}
+    for v = n, 1, -1 do
+        table.insert(order, v)
+    end
+    for _, v in ipairs(order) do
         local b = newBuilder(opt.waypointDistance)
         local land = lands[v]
         local firstRow = rows[land.firstRow]
         local rx, rz = CourseGeometry.fromFrame(f, firstRow.u0, firstRow.w)
         local ringIds = HeadlandPlan.headlandsForVehicle(v, n, nHeadlands)
-        local starts = roundStarts(rings, ringIds, f, rx, rz, W, R)
+        local starts = cornerStarts(rings, ringIds, f, W, R)
         firstRings[v] = ringIds[1] and { ring = rings[ringIds[1]], start = starts[1], index = ringIds[1] }
+        -- the cross lane (decided by the user): with more than 2 harvesters the innermost one drives its last round
+        -- only to the middle of the long side it reaches last (about 3/4 of it), turns off there into the field and
+        -- cuts a lane across the rows (section "lane") to its round on the other long side, then back along its
+        -- harvested round to behind its first row (section "connect"). The rest of that round is cut by the land beside
+        -- it, as its very last pass (below).
+        local innerId = ringIds[#ringIds]
+        local inner = innerId and rings[innerId]
+        local lane = v == n and n > 2 and inner and opt.crossLane and crossLane(rows, f, boundary, 0, 1)
         for j, k in ipairs(ringIds) do
             local attrs = { section = "headland", headlandIndex = k }
             if j == 1 then
@@ -578,17 +737,87 @@ function FieldCourse.buildCourses(lands, rows, rings, f, boundary, n, nHeadlands
             else
                 b.lineTo(starts[j].x, starts[j].z, attrs)
             end
-            addRound(b, rings[k], starts[j], k, R, opt)
+            if lane and j == #ringIds then
+                local s = starts[j]
+                local p1 = CourseGeometry.nearestOnPolygon(inner, lane[1].x, lane[1].z)
+                local p2 = CourseGeometry.nearestOnPolygon(inner, lane[2].x, lane[2].z)
+                local function along(q)
+                    local pts, len, prev = ringForward(inner, s, q), 0, s
+                    for _, pt in ipairs(pts) do
+                        len, prev = len + distance(prev, pt), pt
+                    end
+                    return pts, len
+                end
+                local pts1, l1 = along(p1)
+                local pts2, l2 = along(p2)
+                local turnAt, laneTo, toTurn = p2, p1, pts2
+                if l1 > l2 then
+                    turnAt, laneTo, toTurn = p1, p2, pts1
+                end
+                addPath(b, toTurn, attrs, R, opt)
+                roundLength[v] = polyLength(b.wps)
+                b.turnTo(turnAt.x, turnAt.z, { section = "lane" })
+                b.lineTo(laneTo.x, laneTo.z, { section = "lane" })
+                -- back along the harvested part of its round (against its direction) to behind its first row
+                local behind = ringPointBehind(inner, f, rx, rz)
+                local back = ringForward(inner, behind, laneTo)
+                b.turnTo(laneTo.x, laneTo.z, { section = "connect" })
+                for i = #back - 1, 1, -1 do
+                    b.lineTo(back[i].x, back[i].z, { section = "connect" })
+                end
+                b.lineTo(behind.x, behind.z, { section = "connect" })
+                -- the rest of the round, from where it turned off to its round start
+                local rest = { { x = turnAt.x, z = turnAt.z } }
+                for _, pt in ipairs(ringForward(inner, turnAt, s)) do
+                    table.insert(rest, pt)
+                end
+                -- how much longer its way to its land is than with its whole round (for the formation on the rings)
+                local function polyLength(pts, from)
+                    local len, prev = 0, from
+                    for _, pt in ipairs(pts) do
+                        len, prev = len + distance(prev, pt), pt
+                    end
+                    return len
+                end
+                local connect = polyLength(back, behind) + distance(back[#back], laneTo)
+                leftover = { pts = rest, headlandIndex = k,
+                             longer = distance(turnAt, laneTo) + connect - polyLength(rest, rest[1]) }
+                roundLength[v] = (roundLength[v] or 0) + polyLength(rest, rest[1])
+                -- for the land with the row closest to it (beside the long side where it turned off)
+                local _, wl = CourseGeometry.toFrame(f, turnAt.x, turnAt.z)
+                local best
+                for kk, l in ipairs(lands) do
+                    for _, r in ipairs({ l.first, l.last }) do
+                        local d = math.abs(rows[r].w - wl)
+                        if best == nil or d < best then
+                            best, leftoverLand = d, kk
+                        end
+                    end
+                end
+            else
+                addRound(b, rings[k], starts[j], k, R, opt)
+                if j == #ringIds then
+                    -- from the corner on along its harvested round to behind its first row (section "connect": its
+                    -- round ends at the corner; a corner turn first where it cannot round the corner)
+                    local ring = rings[k]
+                    local behind = ringPointBehind(ring, f, rx, rz)
+                    if distance(starts[j], behind) > EPS then
+                        roundLength[v] = (roundLength[v] or 0) + polyLength(b.wps)
+                        local pts = ringForward(ring, starts[j], behind)
+                        local a, c = b.wps[#b.wps - 1], pts[1]
+                        local theta = CourseGeometry.deflection(a.x, a.z, starts[j].x, starts[j].z, c.x, c.z)
+                        local crossTrackError = theta < math.pi - EPS and R * (1 / math.cos(theta / 2) - 1) or math.huge
+                        local connect = { section = "connect" }
+                        if crossTrackError > opt.maxCrossTrackError then
+                            b.turnTo(starts[j].x, starts[j].z, connect)
+                        end
+                        addPath(b, pts, connect, R, opt)
+                    end
+                end
+            end
         end
-        if #ringIds == 0 and land.start > 0 then
-            -- no headland: the second of a pair waits land.start m back on the extension of its first row
-            local ax, az = CourseGeometry.fromFrame(f, firstRow.u0 - land.start, firstRow.w)
-            b.add(ax, az, { section = "connect" })
-        end
-        local length = 0
-        for i = 2, #b.wps do
-            length = length + distance(b.wps[i - 1], b.wps[i])
-        end
+        local length = polyLength(b.wps)
+        roundLength[v] = roundLength[v] or (#ringIds > 0 and length or 0)
         local lastRow = land.step == 1 and land.last or land.first
         for j = land.firstRow, lastRow, land.step do
             local row = rows[j]
@@ -609,6 +838,29 @@ function FieldCourse.buildCourses(lands, rows, rings, f, boundary, n, nHeadlands
             end
             b.lineTo(bx, bz, attrs)
         end
+        if leftoverLand == v and leftover then
+            -- the rest of the innermost round the cross lane left: from the nearer end, then park beyond it
+            local pts = leftover.pts
+            local a, z = pts[1], pts[#pts]
+            if distance(b.last(), z) < distance(b.last(), a) then
+                local r = {}
+                for i = #pts, 1, -1 do
+                    table.insert(r, pts[i])
+                end
+                pts = r
+            end
+            b.turnTo(pts[1].x, pts[1].z, { section = "headland", headlandIndex = leftover.headlandIndex })
+            local rest = {}
+            for i = 2, #pts do
+                table.insert(rest, pts[i])
+            end
+            local before = #b.wps
+            addPath(b, rest, { section = "headland", headlandIndex = leftover.headlandIndex }, R, opt)
+            extraLength = 0
+            for i = before, #b.wps do
+                extraLength = extraLength + distance(b.wps[i - 1], b.wps[i])
+            end
+        end
         -- done: straight on out of the last row to the field edge, header folded, and parked there (the one done
         -- first where two lands meet thereby clears the way for the other one's last row)
         local before, endWp = b.wps[#b.wps - 1], b.last()
@@ -623,36 +875,59 @@ function FieldCourse.buildCourses(lands, rows, rings, f, boundary, n, nHeadlands
         courses[v] = { vehicleIndex = v, nVehicles = n, workingWidth = W, headerWidth = H,
                        strategy = FieldCourse.STRATEGY, waypoints = b.wps }
     end
-    -- everybody reaches the first row of its land at the same moment, the second of a pair pairGap m later.
-    -- Who would have to wait for that starts further back on its first ring instead and drives the end of that
-    -- round twice: a harvester standing at its start could be in the way of one on the next ring.
-    local t0 = -math.huge
+    -- nobody starts in the middle of the field: every harvester starts startOutside m outside the field edge, all at
+    -- the same corner side by side (decided by the user), and drives straight in (section "entry"): in line with its
+    -- first headland round (through the outer rounds' corner), with no headland straight into its first row
     for v = 1, n do
-        t0 = math.max(t0, headlandLength[v] - lands[v].start)
-    end
-    for v = 1, n do
-        local delay = t0 + lands[v].start - headlandLength[v]
+        local wps, attrs = courses[v].waypoints, { section = "entry" }
+        local s0, ex, ez = wps[1], nil, nil
         local fr = firstRings[v]
-        if fr and delay > EPS then
-            local b = newBuilder(opt.waypointDistance)
-            local attrs = { section = "headland", headlandIndex = fr.index }
-            for i, p in ipairs(ringBefore(fr.ring, fr.start, delay)) do
-                if i == 1 then
-                    b.add(p.x, p.z, attrs)
-                else
-                    b.lineTo(p.x, p.z, attrs)
-                end
+        do
+            -- straight in: its first stretch (on its round, or its first row) backwards out of the field
+            local i = 2
+            while i < #wps and distance(wps[i], s0) < EPS do
+                i = i + 1
             end
-            local old = courses[v].waypoints
-            b.lineTo(old[1].x, old[1].z, attrs)
-            b.wps[#b.wps] = old[1]
-            for i = 2, #old do
-                table.insert(b.wps, old[i])
-            end
-            courses[v].waypoints = b.wps
-            delay = 0
+            local dx, dz = s0.x - wps[i].x, s0.z - wps[i].z
+            local len = math.sqrt(dx * dx + dz * dz)
+            dx, dz = dx / len, dz / len
+            local hit = rayExit(boundary, s0.x, s0.z, dx, dz) or 0
+            ex, ez = s0.x + dx * (hit + opt.startOutside), s0.z + dz * (hit + opt.startOutside)
         end
-        courses[v].startDelay = delay
+        local b = newBuilder(opt.waypointDistance)
+        b.add(ex, ez, attrs)
+        b.lineTo(s0.x, s0.z, attrs)
+        b.wps[#b.wps] = s0
+        headlandLength[v] = headlandLength[v] + distance({ x = ex, z = ez }, s0)
+        if roundLength[v] > 0 then
+            roundLength[v] = roundLength[v] + distance({ x = ex, z = ez }, s0)
+        end
+        for i = 2, #wps do
+            table.insert(b.wps, wps[i])
+        end
+        courses[v].waypoints = b.wps
+    end
+    -- one after the other from the common corner (decided by the user): the outer one sets off first, every inner
+    -- one so much later as its way in and its rounds are shorter than those of the one outside it, plus ringGap, so
+    -- that it never catches up on the headland. Every land starts when its harvester is there (the plan knows
+    -- when: timing.arrival), the second of a pair at least pairGap after the first: who would be early waits
+    -- outside the field before it drives in (startDelay).
+    local setOff = {}
+    for v = 1, n do
+        local own = roundLength[v]
+        if v == 1 or roundLength[v] == 0 then
+            setOff[v] = 0
+        else
+            setOff[v] = setOff[v - 1] + math.max(0, roundLength[v - 1] - own) + opt.ringGap
+        end
+    end
+    courses.timing = { arrival = {}, extra = {} }
+    for v = 1, n do
+        courses[v].startDelay = math.max(setOff[v], lands[v].start - headlandLength[v])
+        courses.timing.arrival[v] = setOff[v] + headlandLength[v]
+    end
+    if leftover and leftoverLand then
+        courses.timing.extra[leftoverLand] = extraLength
     end
     setHarvestedSides(courses, boundary, W, opt)
     -- on the way to its parking place its unloader stays on the side it was on in the last row

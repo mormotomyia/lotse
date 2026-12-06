@@ -43,7 +43,14 @@ end
 ---   harvestedWithoutUnloader  m the chopper harvested after its turn while the unloader was still on its way
 ---   modeAfter, distanceAfter  escort mode and unloader-chopper distance when the chopper is 30 m along the next side
 ---   maxOutside           m, the unloader outside the field
-function CornerSim.run()
+--- opts.unloaderLeaves: the unloader leaves (full) as soon as the chopper starts its turn at the corner; the next one
+--- is called and comes along the chopper's track, still 48 m behind the start of the turn (the dispatcher says: wait,
+--- as measured in LogisticsSim). Then also
+---   turnFinished         s after the unloader left the chopper had finished its turn (nil: never)
+---   harvestedAfterTurn   m the chopper harvested after its turn without an unloader
+---   trailAfterTurn       m of the chopper's track (HarvestTeam:trail) right after its turn
+function CornerSim.run(opts)
+    opts = opts or {}
     local cut = {}
     local function isHarvested(x, z)
         return CornerSim.outside(x, z) == 0 and cut[cellKey(math.floor(x), math.floor(z))] ~= nil
@@ -57,7 +64,14 @@ function CornerSim.run()
         boundary = { { x = 0, z = 0 }, { x = W, z = 0 }, { x = W, z = H }, { x = 0, z = H } },
         workingWidth = CornerSim.WORKING_WIDTH, headerWidth = CornerSim.WORKING_WIDTH, nVehicles = 1, nHeadlands = 1,
         turningRadius = 3.5 }))
-    local course = courses[1]
+    -- the chopper starts on its headland round: the way in from the field edge (section "entry") is not part of it
+    local course, wps = courses[1], {}
+    for _, wp in ipairs(course.waypoints) do
+        if wp.section ~= "entry" or #wps > 0 then
+            table.insert(wps, wp)
+        end
+    end
+    course.waypoints = wps
     local team = HarvestTeam.new(course, {
         driver = { turningRadius = 3.5, turnRadiusMargin = 1.0, workingSpeed = 12 / 3.6, turnSpeed = 10 / 3.6,
                    maxLateralAcceleration = 2.5 },
@@ -71,8 +85,15 @@ function CornerSim.run()
     local rec = { minDistance = math.huge, unloaderReversed = false, harvestedWithoutUnloader = 0, maxOutside = 0 }
     local dt, half = 0.05, CornerSim.WORKING_WIDTH / 2
     local cornerSeen, cornerDone = false, false
+    local left, leftTime = false, 0
     for _ = 1, 20 * 300 do
         local hp, up = h:getPose(), u:getPose()
+        if left then
+            local s0 = rec.turn.startPose
+            up = { x = s0.x - math.sin(s0.yaw) * 48, z = s0.z - math.cos(s0.yaw) * 48, dirX = math.sin(s0.yaw),
+                   dirZ = math.cos(s0.yaw), speed = 0 }
+            leftTime = leftTime + dt
+        end
         local hc, uc = team:update(dt, hp, up)
         local state, r = team:harvesterState(), team:escortResult()
         if state.isWorking and hp.speed > 0.5 then
@@ -91,6 +112,25 @@ function CornerSim.run()
         local c = team:cornerManoeuvre()
         if c and not cornerSeen then
             cornerSeen, rec.turn = true, c.turn
+        end
+        if opts.unloaderLeaves and cornerSeen and not left and state.isTurning then
+            left = true
+            team:setUnloader("next")                -- the next one is called ...
+            team:setUnloadLimit(0, true)            -- ... but not in its place: the dispatcher says wait
+        end
+        if left then
+            local passed = state.nextTurn == nil or state.nextTurn.startS ~= rec.turn.startS
+            if passed and not state.isTurning then
+                if rec.turnFinished == nil then
+                    rec.turnFinished, rec.trailAfterTurn = leftTime, team:trail():length()
+                end
+                if state.isWorking then
+                    rec.harvestedAfterTurn = (rec.harvestedAfterTurn or 0) + math.abs(hp.speed) * dt
+                end
+            end
+            if leftTime > 90 then
+                break
+            end
         end
         if cornerSeen and not cornerDone then
             rec.minDistance = math.min(rec.minDistance, math.sqrt((u.x - h.x) ^ 2 + (u.z - h.z) ^ 2))
@@ -125,7 +165,9 @@ function CornerSim.run()
             end
         end
         h:step(dt, hc)
-        u:step(dt, uc)
+        if not left then
+            u:step(dt, uc)
+        end
     end
     return rec
 end

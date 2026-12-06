@@ -33,6 +33,7 @@ On invalid input or an unsupported field: `nil` and an error message.
 **Additions to the course format** (please add them to `course-format.md`):
 - `course.headerWidth` (m).
 - `course.startDelay`: the vehicle waits this many metres (at equal speed) at the first waypoint before it sets off.
+  The first waypoint is outside the field (`startOutside`, 3 m beyond the edge): it waits there with its header folded.
 - A headland corner that the vehicle cannot drive with its turning radius: two waypoints **at the same place**,
   the first with `turnStart`, the second with `turnEnd`. There, the driver turns from the old direction to the new one.
 
@@ -49,16 +50,22 @@ The tests show that the checker detects this (`testNaiveSplitIsDetected`, `testR
 1. **Headland first**, all in the same direction of rotation. Number of rounds and distribution as in Courseplay (round up to
    a multiple of the number of harvesters, rounds in turn). Each one starts its rounds so that it stops exactly behind the first row
    of its land. As a result, the outer harvester always drives ahead of the inner one.
-2. **`startDelay`**: Whoever has less headland starts later. All leave the headland at the same moment.
-   Nobody turns on a headland that is still being harvested.
-3. **Lands**: The rows (evenly distributed, at most one working width apart) are split into nVehicles
-   contiguous lands with roughly equal work. Each harvester works its land back and forth, **all lands
-   in the same direction**. A land boundary is harvested by one neighbour at the very beginning and by the other at the very end;
-   the two never meet there.
-4. **Timing rule at the land boundary** (`splitLands`): A harvester may reach its last row only if the
-   neighbour has left its first row at least 50 m (`landClearance`) earlier. Otherwise the boundary is moved;
-   if necessary, there is an error ("no safe split", then use fewer harvesters).
-5. **Minimum distance**: Harvesters in different lands are at least two rows apart. Therefore
+2. **Nobody starts in the middle of the field**: every harvester starts `startOutside` (3 m) outside the field edge and
+   drives in (section `entry`): onto its first headland round at 45 degrees from behind its round start, cutting through
+   the outer rounds; without a headland straight into its first row.
+3. **`startDelay`**: everybody reaches the first row of its land at the same moment, the second of a pair `pairGap` later.
+   Whoever would be early waits outside the field before it drives in. Nobody turns on a headland that is still being
+   harvested.
+4. **Lands in pairs** (`planLands`, `planCandidates`): the rows (evenly distributed, at most one working width apart) are
+   split into nVehicles contiguous lands. Lands 1+2 (and 3+4) are opened together at their common border, the second
+   harvester `pairGap` behind the first in the neighbouring row, and worked away from each other; with an odd number the
+   last land starts at the field edge. Where two lands meet, their last rows are driven one behind the other (same way,
+   at least `pairGap` apart) or one after the other, never towards each other on neighbouring rows. Every split is
+   tried; the one with the earliest end of the whole field wins (then the least waiting), as long as the
+   ConflictChecker finds no conflict; otherwise there is an error ("use fewer harvesters").
+5. **Parking**: when done, every harvester drives straight on out of its last row (section `park`, header folded) and
+   stops `parkInset` (5 m) inside the field edge, its front at the edge.
+6. **Minimum distance**: Harvesters in different lands are at least two rows apart. Therefore
    2 × row spacing ≥ headerWidth + 1 m must hold, otherwise there is an error.
 
 Why not a convoy with an offset: At equal speed the inner harvester catches up in every curve (about

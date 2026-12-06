@@ -80,6 +80,17 @@ As it looks in practice:
 - **Before the headland** the unloader gives more room.
 - **When turning** it falls in behind or diagonally behind the forage harvester, so that the harvester can manoeuvre freely. Afterwards it moves back to the pipe.
 - **During the opening cut** (no free side) it drives behind the forage harvester.
+- **Out of the pipe's reach to the side while the harvester waits** (`closeIn`, `ChopperEscort`): level with its place,
+  but further out than the pipe reaches (12.5 m) or, alongside the harvester, closer than 4 m. The harvester never
+  harvests without an unloader within reach, so it waits (it stands, at most 0.3 m/s); the unloader closes in at
+  `closeInSpeed` (7 km/h): forwards on one arc it can drive (not tighter than 1.25 x its full lock, turning at most 90
+  degrees) to a point 1.5 m inside the reach and at most 4 m ahead of its place; with no room for that arc it first
+  backs up straight along the harvester (at most to 10 m behind its place). It starts at most 3 m behind its place
+  (further back the usual approach brings it in) and then goes on with what it does (`HarvestTeam` remembers it as
+  `closingIn`), so it does not go back and forth. `HarvestTeam` lets it close in only over drivable ground and not
+  within 25 m of another team's chopper (whose unloader may pass there); else it swings in forwards at once, or keeps
+  the usual approach. Its `lag` counts the miss to the side too. Measured before: on a 300 x 150 m field the
+  unloader stood level with its place but 16 m out, the chopper waited for it, and both stood until the end.
 - When the unloader is full, the next one takes over without a gap.
 
 ### Several harvesters on the headland (FieldCoordinator)
@@ -105,6 +116,12 @@ The inner one waits, the outer one never waits. The rule ends when the outer har
 
 Closed loop (12 km/h, startDelay as planned): the rings run together, the inner harvesters finish at most about 1 s late
 (300 x 100 m and 600 x 200 m, 3 harvesters). The rule only acts against catching up, e.g. when the outer one loses time.
+
+With 2 harvesters on 4 rings (rings 1 and 3, rings 2 and 4) the first one starts ring 3 while the second is still on
+ring 2: ring 3 starts beside the start of ring 2, which the second harvester cut first, so that is allowed (measured,
+300 x 150 m: gap 637 m along ring 2 when it entered ring 3). The second one then waits at the end of ring 2 until the
+first is `minGap` into ring 3. If the first one stands at the start of ring 3 (it waits for its unloader), the second
+one waits as well; that is the rule, not a deadlock of the coordinator.
 
 ### One pool of unloaders for several choppers (FieldLogistics)
 
@@ -133,13 +150,86 @@ idle unloaders wait (pure logic, tests: `tests/test_field_logistics.lua`, behavi
   100 % only exponentially (time constant 0.02 * capacity / rate, 2.4 s at 12000 l and 100 l/s); without the
   threshold the chopper crawls for about 90 s and the full unloader never leaves.
 
+**Car park** (decided by the user: unloaders that are not needed do not stand about anywhere and get in each
+other's way) `ParkingLot.new{ origin, along, inward, bays, bayWidth = 4.5, bayLength = 18, angle = 45°, setBack = 2 }`:
+bays side by side at 45 degrees to a line, like lorries on a big car park, driven into forwards from the line side and
+left forwards on the other side; `claim(id)` gives an unloader its own bay (the one it has, else the first free one),
+`release(id)` frees it, `isUsable(isDrivable)` checks centre, corners and side middles of every bay.
+`HarvestOperation` has two lots with one bay per unloader: `junctionLot` beside the road at the junction of the road
+to the silo (given with the map: `params.junctionLot = { origin, along, inward }`), and `fieldLot` inside the field on
+the long side nearest the junction, where the junction lies along that edge but `headlandWidth + lotCornerClearance`
+(10 m) away from the corners. Every unloader that is idle or reserved gets a bay from `waitingSpotFor`: the one it has,
+else one in the field lot once all of it lies on harvested ground, else one at the junction. It keeps the bay until it
+is called (any other role: `freeBay`), so one parked at the junction stays there. The pose returned
+`{ x, z, yaw, bay = true }` puts all of tractor and wagon (`unloaderFront` 4 m, `unloaderRear` 12 m) into the bay; a
+parked unloader is an obstacle as overlapping circles of `parkedRadius` (2 m) along its length, so the bays beside it
+stay free. A called unloader without a way to its chopper yet, and every unloader when there is no lot or no free
+bay, uses the waiting spots below (`parking = false`: only those).
+
+**Traffic process** (agreed with the user, 2026-12-05):
+1. Priority: chopper > full unloader to the silo > unloader called to a chopper > unloader going to park.
+2. Narrow passages are one-way at a time, like a single-lane bridge: the cross lane, cuts between standing crop.
+3. Waiting happens only in the own bay, before a narrow passage, or in the queue at the silo. Never on the road,
+   in a narrow passage or in the crop.
+4. Of two that block each other, the lower priority gives way. It clears the way completely and plans again.
+5. A called unloader comes. If it hangs, that is a bug to fix, never a reason to call another one. The sim reports
+   every such standstill.
+6. Road: keep right, never against the lane, 15 m ahead and behind on the same lane, no standing on the road.
+7. Silo: queue in the order of arrival and wait as long as needed.
+
+**Narrow passages** (`NarrowPassages`, one per field in `HarvestOperation.passages`).
+`UnloaderNavigator:narrowStretches(path)` marks the stretches of a field leg where neither side is drivable
+`narrowHalfWidth` (4.5 m) out; obstacles are ignored. Such a stretch is one unloader wide. Every path point registers
+the 4 m cells within half a cell, together with the direction it is driven there.
+- The driver asks `passageAsk` (40 m) before a stretch. If someone comes the other way, it waits `passageWait`
+  (20 m) before the stretch, so the one coming out has room to turn.
+- Head-on means two stretches share a cell driven in opposite directions. Several may drive the same way.
+- A higher priority takes the passage from one that is not in it yet. Nobody takes it from one that is in it.
+- One that plans while already inside is granted anyway (`inside`), and keeps the passage when it plans again in it.
+- The passage is released behind the stretch, on a new way outside it, or when the driver stands (waiting,
+  unloading).
+
+**Taking over at the pipe**: an active unloader switches to the escort only from behind its chopper: at most
+`escortMaxAhead` (5 m) ahead of it and facing its way. Before that, on the track of the row before the chopper's turn,
+it follows the track to close behind the chopper (`standbyCommand(pose, nil, pipeApproachBacks[1])`). Measured
+before: it took over in front of the chopper, and both waited for each other for 31 minutes.
+
 **Waiting spots** `FieldLogistics.waitingSpot{ boundary, preferred, taken, stripWidth = 5, minSpacing = 15 }`
 returns `{ x, z, yaw, distance }` or nil: a pose in the middle of the strip (stripWidth / 2 outside the edge), parallel
 to the edge, facing along it towards the preferred point, at least `minSpacing` from every taken spot, as close as
 possible to the preferred point. Per edge, the offset line minus the open ranges that come closer than stripWidth / 2
 to any other edge (capsule) or closer than minSpacing to a taken spot; the nearest point of the free stretches wins.
 Works for any simple polygon in either orientation (inner corners keep stripWidth / 2 to both edges; at outer corners
-the spot stays beside one edge). Not yet: holes, the harvested headland as a waiting area, obstacles in the strip.
+the spot stays beside one edge). Not yet: holes, obstacles in the strip.
+
+**Waiting on the harvested headland** (decided by the user: once the headland has been harvested, the waiting
+unloaders stand on it, arranged so that they do not block each other)
+`FieldLogistics.headlandWaitingSpot{ boundary, preferred, isCleared, depth, taken, avoid, inset = 6, minSpacing = 20,
+length = 16 }` returns `{ x, z, yaw, distance, onHeadland = true }` or nil: a pose `inset` m inside the edge, parallel
+to it, only where the headland beside it is harvested over its whole depth along `length` m, out of the headland
+corners (depth + length / 2 from every other edge), at least minSpacing from taken spots and outside the avoid circles.
+The strip and the outer 4.5 m of the headland stay a free lane for the others. `HarvestOperation:waitingSpotFor`
+uses it (depth = headlandWidth, avoid = working choppers with chopperClearance 15 m) and falls back to the strip.
+
+**Traffic on the field** (`UnloaderDriver`, entries from `HarvestOperation:trafficFor`): an unloader stops only for a
+vehicle closer than 5 m (a chopper: 6 m) to its planned way within 12 m ahead, not for one beside it. Behind a moving
+one it queues; for a standing one it waits at most `patience` (3 s), then gives way: it plans again with that vehicle
+as an obstacle (3.5 m, a chopper 5 m) and, without a way round, backs off 6 m straight back (if the ground behind is
+drivable and free) and keeps making room while the other still stands for it. Two that stand for each other: the lower
+priority gives way first (full to the silo > to a chopper > to a waiting spot), the other after twice the patience.
+A full unloader without a way out (in a cut) follows its chopper's track until there is one. Waiting unloaders are
+obstacles (3.5 m; parked ones see the car park) when planning; the navigator keeps them in an 8 m grid, so a point
+checks only the circles of its cell. At a standing chopper its unloader makes room (backs up onto the chopper's track,
+25 m back) for another one near it that stands for it or gives way to it. An unloader without a way to its chopper
+waits at a waiting spot (not on the road); failed plans are tried again after 2, 4, 8, then every 10 s.
+
+**Frame time** (decided by the user: no all-pairs work per frame): FieldLogistics computes nothing for unloaders
+that are not ready; it takes the first candidate (straight-line order) that arrives in time, else the 37 % rule, keeps
+the choice and makes at most `etaBudget` (2) real estimates per update. The traffic of an unloader comes from a grid
+(vehicles within 30 m). The navigator reuses the flood from where the unloader is for several goals, does not plan to
+places the flood does not reach and tries at most 3 ways per trip. Measured (LogisticsSim 900 m x 300 m, 4 choppers,
+16 unloaders, 600 s, os.clock around HarvestOperation:update): about 0.7 ms per frame on average, most of it path
+planning (about 40 ms per plan, on events).
 
 **Next caller** `fl:predictCalls(choppers, unloaders, { eta = 30, prepTime })` (and `fl:nextCaller`) returns per working
 chopper `{ chopperId, time, meetTime, x, z }`, soonest first: when its coordinator will call (same rule as the

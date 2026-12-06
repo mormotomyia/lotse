@@ -7,13 +7,22 @@ One pool of unloaders for several choppers on one field.
   * Dispatcher: every chopper has its own UnloaderCoordinator (active unloader, replacement called by ETA,
     standby, handover at 98 %, slowing down and waiting). FieldLogistics makes the assignment exclusive:
     a chopper's coordinator only sees the unloaders it has claimed (active, next) and the free pool.
-    The more urgent chopper (less time until its active unloader reaches its reserve) chooses first,
-    so it gets the best unloader and the others take the next best. A chopper without any unloader is the
-    most urgent, and every chopper gets an active unloader before any chopper gets a second one.
-  * Waiting spots: unloaders that are not needed wait in the strip between the field edge and the road,
-    parallel to the edge, apart from each other and close to where the next call is expected.
+    The more urgent chopper (less time until its active unloader reaches its reserve) chooses first.
+    A chopper without any unloader is the most urgent, and every chopper gets an active unloader before any
+    chopper gets a second one.
+  * Choosing from the pool without all-pairs work (decided by the user): only ready unloaders (empty and free:
+    waiting, on the way to a waiting spot, just unloaded) are candidates; nothing is computed for the others. The
+    candidates are looked at in a cheap order (straight line to the chopper); the first one that arrives in time
+    (eta + prepTime within the time to the reserve) is taken. If none does, the 37 % rule: the first 37 % are only
+    looked at, then the next one better than all of them is taken, else the best seen. The choice is kept until it
+    is called (or no longer ready); its eta is estimated again only every etaRefreshUpdates. Real estimates (eta
+    functions) are limited to etaBudget per update for all choppers; a choice may take a few updates.
+  * Waiting spots: unloaders that are not needed wait in the strip between the field edge and the road
+    (waitingSpot) or, once the headland has been harvested, on the headland a few metres inside the edge, so the
+    strip and the outer part of the headland stay free for the others (headlandWaitingSpot); parallel to the
+    edge, apart from each other and close to where the next call is expected.
   * Prediction: which chopper calls next, when, and where it will be met (input for the waiting spot).
-eta functions are called up to twice per chopper and unloader in every update: keep them cheap (cache routes).
+eta functions are called at most etaBudget times per update.
 Pure logic, no engine calls.
 Behaviour: features/field_logistics.feature, tests/test_field_logistics.lua.
 ]]
@@ -26,6 +35,9 @@ FieldLogistics.DEFAULTS = {
     waitForActiveInPosition = true,  -- the chopper waits while its active unloader reports inPosition == false
     fullFill = 0.999,                -- counts as full (1): slowing down in proportion to the free room, the fill
                                      -- would only approach 100 % exponentially and the chopper would crawl
+    etaBudget = 2,                   -- eta functions (real estimates) evaluated per update, for all choppers
+    choiceShare = 0.37,              -- the 37 % rule: this share of the candidates is only looked at
+    etaRefreshUpdates = 100,         -- the eta of a kept choice is estimated again after this many updates
     -- every other parameter goes to the UnloaderCoordinator of each chopper (handoverFill, reserve, ...)
 }
 
@@ -43,6 +55,9 @@ function FieldLogistics.new(params)
     end
     self.coordinators = {}   -- chopperId -> UnloaderCoordinator
     self.leavingFrom = {}    -- unloaderId -> chopperId it left (full, or its chopper finished)
+    self.choices = {}        -- chopperId -> { id, eta, at } the pool unloader it would take next
+    self.selections = {}     -- chopperId -> the choice in progress (37 % rule over several updates)
+    self.updates, self.budget = 0, 0
     return self
 end
 
@@ -113,29 +128,118 @@ function FieldLogistics:_byUrgency(choppers, byId)
     return order
 end
 
---- runs the coordinator of one chopper on its own unloaders plus the free pool (or only the best of the pool)
-function FieldLogistics:_runCoordinator(c, unloaders, claimedBy, onlyBestOfPool)
+--- the eta of u for chopper cid; a function counts against the budget of this update (nil: no budget left)
+function FieldLogistics:_eta(u, cid)
+    if type(u.eta) == "function" then
+        if self.budget <= 0 then
+            return nil
+        end
+        self.budget = self.budget - 1
+        return u.eta(cid)
+    end
+    return valueFor(u.eta, cid)
+end
+
+--- seconds the chopper has until its active unloader reaches its reserve (0 without an active one)
+function FieldLogistics:_timeToReserve(c, byId)
     local coord = self.coordinators[c.id]
-    local views, best = {}, nil
-    for _, u in ipairs(unloaders) do
-        local claimed = claimedBy[u.id] == c.id
-        local free = claimedBy[u.id] == nil and not self.leavingFrom[u.id] and self:_isEmptyAndFree(u)
-        if claimed or free then
-            local view = {
-                id = u.id, fill = u.fill >= self.p.fullFill and 1 or u.fill, capacity = u.capacity, prepTime = u.prepTime,
-                eta = valueFor(u.eta, c.id), inPosition = inPositionFor(u, c.id, claimed),
-            }
-            if claimed or not onlyBestOfPool then
-                table.insert(views, view)
-            elseif best == nil or (view.eta or math.huge) < (best.eta or math.huge) then
-                best = view
+    local active = coord.activeId and byId[coord.activeId]
+    return active and secondsToReserve(self.p, c, active) or 0
+end
+
+--- The pool unloader chopper c would take next (see the header), or nil while it is still choosing.
+--- ready: id -> unloader that is empty, free and not chosen by a more urgent chopper.
+function FieldLogistics:_choose(c, ready, byId)
+    local p = self.p
+    local choice = self.choices[c.id]
+    if choice and ready[choice.id] then
+        if type(ready[choice.id].eta) == "function" and self.updates - choice.at >= p.etaRefreshUpdates then
+            local eta = self:_eta(ready[choice.id], c.id)
+            if eta then
+                choice.eta, choice.at = eta, self.updates
             end
         end
+        return choice
     end
-    if best then
-        table.insert(views, best)
+    self.choices[c.id] = nil
+    local sel = self.selections[c.id]
+    if sel == nil then
+        local order = {}
+        for id, u in pairs(ready) do
+            local d = (u.x and c.x) and ((u.x - c.x) ^ 2 + (u.z - c.z) ^ 2) or 0
+            table.insert(order, { id = id, d = d, i = u.index })
+        end
+        if #order == 0 then
+            return nil
+        end
+        table.sort(order, function(a, b)
+            if a.d ~= b.d then return a.d < b.d end
+            return a.i < b.i
+        end)
+        sel = { order = order, next = 1, look = math.ceil(p.choiceShare * #order) }
+        self.selections[c.id] = sel
+    end
+    -- in time: it gets there (and settles in) with callBuffer to spare before it is needed
+    local coord = self.coordinators[c.id]
+    local inTime = (coord:secondsUntilNeeded(c, byId) or 0) / coord.p.callBuffer
+    local function take(id, eta)
+        self.selections[c.id] = nil
+        self.choices[c.id] = { id = id, eta = eta, at = self.updates }
+        return self.choices[c.id]
+    end
+    while sel.next <= #sel.order do
+        local entry = sel.order[sel.next]
+        local u = ready[entry.id]
+        if u then
+            local eta = self:_eta(u, c.id)
+            if eta == nil then
+                return nil                  -- no budget left: on with it in the next update
+            end
+            if eta + (u.prepTime or p.prepTime) <= inTime then
+                return take(entry.id, eta)  -- arrives in time: good enough
+            end
+            if sel.next > sel.look and (sel.best == nil or eta < sel.best.eta) then
+                return take(entry.id, eta)  -- better than all of the first 37 %
+            end
+            if sel.best == nil or eta < sel.best.eta then
+                sel.best = { id = entry.id, eta = eta }
+            end
+        end
+        sel.next = sel.next + 1
+    end
+    if sel.best and ready[sel.best.id] then
+        return take(sel.best.id, sel.best.eta)
+    end
+    self.selections[c.id] = nil             -- everybody it looked at is gone: start again
+    return nil
+end
+
+--- runs the coordinator of one chopper on its own unloaders (no eta needed) plus its choice from the pool
+function FieldLogistics:_runCoordinator(c, unloaders, claimedBy, ready, byId)
+    local coord = self.coordinators[c.id]
+    local views = {}
+    for _, u in ipairs(unloaders) do
+        if claimedBy[u.id] == c.id then
+            table.insert(views, {
+                id = u.id, fill = u.fill >= self.p.fullFill and 1 or u.fill, capacity = u.capacity,
+                prepTime = u.prepTime, inPosition = inPositionFor(u, c.id, true),
+            })
+        end
+    end
+    local needs = not (coord.activeId and byId[coord.activeId] and #coord.queue >= coord.p.maxQueue)
+    local choice = needs and self:_choose(c, ready, byId)
+    if choice then
+        local u = ready[choice.id]
+        table.insert(views, { id = u.id, fill = u.fill, capacity = u.capacity, prepTime = u.prepTime,
+                              eta = choice.eta, inPosition = inPositionFor(u, c.id, false) })
     end
     local out = coord:update(c, views)
+    if choice and (coord.activeId == choice.id or coord:isQueued(choice.id)) then
+        self.choices[c.id] = nil            -- called: the choice is used up
+    end
+    if choice then
+        ready[choice.id] = nil              -- the less urgent choppers do not choose it
+    end
     for id, owner in pairs(claimedBy) do
         if owner == c.id then
             claimedBy[id] = nil
@@ -144,8 +248,8 @@ function FieldLogistics:_runCoordinator(c, unloaders, claimedBy, onlyBestOfPool)
     if coord.activeId then
         claimedBy[coord.activeId] = c.id
     end
-    if coord.nextId then
-        claimedBy[coord.nextId] = c.id
+    for _, id in ipairs(coord.queue) do
+        claimedBy[id] = c.id
     end
     for id, role in pairs(out.roles) do
         if role == "leaving" then
@@ -156,7 +260,8 @@ function FieldLogistics:_runCoordinator(c, unloaders, claimedBy, onlyBestOfPool)
 end
 
 ---@param choppers table array of { id, fillRate (l/s), finished, x, z, dirX, dirZ, speed }
----@param unloaders table array of { id, fill (0..1), capacity (l), available, eta, inPosition, prepTime }
+---@param unloaders table array of { id, fill (0..1), capacity (l), available, eta, inPosition, prepTime, x, z
+---       (optional: where it is, for the order of the candidates) }
 ---@return table { choppers = id -> { activeId, nextId, speedFactor, mustWait, secondsToReserve, finished },
 ---               unloaders = id -> { role, chopperId } }
 function FieldLogistics:update(choppers, unloaders)
@@ -192,26 +297,39 @@ function FieldLogistics:update(choppers, unloaders)
             coord = UnloaderCoordinator.new(p)
             self.coordinators[c.id] = coord
         end
-        for _, id in ipairs({ coord.activeId or false, coord.nextId or false }) do
+        for _, id in ipairs({ coord.activeId or false, (table.unpack or unpack)(coord.queue) }) do
             if id and byId[id] then
                 claimedBy[id] = c.id
             end
         end
     end
 
-    -- 1. choppers without any unloader take the best one of the pool, most urgent first
-    for _, c in ipairs(self:_byUrgency(working, byId)) do
-        local coord = self.coordinators[c.id]
-        local hasActive = coord.activeId and byId[coord.activeId]
-        local hasNext = coord.nextId and byId[coord.nextId]
-        if not hasActive and not hasNext then
-            self:_runCoordinator(c, unloaders, claimedBy, true)
+    -- the ready ones: empty, free, not leaving (nothing is computed for any other unloader)
+    local ready = {}
+    for i, u in ipairs(unloaders) do
+        if claimedBy[u.id] == nil and not self.leavingFrom[u.id] and self:_isEmptyAndFree(u) then
+            u.index = i
+            ready[u.id] = u
         end
     end
-    -- 2. everybody: handover, replacements, speed; most urgent first
+    for id in pairs(self.choices) do
+        if not present[id] or present[id].finished then
+            self.choices[id], self.selections[id] = nil, nil
+        end
+    end
+    self.updates = self.updates + 1
+    self.budget = p.etaBudget
+    -- 1. choppers without any unloader choose first, most urgent first (everybody gets one before anybody a second)
+    for _, c in ipairs(self:_byUrgency(working, byId)) do
+        local coord = self.coordinators[c.id]
+        if not (coord.activeId and byId[coord.activeId]) and not (coord.nextId and byId[coord.nextId]) then
+            self:_runCoordinator(c, unloaders, claimedBy, ready, byId)
+        end
+    end
+    -- 2. everybody, most urgent first: handover, its choice from the pool, replacements, speed
     local outs = {}
     for _, c in ipairs(self:_byUrgency(working, byId)) do
-        outs[c.id] = self:_runCoordinator(c, unloaders, claimedBy, false)
+        outs[c.id] = self:_runCoordinator(c, unloaders, claimedBy, ready, byId)
     end
 
     local result = { choppers = {}, unloaders = {} }
@@ -240,8 +358,10 @@ function FieldLogistics:update(choppers, unloaders)
             chopperId = owner
             if coord.activeId == u.id then
                 role = "active"
-            else
+            elseif coord.nextId == u.id then
                 role = inPositionFor(u, owner, true) and "standby" or "approaching"
+            else
+                role = "reserved"           -- called further ahead: it waits near its chopper
             end
         elseif self.leavingFrom[u.id] then
             role, chopperId = "leaving", self.leavingFrom[u.id]
@@ -401,6 +521,103 @@ function FieldLogistics.waitingSpot(params)
     return best
 end
 
+FieldLogistics.HEADLAND_DEFAULTS = {
+    inset = 6,          -- m from the field edge into the field: outside it the strip and 4.5 m of headland stay a
+                        -- free lane for through traffic (3 m wide unloader)
+    minSpacing = 20,    -- m between waiting unloaders: room to drive out of the row and to cross between them
+    length = 16,        -- m along the edge that must be harvested around the spot (unloader and trailer)
+    sampleStep = 1,     -- m between the checks of the harvested headland along the edge
+    depthStep = 2,      -- m between the checks across the headland
+}
+
+--- Where an unloader that is not needed waits once the headland has been harvested: on the headland, parallel
+--- to the edge, `inset` m inside it, so the strip and the outer part of the headland stay free for the others.
+--- Only where the whole headland beside the spot is harvested (depth m deep, length m along the edge, checked
+--- with isCleared), not in the corners (cornerClearance from every other edge: the headland turns are there),
+--- at least minSpacing from every taken spot and outside every avoid circle (e.g. working choppers), as close as
+--- possible to the preferred point. Cost: O(edges * (edges + taken + avoid + edge length / sampleStep * depth /
+--- depthStep)) isCleared calls, meant for one call per unloader that goes waiting.
+---@param params table boundary (field polygon, either orientation), preferred {x, z}, isCleared(x, z) -> bool,
+---       depth (m, the headland width), taken (array of {x, z}), avoid (array of {x, z, r}), cornerClearance
+---       (default depth + length / 2), plus HEADLAND_DEFAULTS
+---@return table|nil { x, z, yaw, distance, onHeadland = true } yaw along the edge towards the preferred point
+function FieldLogistics.headlandWaitingSpot(params)
+    local o = {}
+    for k, v in pairs(FieldLogistics.HEADLAND_DEFAULTS) do o[k] = v end
+    for k, v in pairs(params) do o[k] = v end
+    local depth = o.depth or o.inset + 4
+    local cornerClearance = o.cornerClearance or depth + o.length / 2
+    local px, pz = o.preferred.x, o.preferred.z
+    local poly = o.boundary
+    if signedArea(poly) < 0 then
+        local r = {}
+        for i = #poly, 1, -1 do
+            table.insert(r, poly[i])
+        end
+        poly = r
+    end
+    local n = #poly
+    local best
+    for i = 1, n do
+        local s, e = poly[i], poly[i % n + 1]
+        local ex, ez = e.x - s.x, e.z - s.z
+        local len = math.sqrt(ex * ex + ez * ez)
+        if len > 1e-9 then
+            local ux, uz = ex / len, ez / len
+            -- counter-clockwise: the field is on the left of the edge
+            local nx, nz = -uz, ux
+            local ax, az = s.x + nx * o.inset, s.z + nz * o.inset
+            local excluded = {}
+            for j = 1, n do
+                if j ~= i then
+                    local lo, hi = lineCapsule(ax, az, ux, uz, poly[j], poly[j % n + 1], cornerClearance)
+                    if lo then
+                        table.insert(excluded, { lo, hi })
+                    end
+                end
+            end
+            for _, t in ipairs(o.taken or {}) do
+                local lo, hi = lineDisk(ax, az, ux, uz, t.x, t.z, o.minSpacing)
+                if lo then
+                    table.insert(excluded, { lo, hi })
+                end
+            end
+            for _, a in ipairs(o.avoid or {}) do
+                local lo, hi = lineDisk(ax, az, ux, uz, a.x, a.z, a.r)
+                if lo then
+                    table.insert(excluded, { lo, hi })
+                end
+            end
+            -- where the headland is not harvested over its whole depth, the spot keeps half its length away
+            local reach = o.length / 2 + o.sampleStep
+            local free = freeStretches(len, excluded)
+            if #free > 0 then
+                for u = 0, len, o.sampleStep do
+                    local bx, bz = s.x + ux * u, s.z + uz * u
+                    for d = 0.5, depth - 0.5 + 1e-9, o.depthStep do
+                        if not o.isCleared(bx + nx * d, bz + nz * d) then
+                            table.insert(excluded, { u - reach, u + reach })
+                            break
+                        end
+                    end
+                end
+                free = freeStretches(len, excluded)
+            end
+            local tp = (px - ax) * ux + (pz - az) * uz
+            for _, f in ipairs(free) do
+                local t = math.max(f[1], math.min(f[2], tp))
+                local x, z = ax + ux * t, az + uz * t
+                local dist = math.sqrt((x - px) ^ 2 + (z - pz) ^ 2)
+                if best == nil or dist < best.distance - 1e-9 then
+                    local dir = (tp < t - 1e-9) and -1 or 1
+                    best = { x = x, z = z, yaw = math.atan2(dir * ux, dir * uz), distance = dist, onHeadland = true }
+                end
+            end
+        end
+    end
+    return best
+end
+
 ---------------------------------------------------------------------------
 -- who calls next, and where
 ---------------------------------------------------------------------------
@@ -433,22 +650,18 @@ function FieldLogistics:predictCalls(choppers, unloaders, opts)
         if not c.finished then
             local coord = self.coordinators[c.id]
             local active = coord and coord.activeId and byId[coord.activeId]
-            local nextU = coord and coord.nextId and byId[coord.nextId]
             local rate = c.fillRate or 0
             local time = 0
             if active and rate <= 0 then
                 time = math.huge
             elseif active then
-                local fill, capacity, offset = active.fill, active.capacity, 0
-                if nextU then
-                    offset = math.max(0, (p.handoverFill - fill) * capacity / rate)
-                    fill, capacity = 0, nextU.capacity
+                -- the next one to be called (after the queue) is needed when the active one and the queue are
+                -- full; it is called callBuffer times its way and settling in before that
+                time = coord:secondsUntilNeeded(c, byId) - p.callBuffer * (eta + prepTime)
+                if p.callAtFill and #coord.queue == 0 then
+                    time = math.min(time, (p.callAtFill - active.fill) * active.capacity / rate)
                 end
-                time = ((1 - p.reserve) - fill) * capacity / (rate * p.yieldSafetyFactor) - eta - prepTime
-                if p.callAtFill then
-                    time = math.min(time, (p.callAtFill - fill) * capacity / rate)
-                end
-                time = offset + math.max(0, time)
+                time = math.max(0, time)
             end
             local meetTime = time + eta
             local travel = (c.speed or 0) * (meetTime < math.huge and meetTime or 0)

@@ -16,18 +16,40 @@ dofile(ROOT .. "/mod/FS25_Lotse/scripts/harvest/FieldCoordinator.lua")
 local W, R = 7.5, 3.5
 local SPEED = 12 / 3.6
 
-local function rectCourses(width, height, nVehicles, nHeadlands)
+local function rectCourses(width, height, nVehicles, nHeadlands, options)
     local courses, err = FieldCourse.generate({
         boundary = { { x = 0, z = 0 }, { x = width, z = 0 }, { x = width, z = height }, { x = 0, z = height } },
         workingWidth = W, headerWidth = W, nVehicles = nVehicles, nHeadlands = nHeadlands, turningRadius = R,
+        options = options,
     })
     assert(courses, err)
     return courses
 end
 
---- copies of single-ring courses with the round driven the other way round (same round start point, same rows);
---- a lead-in before the round becomes waiting at the round start for as long as it took
+--- the courses without their way in from the field edge (section "entry"): they start at their round start, as
+--- late as they would get there
+local function withoutEntry(courses)
+    local out = {}
+    for v, c in ipairs(courses) do
+        local i, len = 1, 0
+        while c.waypoints[i].section == "entry" do
+            local a, b = c.waypoints[i], c.waypoints[i + 1]
+            len = len + math.sqrt((b.x - a.x) ^ 2 + (b.z - a.z) ^ 2)
+            i = i + 1
+        end
+        local wps = {}
+        for k = i, #c.waypoints do
+            table.insert(wps, c.waypoints[k])
+        end
+        out[v] = { vehicleIndex = v, startDelay = c.startDelay + len, waypoints = wps }
+    end
+    return out
+end
+
+--- copies of single-ring courses with the round driven the other way round (same round start point, same rows),
+--- without the way in; a lead-in before the round becomes waiting at the round start for as long as it took
 local function reversedHeadlands(courses)
+    courses = withoutEntry(courses)
     local out = {}
     for v, c in ipairs(courses) do
         local h = 0
@@ -39,6 +61,9 @@ local function reversedHeadlands(courses)
             local a, b = c.waypoints[first], c.waypoints[first + 1]
             leadIn = leadIn + math.sqrt((b.x - a.x) ^ 2 + (b.z - a.z) ^ 2)
             first = first + 1
+        end
+        if first == h then
+            first, leadIn = 1, 0        -- not a closed round (it turns off into the cross lane): all of it
         end
         local wps = {}
         for i = h, first, -1 do
@@ -57,8 +82,12 @@ end
 local function headlandOf(course)
     local p = { x = {}, z = {}, s = {}, ring = {} }
     local len = 0
+    -- the way in from the field edge first (no ring), then the headland rounds
+    local seenHeadland = false
     for i, wp in ipairs(course.waypoints) do
-        if wp.section ~= "headland" then
+        if wp.section == "headland" then
+            seenHeadland = true
+        elseif wp.section ~= "entry" or seenHeadland then
             break
         end
         if i > 1 then
@@ -98,22 +127,58 @@ end
 
 -- 300 x 100 m, 3 harvesters, one ring each. Ring k lies (k - 0.5) * W inside the boundary, harvester k drives
 -- ring k. FieldCourse drives the rings clockwise seen from above (+x right, +z up): up the left side, along the
--- top toward +x, ... The round of harvester 1 starts at (3.75, 60.31), next to its first row; the round of
--- harvester 2 at (11.25, 53.44), next to its first row, 6.875 m behind the outer start. The outer course passes
--- there at the end of its round; that place counts one round earlier, at -6.875 m. So that the second of the pair
--- enters its first row pairGap later, the inner harvesters start further back on their rings (a lead-in).
+-- top toward +x, ... Everybody starts at the bottom left corner (decided by the user): the round of harvester 1
+-- at (3.75, 3.75), of harvester 2 at (11.25, 11.25), 7.5 m further up the left side; the outer course passes the
+-- inner start right after its own start. The inner harvesters set off later (startDelay).
 local TOP = { 100 - 0.5 * W, 100 - 1.5 * W, 100 - 2.5 * W }
-local START = { 60.3125, 53.4375 }
+local START = { 3.75, 11.25 }      -- the round of harvester k starts at the bottom left corner of ring k
 local START_BEHIND = START[1] - START[2]
 local P1_TOP150 = (96.25 - START[1]) + (150 - 3.75)     -- progress of harvester 1 at (150, top)
 
 TestFieldCoordinator = {}
 
 function TestFieldCoordinator:setUp()
-    self.courses = rectCourses(300, 100, 3, 3)
+    -- the ring tests: without the way in from the field edge (see testTheWayInFromTheFieldEdgeIsTheStartOfTheHeadland)
+    self.courses = withoutEntry(rectCourses(300, 100, 3, 3))
     self.fc = FieldCoordinator.new(self.courses)
     -- the same rings driven counter-clockwise: every inner start lies ahead of the outer start
     self.reversed = reversedHeadlands(self.courses)
+end
+
+-- Every harvester starts outside the field edge and drives in (FieldCourse, section "entry"): the way in counts as
+-- the start of its headland. At its first waypoint it is at 0, at its round start at the length of its way in.
+function TestFieldCoordinator:testTheWayInFromTheFieldEdgeIsTheStartOfTheHeadland()
+    local courses = rectCourses(300, 100, 3, 3)
+    local fc = FieldCoordinator.new(courses)
+    local states = {}
+    for v, c in ipairs(courses) do
+        lu.assertEquals(c.waypoints[1].section, "entry")
+        states[v] = onHeadland(c.waypoints[1].x, c.waypoints[1].z)
+    end
+    fc:update(states)
+    for v = 1, 3 do
+        lu.assertEquals(fc:progress(v), 0)
+    end
+    local wps, i, len = courses[1].waypoints, 1, 0
+    while wps[i].section == "entry" do
+        len = len + math.sqrt((wps[i + 1].x - wps[i].x) ^ 2 + (wps[i + 1].z - wps[i].z) ^ 2)
+        i = i + 1
+    end
+    states[1] = onHeadland(wps[i].x, wps[i].z)
+    fc:update(states)
+    lu.assertAlmostEquals(fc:progress(1), len, 1e-6)
+end
+
+function TestFieldCoordinator:testOnTheWayInAHarvesterCountsAsOnItsHeadland()
+    -- the state the callers (HarvestOperation, FieldSim) pass on: before the driver has a state, on its way in and
+    -- on its rounds it is on its headland, on its rows and when parking not
+    lu.assertTrue(FieldCoordinator.isOnHeadland(nil))
+    lu.assertTrue(FieldCoordinator.isOnHeadland({ section = "entry" }))
+    -- the cross lane comes after the rounds of the innermost one: it has left its headland
+    lu.assertFalse(FieldCoordinator.isOnHeadland({ section = "lane" }))
+    lu.assertTrue(FieldCoordinator.isOnHeadland({ section = "headland" }))
+    lu.assertFalse(FieldCoordinator.isOnHeadland({ section = "row" }))
+    lu.assertFalse(FieldCoordinator.isOnHeadland({ section = "park" }))
 end
 
 function TestFieldCoordinator:testProgressIsMeasuredAlongTheOwnHeadland()
@@ -125,8 +190,9 @@ function TestFieldCoordinator:testProgressIsMeasuredAlongTheOwnHeadland()
 end
 
 function TestFieldCoordinator:testEveryoneAtTheStartBeforeAnybodyMovedTheInnerOnesHoldUnlessFarBehind()
-    -- with their lead-ins the inner ones start far enough behind; driven the other way round they start ahead
-    for _, case in ipairs({ { self.courses, false }, { self.reversed, true } }) do
+    -- outside the field the inner ones may set off: their rings start only after their way in (they stop before
+    -- their ring if the outer one is not far enough ahead by then); driven the other way round they start ahead
+    for _, case in ipairs({ { rectCourses(300, 100, 3, 3), false }, { self.reversed, true } }) do
         local fc = FieldCoordinator.new(case[1])
         local states = {}
         for v, c in ipairs(case[1]) do
@@ -239,7 +305,7 @@ end
 function TestFieldCoordinator:testOuterRingDoneReleasesTheInnerOneOnItsNextRoundToo()
     -- 2 harvesters, 4 rings: harvester 1 drives rings 1 and 3, harvester 2 rings 2 and 4. Harvester 2 has finished
     -- ring 2 and is on ring 4: harvester 1 on ring 3 is free, harvester 2 has to stay behind it
-    local fc = FieldCoordinator.new(rectCourses(300, 100, 2, 4))
+    local fc = FieldCoordinator.new(withoutEntry(rectCourses(300, 100, 2, 4)))
     local out = fc:update({ onHeadland(150, 100 - 2.5 * W), onHeadland(150, 100 - 3.5 * W) })
     assertFree(out[1])
     lu.assertTrue(out[2].hold)
@@ -267,7 +333,8 @@ function TestFieldCoordinator:testMissingStatesAreUnconstrained()
 end
 
 -- contested sides: a side of chopper v is blocked for its unloader if another chopper is on that side within
--- contestLateral (30 m, perpendicular to v's heading, > 0) and contestAlong (50 m, |along v's heading|).
+-- contestLateral (19 m: two unloaders beside their choppers at 7 m and 5 m apart, the agreed hard limit;
+-- perpendicular to v's heading, > 0) and contestAlong (50 m, |along v's heading|).
 -- GIANTS: facing +z, left is +x.
 local function onRows(x, z, dirX, dirZ)
     return { x = x, z = z, dirX = dirX, dirZ = dirZ, onHeadland = false }
@@ -293,7 +360,7 @@ function TestFieldCoordinator:testChopperOnTheRightBlocksTheRightSide()
 end
 
 function TestFieldCoordinator:testBothSidesBlocked()
-    local out = self.fc:update({ onRows(100, 50, 0, 1), onRows(110, 30, 0, 1), onRows(80, 70, 0, -1) })
+    local out = self.fc:update({ onRows(100, 50, 0, 1), onRows(110, 30, 0, 1), onRows(85, 70, 0, -1) })
     assertSides(out[1], true, true)
 end
 
@@ -306,7 +373,7 @@ function TestFieldCoordinator:testAheadAndBehindLimits()
 end
 
 function TestFieldCoordinator:testLateralLimit()
-    for _, case in ipairs({ { 29, true }, { 31, false } }) do
+    for _, case in ipairs({ { 18, true }, { 20, false } }) do
         local out = FieldCoordinator.new(self.courses):update({ onRows(100, 50, 0, 1),
                                                                 onRows(100 + case[1], 50, 0, 1) })
         assertSides(out[1], case[2], false)
@@ -336,9 +403,9 @@ function TestFieldCoordinator:testWithoutHeadingNothingIsBlockedForTheChopperBut
 end
 
 function TestFieldCoordinator:testAChopperOnTheHeadlandBlocksAsWell()
-    -- harvester 1 on the top of ring 1 facing +x (left is -z), harvester 2 on a row 21 m below facing -x (left is +z)
+    -- harvester 1 on the top of ring 1 facing +x (left is -z), harvester 2 on a row 15 m below facing -x (left is +z)
     local out = self.fc:update({ { x = 150, z = TOP[1], dirX = 1, dirZ = 0, onHeadland = true },
-                                 onRows(150, 75, -1, 0) })
+                                 onRows(150, TOP[1] - 15, -1, 0) })
     assertSides(out[1], true, false)
     assertSides(out[2], true, false)
 end
@@ -432,12 +499,41 @@ function TestFieldCoordinator:testTheRingStartEndOverlapDoesNotMakeTheGapJump()
     lu.assertAlmostEquals(out[2].gap, -5, 1e-6)
 end
 
-function TestFieldCoordinator:testOuterFinishedItsRoundReleasesTheInner()
+function TestFieldCoordinator:testOuterFinishedItsRoundStillKeepsTheInnerBackUntilItHasCrossed()
+    -- at the end of its ring the outer one crosses the inner ring (to its next ring or its rows): the inner one
+    -- keeps minGap to that end until the outer one is minGap past it or has left its headland
     local fc = FieldCoordinator.new(squareCourses())
     fc:update({ onHeadland(0, 35), onHeadland(10, 30) })
     local out = fc:update({ onHeadland(0, 40), onHeadland(10, 30) })
     lu.assertAlmostEquals(fc:progress(1), 400, 1e-6)
+    lu.assertTrue(out[2].hold, "next to the end of the outer ring")
+    out = fc:update({ { x = 50, z = 50, onHeadland = false }, onHeadland(10, 30) })
     assertFree(out[2])
+end
+
+function TestFieldCoordinator:testTheOuterCrossingTheInnerRingToItsNextRingIsWaitedFor()
+    -- measured (v30, with bodies): harvester 1 finished ring 1 at the corner and crossed ring 2 to its ring 3; the
+    -- constraint of harvester 2 ended when ring 1 was done, harvester 2 drove on into the crossing and both stood
+    -- for each other for the rest of the run. The gap holds until the outer one is minGap past the end of its ring.
+    local fc = FieldCoordinator.new(withoutEntry(rectCourses(300, 100, 2, 4)))
+    local p1, p2 = headlandOf(withoutEntry(rectCourses(300, 100, 2, 4))[1]),
+                   headlandOf(withoutEntry(rectCourses(300, 100, 2, 4))[2])
+    local s1, s2, dt, closest = 640, 553, 0.25, math.huge      -- harvester 2 about 42 m behind
+    for _ = 1, 4000 do
+        local x1, z1 = pointAt(p1, s1)
+        local x2, z2 = pointAt(p2, s2)
+        local out = fc:update({ onHeadland(x1, z1), onHeadland(x2, z2) })
+        closest = math.min(closest, math.sqrt((x1 - x2) ^ 2 + (z1 - z2) ^ 2))
+        s1 = s1 + SPEED * dt
+        if not out[2].hold then
+            s2 = s2 + math.min(SPEED, out[2].maxSpeed or SPEED) * dt
+        end
+        if s1 > 900 then
+            break
+        end
+    end
+    lu.assertTrue(closest >= FieldCoordinator.DEFAULTS.minGap - W,
+            string.format("harvester 2 came within %.1f m of harvester 1", closest))
 end
 
 function TestFieldCoordinator:testCornerJumpOfTheProjectionIsHandledByTheAllowedPoint()
@@ -488,6 +584,8 @@ local function ringInfo(p, k)
             break
         end
     end
+    -- (the innermost round of the one that cuts the cross lane ends after about 3/4: not closed)
+    info.roundStart = info.roundStart or info.samples[1].s
     info.roundLength = info.ringEnd - info.roundStart
     return info
 end
@@ -552,7 +650,7 @@ local function closedLoop(courses, params)
         local out = fc:update(states)
         for v = 1, #courses do
             local _, _, k = pointAt(polys[v], s[v])
-            local u = owner[k - 1]
+            local u = k and owner[k - 1]        -- on the way in from the field edge: no ring yet
             if states[v].onHeadland and u and u ~= v then
                 places[v] = places[v] or {}
                 places[v][k] = placeOf(infos[k - 1], states[v].x, states[v].z, places[v][k])
@@ -609,7 +707,7 @@ local function assertClosedLoop(r, nVehicles, maxExtraTime)
 end
 
 function TestFieldCoordinator:testClosedLoopSmallFieldRingsAreDrivenTogether()
-    assertClosedLoop(closedLoop(self.courses), 3, 5)
+    assertClosedLoop(closedLoop(rectCourses(300, 100, 3, 3)), 3, 5)
     -- driven the other way round the inner start lies ahead of the outer start: the shorter inner ring catches up
     assertClosedLoop(closedLoop(self.reversed), 3, 60)
 end
@@ -617,7 +715,8 @@ end
 function TestFieldCoordinator:testClosedLoopBigFieldRingsAreDrivenTogether()
     local courses = rectCourses(600, 200, 3, 3)
     assertClosedLoop(closedLoop(courses), 3, 5)
-    assertClosedLoop(closedLoop(reversedHeadlands(courses)), 3, 60)
+    -- (the other way round with whole rounds: the innermost one's turning off into the cross lane is not the point)
+    assertClosedLoop(closedLoop(reversedHeadlands(rectCourses(600, 200, 3, 3, { crossLane = false }))), 3, 60)
 end
 
 function TestFieldCoordinator:testClosedLoopTwoRoundsPerHarvester()

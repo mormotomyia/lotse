@@ -15,7 +15,8 @@ Model:
 Reports:
   * minDistance between any two vehicle centres (and when / which pair), and minClearance: the smallest room
     between them, the centre distance less half the width of each (headerWidth; parkedWidth, the header folded,
-    on its way to its parking place, the "park" section, and after its course end)
+    on its way to its parking place, the "park" section, after its course end, and waiting outside the field before
+    it drives in, a course beginning with an "entry" section)
   * head-on encounters (not while one of them is in a turn, between turnStart and turnEnd: there the heading of
     the straight connection is not where it goes; the distances still count): opposite headings (more than 135 degrees apart), facing each other, closer than
     `lookahead`, and sideways (across the heading) less than the two half widths + margin apart, i.e. on the
@@ -34,6 +35,8 @@ ConflictChecker.DEFAULTS = {
 }
 
 local EPS = 1e-9
+-- standing at its first waypoint before it sets off: header folded (parked; waiting outside the field to drive in)
+local FOLDED_BEFORE_START = { park = true, entry = true }
 local cache = setmetatable({}, { __mode = "k" })
 
 --- cumulative distances and segment headings of a course
@@ -80,11 +83,11 @@ function ConflictChecker.positionAt(course, t)
     local wps = course.waypoints
     local s = t - p.delay
     if #wps == 1 then
-        return { x = wps[1].x, z = wps[1].z, hx = 0, hz = 1, moving = false, parked = wps[1].section == "park" }
+        return { x = wps[1].x, z = wps[1].z, hx = 0, hz = 1, moving = false, parked = FOLDED_BEFORE_START[wps[1].section] == true }
     end
     if s <= 0 then
         return { x = wps[1].x, z = wps[1].z, hx = p.hx[1], hz = p.hz[1], moving = false,
-                 parked = wps[1].section == "park" }
+                 parked = FOLDED_BEFORE_START[wps[1].section] == true }
     end
     local n = #wps
     if s >= p.length then

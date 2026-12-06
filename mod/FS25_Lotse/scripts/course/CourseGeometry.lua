@@ -112,12 +112,12 @@ local function intersectLines(px, pz, dx, dz, qx, qz, ex, ez)
     return px + s * dx, pz + s * dz
 end
 
---- polygon shrunk by d metres (miter joins). Fails when an edge would vanish or flip.
+--- polygon shrunk by d metres (miter joins), grown for d < 0. Fails when an edge would vanish or flip.
 ---@return table|nil polygon, string|nil error
 function CourseGeometry.offsetInward(poly, d)
     local n = #poly
     local out = {}
-    if d <= 0 then
+    if d == 0 then
         for i = 1, n do
             out[i] = { x = poly[i].x, z = poly[i].z }
         end

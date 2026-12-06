@@ -139,3 +139,25 @@ end)
 Steps:define("^the unloader was never more than ([%d%.]+) m outside the field$", function(world, m)
     lu.assertTrue(world.corner.maxOutside <= tonumber(m), string.format("%.1f m outside", world.corner.maxOutside))
 end)
+local leavingRecord
+Steps:define("^its unloader leaves full as the chopper starts its 3%-point turn at the corner$", function(world)
+    leavingRecord = leavingRecord or CornerSim.run({ unloaderLeaves = true })
+    world.corner = leavingRecord
+end)
+Steps:define("^the chopper has had ([%d%.]+) seconds for its turn$", function(world, s)
+    world.turnSeconds = tonumber(s)
+end)
+Steps:define("^the chopper has finished its 3%-point turn$", function(world)
+    local t = world.corner.turnFinished
+    lu.assertTrue(t ~= nil and t <= world.turnSeconds,
+            t and string.format("only after %.0f s", t) or "it never finished its turn")
+end)
+Steps:define("^after its turn the chopper's track starts anew, so the next unloader does not follow it through the turn$",
+        function(world)
+            lu.assertTrue((world.corner.trailAfterTurn or math.huge) <= 2,
+                    string.format("%.1f m of track through the turn", world.corner.trailAfterTurn or -1))
+        end)
+Steps:define("^after its turn it harvested at most ([%d%.]+) m without an unloader at its pipe$", function(world, m)
+    lu.assertTrue((world.corner.harvestedAfterTurn or 0) <= tonumber(m),
+            string.format("%.1f m", world.corner.harvestedAfterTurn or 0))
+end)

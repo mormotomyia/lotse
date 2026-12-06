@@ -25,6 +25,30 @@ Steps:define("^the field has been harvested$", function(world)
         lu.assertTrue(u.arrived, "unloader " .. i .. " never reached its chopper")
     end
 end)
+Steps:define("^every chopper started outside the field, at most ([%d%.]+) m from its edge$", function(world, m)
+    local sim = world.sim
+    for i, u in ipairs(sim.units) do
+        local s = u.harvesterStart
+        local out = math.max(-s.x, s.x - sim.width, -s.z, s.z - sim.height)
+        lu.assertTrue(out > 0 and out <= tonumber(m), string.format("chopper %d started %.1f m outside the field", i, out))
+    end
+end)
+Steps:define("^no chopper stood still in the field on its way in$", function(world)
+    for i, u in ipairs(world.sim.units) do
+        lu.assertEquals(u.stoodOnWayIn, 0, string.format("chopper %d stood %.1f s in the field on its way in", i,
+                u.stoodOnWayIn))
+    end
+end)
+Steps:define("^the lane across the middle of the field was cut within 2 minutes after the first chopper reached its land$", function(world)
+    local f = world.sim.laneCutAtFirstLand
+    lu.assertNotNil(f, "no chopper reached its land")
+    lu.assertTrue(f >= 0.98, string.format("only %.0f %% of the middle cut 2 minutes after the first chopper reached its land", f * 100))
+end)
+Steps:define("^no chopper turned in the middle of the field$", function(world)
+    for i, u in ipairs(world.sim.units) do
+        lu.assertEquals(u.turnedInMiddle or 0, 0, string.format("chopper %d turned %.1f s in the middle", i, u.turnedInMiddle or 0))
+    end
+end)
 Steps:define("^no unloader was ever outside the field$", function(world)
     for i, u in ipairs(world.sim.units) do
         lu.assertEquals(u.outsideTime, 0, string.format("unloader %d: %.1f s outside, up to %.1f m",
@@ -81,18 +105,19 @@ Steps:define("^no unloader ever came closer than ([%d%.]+) m to a parked chopper
             string.format("smallest room %.1f m", world.sim.minRoomToParkedHarvester))
 end)
 
---- the last row of a course: its last two row waypoints
+--- the last pass of a course before it parks: its last two waypoints (a row, or the rest of the innermost round
+--- the cross lane left)
 local function lastRowLine(course)
     local a, b
     for _, wp in ipairs(course.waypoints) do
-        if wp.section == "row" then
+        if wp.section ~= "park" and (b == nil or math.abs(wp.x - b.x) + math.abs(wp.z - b.z) > 1e-6) then
             a, b = b, wp
         end
     end
     return a, b
 end
 
-Steps:define("^every chopper finally stands with its front at the field edge, in line with its last row$", function(world)
+Steps:define("^every chopper finally stands with its front at the field edge, in line with its last pass$", function(world)
     local sim = world.sim
     for i, u in ipairs(sim.units) do
         local h = u.harvesterEnd

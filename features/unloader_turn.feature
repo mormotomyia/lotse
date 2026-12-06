@@ -55,3 +55,14 @@ Feature: The unloader turns by itself and is never in the chopper's way
     And the unloader did not reverse
     And 30 m along the next side the unloader follows behind the chopper again
     And the unloader was never more than 10 m outside the field
+  # Decided by the user (2026-12-06): the chopper finishes its corner turn without an unloader at its pipe; the next
+  # unloader takes over at the start of the next side.
+  # Measured (300 m x 150 m, 2 choppers x 3 unloaders, v42): the full unloader left in the middle of the corner turn,
+  # the next one waited 48 m back for the turn to end and the chopper waited for it: both stood for 48 minutes.
+  Scenario: The unloader leaves in the corner turn: the chopper finishes its turn without it
+    Given the chopper is harvesting the outermost headland
+    And its unloader leaves full as the chopper starts its 3-point turn at the corner
+    When the chopper has had 60 seconds for its turn
+    Then the chopper has finished its 3-point turn
+    And after its turn it harvested at most 2 m without an unloader at its pipe
+    And after its turn the chopper's track starts anew, so the next unloader does not follow it through the turn

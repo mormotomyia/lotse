@@ -156,6 +156,15 @@ function TestCourseConflict:testDoneItHasItsHeaderFolded()
     lu.assertTrue(ConflictChecker.positionAt(c, 40).parked)
 end
 
+function TestCourseConflict:testWaitingOutsideTheFieldBeforeDrivingInItHasItsHeaderFolded()
+    -- a course that begins with its way in from the field edge (section "entry"): until it sets off it stands there
+    -- with its header folded; driving in it cuts, header down
+    local c = course({ { 0, 0 }, { 0, 30 } }, 20)
+    c.waypoints[1].section = "entry"
+    lu.assertTrue(ConflictChecker.positionAt(c, 10).parked)
+    lu.assertFalse(ConflictChecker.positionAt(c, 30).parked)
+end
+
 function TestCourseConflict:testWaitingVehicleIsAnObstacle()
     -- vehicle 2 waits at (3, 50) while vehicle 1 drives past
     local r = ConflictChecker.check({ course({ { 0, 0 }, { 0, 100 } }), course({ { 3, 50 }, { 3, 60 } }, 500) }, OPTS)

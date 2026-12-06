@@ -87,6 +87,26 @@ function TestFieldLogisticsDispatcher:testAClaimedUnloaderIsNotOfferedToAnotherC
     lu.assertEquals(out.unloaders.u1.chopperId, "a")
 end
 
+function TestFieldLogisticsDispatcher:testAThirdUnloaderIsCalledWhenTheSecondWillNotLastAndIsKeptForItsChopper()
+    -- decided by the user: if two will not do, the chopper gets a third. a lasts 30 s, u2 (20 s away) is called,
+    -- u2 lasts 100 s more: u3 (100 s away, 1.2 * 110 s > 130 s) is called too and waits near a ("reserved")
+    local fl = FieldLogistics.new()
+    local list = { unloader("u1", 0, 0, { inPosition = true }), unloader("u2", 0, 20), unloader("u3", 0, 100) }
+    fl:update({ chopper("a") }, list)
+    list[1].fill = 0.7
+    local out
+    for _ = 1, 5 do
+        out = fl:update({ chopper("a") }, list)
+    end
+    lu.assertEquals(out.unloaders.u2.role, "approaching")
+    lu.assertEquals(out.unloaders.u3.role, "reserved")
+    lu.assertEquals(out.unloaders.u3.chopperId, "a")
+    -- another chopper appearing does not get it
+    out = fl:update({ chopper("a"), chopper("b") }, list)
+    lu.assertEquals(out.unloaders.u3.chopperId, "a")
+    lu.assertNil(out.choppers.b.activeId)
+end
+
 -- a's active unloader reaches its reserve first, so a may pick first; b takes the next best.
 function TestFieldLogisticsDispatcher:testTheMoreUrgentChopperGetsTheBestUnloader()
     local fl = FieldLogistics.new()
@@ -101,8 +121,8 @@ function TestFieldLogisticsDispatcher:testTheMoreUrgentChopperGetsTheBestUnloade
     local out = frame(0, 0, false)
     lu.assertEquals(out.choppers.a.activeId, "A")
     lu.assertEquals(out.choppers.b.activeId, "B")
-    -- a: (0.9 - 0.8) * 50 = 5 s to its reserve, b: 20 s; x (10 s + 10 s) is due for both
-    out = frame(0.8, 0.5, true)
+    -- a lasts (1 - 0.8) * 100 = 20 s, b 40 s; x (1.2 * (10 s + 10 s) = 24 s) is due for both, y (48 s) for b
+    out = frame(0.8, 0.6, true)
     lu.assertTrue(out.choppers.a.secondsToReserve < out.choppers.b.secondsToReserve)
     lu.assertEquals(out.choppers.a.nextId, "x")
     lu.assertEquals(out.choppers.b.nextId, "y")
@@ -122,7 +142,7 @@ function TestFieldLogisticsDispatcher:testUrgencyAlsoWinsTheOtherWayRound()
         })
     end
     frame(0, 0, false)
-    local out = frame(0.5, 0.8, true)
+    local out = frame(0.6, 0.8, true)
     lu.assertEquals(out.choppers.b.nextId, "x")
     lu.assertEquals(out.choppers.a.nextId, "y")
 end
@@ -138,9 +158,9 @@ end
 
 function TestFieldLogisticsDispatcher:testEveryChopperGetsAnUnloaderBeforeAnyGetsASecond()
     local fl = FieldLogistics.new()
-    -- 45 s to the reserve <= 40 s + 10 s: alone, a chopper would call its replacement at once
+    -- lasts 100 s <= 1.2 * (80 s + 10 s): alone, a chopper would call its replacement at once
     local out = fl:update({ chopper("a"), chopper("b"), chopper("c") }, {
-        unloader("u1", 0, 40), unloader("u2", 0, 40), unloader("u3", 0, 40), unloader("u4", 0, 40),
+        unloader("u1", 0, 80), unloader("u2", 0, 80), unloader("u3", 0, 80), unloader("u4", 0, 80),
     })
     local nexts = 0
     for _, id in ipairs({ "a", "b", "c" }) do
@@ -287,10 +307,10 @@ end
 function TestFieldLogisticsDispatcher:testAFinishedChopperReleasesItsUnloaders()
     local fl = FieldLogistics.new()
     fl:update({ chopper("a") }, { unloader("u1", 0, 0), unloader("u2", 0, 30) })
-    local out = fl:update({ chopper("a") }, { unloader("u1", 0.4, 0), unloader("u2", 0, 30) })
+    local out = fl:update({ chopper("a") }, { unloader("u1", 0.6, 0), unloader("u2", 0, 30) })
     lu.assertEquals(out.choppers.a.nextId, "u2")
     out = fl:update({ chopper("a", { finished = true }), chopper("b") }, {
-        unloader("u1", 0.4, { a = 0, b = 90 }),
+        unloader("u1", 0.6, { a = 0, b = 90 }),
         unloader("u2", 0, { a = 20, b = 40 }),
     })
     lu.assertTrue(out.choppers.a.finished)
@@ -316,6 +336,141 @@ function TestFieldLogisticsDispatcher:testAVanishedChopperReleasesItsUnloaders()
     local out = fl:update({ chopper("b") }, { unloader("u1", 0, 5) })
     lu.assertEquals(out.choppers.b.activeId, "u1")
     lu.assertNil(out.choppers.a)
+end
+
+---------------------------------------------------------------------------
+-- choosing the next unloader without all-pairs work (decided by the user): only ready unloaders count, in a
+-- cheap order (straight line to the chopper); the first one that arrives in time is taken, else the 37 % rule;
+-- the choice is kept; at most etaBudget real ETA calls per update
+---------------------------------------------------------------------------
+TestFieldLogisticsChoice = {}
+
+--- an eta function that counts its calls in calls[id]
+local function countingEta(calls, id, value)
+    return function(chopperId)
+        calls[id] = (calls[id] or 0) + 1
+        return type(value) == "table" and value[chopperId] or value
+    end
+end
+
+local function placed(id, fill, eta, x, z, extra)
+    local u = unloader(id, fill, eta, extra)
+    u.x, u.z = x, z
+    return u
+end
+
+function TestFieldLogisticsChoice:testDefaults()
+    lu.assertEquals(FieldLogistics.DEFAULTS.etaBudget, 2)
+    lu.assertEquals(FieldLogistics.DEFAULTS.choiceShare, 0.37)
+    lu.assertEquals(FieldLogistics.DEFAULTS.etaRefreshUpdates, 100)
+end
+
+function TestFieldLogisticsChoice:testNothingIsComputedForUnloadersThatAreNotReady()
+    local fl, calls = FieldLogistics.new(), {}
+    local function list(fillA)
+        return {
+            placed("A", fillA, countingEta(calls, "A", 5), 0, 0),
+            placed("full", 1, countingEta(calls, "full", 5), 0, 0),
+            placed("busy", 0, countingEta(calls, "busy", 5), 0, 0, { available = false }),
+            placed("ready", 0, countingEta(calls, "ready", 500), 0, 0),
+        }
+    end
+    fl:update({ chopper("a") }, { placed("A", 0, countingEta(calls, "A", 5), 0, 0) })
+    calls.A = nil
+    for _ = 1, 20 do
+        fl:update({ chopper("a") }, list(0.3))
+    end
+    lu.assertNil(calls.A, "active")
+    lu.assertNil(calls.full, "full")
+    lu.assertNil(calls.busy, "on the road / busy")
+    lu.assertTrue((calls.ready or 0) >= 1)
+end
+
+function TestFieldLogisticsChoice:testTheFirstOneThatArrivesInTimeIsTakenNotTheBest()
+    -- a lasts (1 - 0.5) * 100 = 50 s; in time: 1.2 * (eta + 10 s) <= 50 s; called once 1.2 * (8 s + 10 s) = 21.6 s
+    -- is all it lasts
+    local fl, calls = FieldLogistics.new(), {}
+    local function frame(fill)
+        return fl:update({ chopper("a", { x = 0, z = 0 }) }, {
+            placed("A", fill, 0, 0, 0),
+            placed("near", 0, countingEta(calls, "near", 8), 50, 0),     -- nearer by air, arrives in time
+            placed("fast", 0, countingEta(calls, "fast", 2), 300, 0),    -- faster, but farther by air
+        })
+    end
+    frame(0)
+    calls.near, calls.fast = nil, nil
+    local out = frame(0.5)
+    lu.assertNil(out.choppers.a.nextId, "chosen, not called yet")
+    out = frame(0.79)                                               -- lasts 21 s: due now
+    lu.assertEquals(out.choppers.a.nextId, "near")
+    lu.assertNil(calls.fast, "no need to look any further")
+end
+
+function TestFieldLogisticsChoice:testWithoutOneInTimeThe37PercentRuleChooses()
+    -- a chopper without any unloader needs one now: nobody is in time. 5 in the order of the straight line:
+    -- look at the first 2 (ceil(0.37 * 5)) without choosing, then take the next one better than all of them
+    local fl, calls = FieldLogistics.new({ etaBudget = 10 }), {}
+    local etas = { 50, 30, 40, 20, 60 }
+    local list = {}
+    for i, e in ipairs(etas) do
+        list[i] = placed("u" .. i, 0, countingEta(calls, "u" .. i, e), i * 10, 0)
+    end
+    local out = fl:update({ chopper("a", { x = 0, z = 0 }) }, list)
+    lu.assertEquals(out.choppers.a.activeId, "u4")
+    lu.assertNil(calls.u5, "the fifth is never looked at")
+end
+
+function TestFieldLogisticsChoice:testIfNoneIsBetterTheBestSeenIsTaken()
+    local fl = FieldLogistics.new({ etaBudget = 10 })
+    local list = {}
+    for i, e in ipairs({ 30, 10, 40, 50, 60 }) do
+        list[i] = placed("u" .. i, 0, e, i * 10, 0)
+    end
+    lu.assertEquals(fl:update({ chopper("a", { x = 0, z = 0 }) }, list).choppers.a.activeId, "u2")
+end
+
+function TestFieldLogisticsChoice:testAtMostTheBudgetOfEtaCallsPerUpdate()
+    local fl, calls = FieldLogistics.new(), {}
+    local list = {}
+    for i = 1, 6 do
+        list[i] = placed("u" .. i, 0, countingEta(calls, "u" .. i, 100 - i), i * 10, 0)
+    end
+    local out, updates = nil, 0
+    repeat
+        local before = 0
+        for _, n in pairs(calls) do before = before + n end
+        out = fl:update({ chopper("a", { x = 0, z = 0 }) }, list)
+        local after = 0
+        for _, n in pairs(calls) do after = after + n end
+        lu.assertTrue(after - before <= 2, string.format("%d eta calls in one update", after - before))
+        updates = updates + 1
+    until out.choppers.a.activeId or updates > 10
+    lu.assertNotNil(out.choppers.a.activeId)
+end
+
+function TestFieldLogisticsChoice:testTheChoiceIsKeptAndOnlyItsEtaIsRefreshedNowAndThen()
+    -- a has an active unloader at 10 %: nobody is due yet; the choice is made once and kept
+    local fl, calls = FieldLogistics.new(), {}
+    local list = { placed("A", 0.1, 0, 0, 0), placed("x", 0, countingEta(calls, "x", 100), 10, 0),
+                   placed("y", 0, countingEta(calls, "y", 100), 20, 0) }
+    fl:update({ chopper("a", { x = 0, z = 0 }) }, { placed("A", 0, 0, 0, 0) })
+    for _ = 1, 200 do
+        fl:update({ chopper("a", { x = 0, z = 0 }) }, list)
+    end
+    local total = (calls.x or 0) + (calls.y or 0)
+    lu.assertTrue(total <= 2 + 200 / FieldLogistics.DEFAULTS.etaRefreshUpdates + 1, total .. " eta calls in 200 updates")
+end
+
+function TestFieldLogisticsChoice:testTwoChoppersDoNotChooseTheSameOne()
+    local fl = FieldLogistics.new()
+    local out
+    for _ = 1, 3 do
+        out = fl:update({ chopper("a", { x = 0, z = 0 }), chopper("b", { x = 5, z = 0 }) },
+                { placed("u1", 0, 10, 1, 0), placed("u2", 0, 10, 100, 0) })
+    end
+    lu.assertNotNil(out.choppers.a.activeId)
+    lu.assertNotNil(out.choppers.b.activeId)
+    lu.assertNotEquals(out.choppers.a.activeId, out.choppers.b.activeId)
 end
 
 ---------------------------------------------------------------------------
@@ -474,6 +629,78 @@ function TestFieldLogisticsWaitingSpot:testNoFreeSpotGivesNil()
 end
 
 ---------------------------------------------------------------------------
+-- waiting on the harvested headland
+---------------------------------------------------------------------------
+TestFieldLogisticsHeadlandSpot = {}
+
+--- the headland (depth m along every edge) is harvested where `cleared(x, z)` says so
+local function headlandSpot(preferred, extra)
+    local params = { boundary = FIELD, preferred = preferred, taken = {}, depth = 22.5,
+                     isCleared = function() return true end }
+    for k, v in pairs(extra or {}) do
+        params[k] = v
+    end
+    return FieldLogistics.headlandWaitingSpot(params)
+end
+
+function TestFieldLogisticsHeadlandSpot:testDefaults()
+    local d = FieldLogistics.HEADLAND_DEFAULTS
+    lu.assertEquals(d.inset, 6)
+    lu.assertEquals(d.minSpacing, 20)
+    lu.assertEquals(d.length, 16)
+end
+
+function TestFieldLogisticsHeadlandSpot:testOnTheHeadlandInsideTheEdgeParallelToIt()
+    local s = headlandSpot({ x = 300, z = -40 })
+    lu.assertAlmostEquals(s.x, 300, 1e-9)
+    lu.assertAlmostEquals(s.z, 6, 1e-9)                              -- inset 6 m: a lane stays free outside it
+    lu.assertAlmostEquals(math.abs(s.yaw), math.pi / 2, 1e-9)
+    lu.assertTrue(s.onHeadland)
+    s = headlandSpot({ x = 590, z = 120 }, { boundary = reversed(FIELD), inset = 8 })
+    lu.assertAlmostEquals(s.x, 592, 1e-9)
+    lu.assertAlmostEquals(s.z, 120, 1e-9)
+    lu.assertAlmostEquals(math.sin(s.yaw), 0, 1e-9)
+end
+
+function TestFieldLogisticsHeadlandSpot:testOnlyWhereTheWholeHeadlandAroundItIsHarvested()
+    -- the bottom headland is harvested from x = 200 on, only 10 m deep from x = 400 on
+    local function cleared(x, z)
+        return x >= 200 and (x < 400 or z < 10)
+    end
+    local s = headlandSpot({ x = 100, z = -10 }, { isCleared = cleared })
+    lu.assertAlmostEquals(s.z, 6, 1e-9)
+    lu.assertTrue(s.x >= 200 + 8 - 1e-9, "its whole length on harvested ground")
+    lu.assertTrue(s.x <= 400 - 8 + 1e-9, "beside it the headland is harvested over its whole depth")
+    lu.assertNil(headlandSpot({ x = 100, z = -10 }, { isCleared = function() return false end }))
+end
+
+function TestFieldLogisticsHeadlandSpot:testKeepsTheSpacingToTakenSpots()
+    local s = headlandSpot({ x = 300, z = 0 }, { taken = { { x = 300, z = 6 } } })
+    lu.assertAlmostEquals(math.abs(s.x - 300), 20, 2.5)
+    lu.assertTrue(math.abs(s.x - 300) >= 20 - 1e-9)
+    lu.assertAlmostEquals(s.z, 6, 1e-9)
+end
+
+function TestFieldLogisticsHeadlandSpot:testStaysOutOfTheCorners()
+    local s = headlandSpot({ x = -20, z = -20 })
+    -- the corner squares of the headland are where the headland turns are
+    local fromWest, fromSouth = s.x, s.z
+    lu.assertTrue(math.min(fromWest, fromSouth) <= 6 + 1e-9)
+    lu.assertTrue(math.max(fromWest, fromSouth) >= 22.5 + 8 - 1e-9)
+end
+
+function TestFieldLogisticsHeadlandSpot:testKeepsAwayFromWorkingChoppers()
+    local s = headlandSpot({ x = 300, z = 0 }, { avoid = { { x = 300, z = 26, r = 30 } } })
+    lu.assertTrue(math.sqrt((s.x - 300) ^ 2 + (s.z - 26) ^ 2) >= 30 - 1e-9)
+end
+
+function TestFieldLogisticsHeadlandSpot:testFacesTowardsThePreferredPoint()
+    local s = headlandSpot({ x = 300, z = 0 }, { taken = { { x = 300, z = 6 } } })
+    local towards = (300 - s.x) * math.sin(s.yaw) > 0
+    lu.assertTrue(towards)
+end
+
+---------------------------------------------------------------------------
 -- who calls next, and where
 ---------------------------------------------------------------------------
 TestFieldLogisticsPrediction = {}
@@ -492,31 +719,32 @@ end
 function TestFieldLogisticsPrediction:testTheChopperWhoseUnloaderReachesItsReserveFirstCallsFirst()
     local fl = FieldLogistics.new()
     fl:update(twoChoppers(), ownUnloaders(0, 0))
-    fl:update(twoChoppers(), ownUnloaders(0.2, 0.6))
-    local calls = fl:predictCalls(twoChoppers(), ownUnloaders(0.2, 0.6), { eta = 5, prepTime = 10 })
+    fl:update(twoChoppers(), ownUnloaders(0.42, 0.82))
+    local calls = fl:predictCalls(twoChoppers(), ownUnloaders(0.42, 0.82), { eta = 5, prepTime = 10 })
     lu.assertEquals(#calls, 2)
-    -- b: (0.9 - 0.6) * 50 = 15 s to its reserve, minus 5 s + 10 s: calls now and is met 5 s later
+    -- b lasts (1 - 0.82) * 100 = 18 s, called 1.2 * (5 s + 10 s) = 18 s before: now, met 5 s later
     lu.assertEquals(calls[1].chopperId, "b")
     lu.assertAlmostEquals(calls[1].time, 0, 1e-9)
     lu.assertAlmostEquals(calls[1].meetTime, 5, 1e-9)
     lu.assertAlmostEquals(calls[1].x, 105, 1e-9)
     lu.assertAlmostEquals(calls[1].z, 0, 1e-9)
-    -- a: 35 s - 15 s = 20 s; met after 25 s, 50 m further on
+    -- a: 58 s - 18 s = 40 s; met after 45 s, 90 m further on
     lu.assertEquals(calls[2].chopperId, "a")
-    lu.assertAlmostEquals(calls[2].time, 20, 1e-9)
+    lu.assertAlmostEquals(calls[2].time, 40, 1e-9)
     lu.assertAlmostEquals(calls[2].x, 0, 1e-9)
-    lu.assertAlmostEquals(calls[2].z, 50, 1e-9)
-    lu.assertEquals(fl:nextCaller(twoChoppers(), ownUnloaders(0.2, 0.6), { eta = 5, prepTime = 10 }).chopperId, "b")
+    lu.assertAlmostEquals(calls[2].z, 90, 1e-9)
+    lu.assertEquals(fl:nextCaller(twoChoppers(), ownUnloaders(0.42, 0.82), { eta = 5, prepTime = 10 }).chopperId, "b")
 end
 
 function TestFieldLogisticsPrediction:testDefaultEtaAndPrepTime()
     local fl = FieldLogistics.new()
     local choppers = { chopper("a") }
     fl:update(choppers, { unloader("A", 0, 0) })
-    -- 45 s to the reserve; an unloader from the waiting spot is assumed to need 30 s, plus 10 s to settle in
+    -- A lasts 100 s; an unloader from the waiting spot is assumed to need 30 s, plus 10 s to settle in, and is
+    -- called 1.2 times that before
     local call = fl:nextCaller(choppers, { unloader("A", 0, 0) })
     lu.assertEquals(FieldLogistics.PREDICTION_DEFAULTS.eta, 30)
-    lu.assertAlmostEquals(call.time, 5, 1e-9)
+    lu.assertAlmostEquals(call.time, 52, 1e-9)
 end
 
 function TestFieldLogisticsPrediction:testAChopperWithoutUnloaderCallsNow()
@@ -532,11 +760,12 @@ function TestFieldLogisticsPrediction:testWithAReplacementOnItsWayTheCallAfterTh
     local fl = FieldLogistics.new()
     local choppers = { chopper("a") }
     fl:update(choppers, { unloader("A", 0, 0), unloader("N", 0, 30) })
-    local out = fl:update(choppers, { unloader("A", 0.5, 0), unloader("N", 0, 30) })
+    local out = fl:update(choppers, { unloader("A", 0.6, 0), unloader("N", 0, 30) })
     lu.assertEquals(out.choppers.a.nextId, "N")
-    -- handover at 98 %: 48 s; then N fills from empty: 0.9 * 100 / 2 = 45 s to its reserve; minus 5 s + 10 s
-    local call = fl:nextCaller(choppers, { unloader("A", 0.5, 0), unloader("N", 0, 30) }, { eta = 5, prepTime = 10 })
-    lu.assertAlmostEquals(call.time, 78, 1e-9)
+    -- A lasts 40 s, then N a whole load, 100 s: the one after N is needed in 140 s and called 1.2 * (5 s + 10 s)
+    -- before
+    local call = fl:nextCaller(choppers, { unloader("A", 0.6, 0), unloader("N", 0, 30) }, { eta = 5, prepTime = 10 })
+    lu.assertAlmostEquals(call.time, 122, 1e-9)
 end
 
 function TestFieldLogisticsPrediction:testCallAtFillCanMakeTheCallEarlier()

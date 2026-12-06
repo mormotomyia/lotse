@@ -323,3 +323,72 @@ Steps:define("^at most so fast that it can still brake to chopper speed before r
     local distance = r.longitudinal - world.u.z
     lu.assertTrue(r.speed - world.h.speed <= math.sqrt(2 * ChopperEscort.DEFAULTS.approachDeceleration * distance) + EPS)
 end)
+
+---------------------------------------------------------------------------
+-- Out of pipe reach to the side while the chopper waits (closed loop)
+--   HarvestTeam (mod code: the chopper's rule and the escort) -> commands -> SimVehicle (the unloader)
+-- The chopper on a straight row along +z, pipe on the right (-x); it drives 3 m from z = 50 with its unloader out of
+-- reach, then stands at (0, 53). Only the unloader moves (the team's commands); the chopper's command is recorded.
+---------------------------------------------------------------------------
+for _, f in ipairs({ "drive/Dubins", "drive/TurnPlanner", "drive/DrivePath", "drive/HarvesterDriver",
+                     "harvest/HarvesterTrail", "harvest/HarvestTeam" }) do
+    dofile(ROOT .. "/mod/FS25_Lotse/scripts/" .. f .. ".lua")
+end
+dofile(ROOT .. "/tests/sim/Courses.lua")
+dofile(ROOT .. "/tests/sim/Vehicle.lua")
+
+local function rowPose(x, z, speed)
+    return { x = x, z = z, dirX = 0, dirZ = 1, speed = speed }
+end
+
+Steps:define("^the chopper has stopped because its unloader is out of reach of the pipe$", function(world)
+    world.team = HarvestTeam.new(SimCourses.straight(200, 2, "right"), { driver = { workingSpeed = 3, turnSpeed = 2 } })
+end)
+Steps:define("^the unloader stands level with its place, but ([%d%.]+) m to the side of the chopper$", function(world, m)
+    world.u = { x = -tonumber(m), z = ChopperEscort.DEFAULTS.alongOffset }
+end)
+Steps:define("^the unloader drives for ([%d%.]+) s$", function(world, seconds)
+    local team, offX, offZ = world.team, world.u.x, world.u.z
+    local hc
+    for i = 0, 10 do                                    -- 3 m at 3 m/s without an unloader at the pipe
+        local z = 50 + 0.3 * i
+        hc = team:update(0.1, rowPose(0, z, 3), rowPose(offX, z + offZ, 0))
+    end
+    local run = { stopped = hc.speed == 0 and not hc.allowedToDrive, chopperMoved = false, maxSpeed = 0,
+                  minLateral = math.huge }
+    local chopper = rowPose(0, 53, 0)
+    local u = SimVehicle.new({ x = offX, z = 53 + offZ, yaw = 0, wheelbase = 3 })
+    for i = 1, tonumber(seconds) * 10 do
+        local uc
+        hc, uc = team:update(0.1, chopper, u:getPose())
+        if team:unloaderAtPipe() then
+            run.reachedAfter = run.reachedAfter or i / 10
+        elseif hc.allowedToDrive and hc.speed > 0 then
+            run.chopperMoved = true
+        end
+        if run.reachedAfter then
+            break
+        end
+        u:step(0.1, uc)
+        run.maxSpeed = math.max(run.maxSpeed, math.abs(u.speed))
+        run.minLateral = math.min(run.minLateral, math.abs(u.x))
+    end
+    world.closeIn = run
+end)
+Steps:define("^within ([%d%.]+) s it is within reach of the pipe$", function(world, s)
+    local run = world.closeIn
+    lu.assertNotNil(run.reachedAfter, "never within reach of the pipe")
+    lu.assertTrue(run.reachedAfter <= tonumber(s), string.format("after %.1f s", run.reachedAfter))
+end)
+Steps:define("^until then the chopper does not move$", function(world)
+    lu.assertTrue(world.closeIn.stopped, "the chopper had not stopped")
+    lu.assertFalse(world.closeIn.chopperMoved)
+end)
+Steps:define("^the unloader drives at most ([%d%.]+) km/h$", function(world, kmh)
+    local v = world.closeIn.maxSpeed * 3.6
+    lu.assertTrue(v <= tonumber(kmh) + EPS, string.format("%.1f km/h", v))
+end)
+Steps:define("^it never comes closer to the chopper than the pipe reaches$", function(world)
+    local minimum = HarvestTeam.DEFAULTS.pipeBesideLateral[1]
+    lu.assertTrue(world.closeIn.minLateral >= minimum, string.format("%.1f m to the side", world.closeIn.minLateral))
+end)
