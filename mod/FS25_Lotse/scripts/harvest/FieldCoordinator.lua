@@ -18,7 +18,8 @@ API
                   harvester's reference point; heading (optional, need not be normalised); onHeadland = false
                   once it has left the headland part of its course (on its rows or finished). A missing state: no
                   constraint for v, and as an outer harvester v counts as standing where it was last seen (at its
-                  start if never seen).
+                  start if never seen). Optional rowIndex (the row it is on, nil off the rows) and isTurning (in
+                  the turn from that row into its next one): see Where two lands meet.
       out[v] = { hold, maxSpeed, gap, blockLeft, blockRight } for every course v
           hold      true: must stand still now
           maxSpeed  m/s, the speed from which it stops with `deceleration` at the farthest allowed point:
@@ -71,6 +72,13 @@ Release
 
 With FieldCourse every inner start lies about one land width behind the outer start: at time 0 the gap is that
 width, and the planned startDelay keeps the rings together (closed loop in the tests: about 1 s extra).
+
+Where two lands meet (FieldCourse: lands start outside-in, so the two rows at a land border come last)
+  The two rows at the border are driven one behind the other (the same way) or one after the other, never towards
+  each other (decided by the user). The plan only estimates when (corner turns and waiting for the unloader shift
+  it by a minute and more): a chopper on its row whose next row lies beside a row another chopper is driving, or
+  turning into, the other way stops at the end of its row (hold, maxSpeed as above) until that one has left it.
+  Needs rowIndex / isTurning in the states (borderStop).
 ]]
 
 FieldCoordinator = {}
@@ -87,11 +95,37 @@ FieldCoordinator.DEFAULTS = {
                                 -- both unloaders beside their choppers (7 m) and 5 m between them (agreed: 5 m is the
                                 -- hard limit for unloaders, passing at 5 m is fine)
     contestAlong = 50.0,        -- m, ... and at most this far ahead or behind (along the heading)
+    borderStopTolerance = 0.5,  -- m, where two lands meet: this close to the end of its row a waiting chopper stands
 }
 
 local EPS = 1e-9
 -- before its first headland round: the way in from the field edge (FieldCourse)
 local BEFORE_HEADLAND = { entry = true }
+
+--- per row of a course: where it ends, which way it is driven (unit vector) and the row driven after it
+local function rowPlan(course)
+    local plan = { ends = {}, dir = {}, nextRow = {}, starts = {} }
+    local prev
+    for _, wp in ipairs(course.waypoints) do
+        local r = wp.section == "row" and wp.rowIndex or nil
+        if r then
+            if plan.starts[r] == nil then
+                plan.starts[r] = wp
+                if prev then
+                    plan.nextRow[prev] = r
+                end
+                prev = r
+            end
+            plan.ends[r] = wp
+        end
+    end
+    for r, a in pairs(plan.starts) do
+        local b = plan.ends[r]
+        local len = math.sqrt((b.x - a.x) ^ 2 + (b.z - a.z) ^ 2)
+        plan.dir[r] = len > EPS and { x = (b.x - a.x) / len, z = (b.z - a.z) / len } or { x = 0, z = 0 }
+    end
+    return plan
+end
 
 --- headland polyline of a course: points 1..n with arc length s, and the ring of every point. The way in from the
 --- field edge (section "entry", before the first headland waypoint) is its start, on no ring.
@@ -296,8 +330,10 @@ function FieldCoordinator.new(courses, params)
         self.p[k] = v
     end
     self.vehicles = {}
+    self.rowPlans = {}
     local owner = {}
     for v, course in ipairs(courses) do
+        self.rowPlans[v] = rowPlan(course)
         local poly = headlandPolyline(course)
         self.vehicles[v] = { poly = poly, constraints = {}, off = false }
         for i = 1, poly.n do
@@ -400,6 +436,12 @@ function FieldCoordinator:update(states)
                 r.gap = gap
             end
         end
+        local d = st and self:borderStop(states, v)
+        if d then
+            local hold = d <= self.p.borderStopTolerance
+            r.hold = r.hold or hold
+            r.maxSpeed = math.min(r.maxSpeed or math.huge, hold and 0 or math.sqrt(2 * self.p.deceleration * d))
+        end
     end
     return out
 end
@@ -450,6 +492,39 @@ function FieldCoordinator.sidesTaken(x, z, dirX, dirZ, others, params)
         end
     end
     return left, right
+end
+
+--- Where two lands meet: chopper v on its row (state rowIndex, not turning) whose next row lies beside a row another
+--- chopper is driving (its state rowIndex and heading) or turning into (its next row while it turns, the way it is
+--- planned) the other way stops at the end of its row until that one has left it (decided by the user: the two rows
+--- at a land border are driven one behind the other or one after the other, never towards each other; the plan only
+--- estimates the timing).
+---@return number|nil m v may still drive (to the end of its row), nil if it need not stop
+function FieldCoordinator:borderStop(states, v)
+    local st, plan = states[v], self.rowPlans[v]
+    local r = st and not st.isTurning and st.rowIndex
+    local nr = r and plan.nextRow[r]
+    if not nr then
+        return nil
+    end
+    local d = plan.dir[nr]
+    for w = 1, #self.vehicles do
+        local other = states[w]
+        local q = w ~= v and other and other.rowIndex
+        local hx, hz
+        if q and other.isTurning then
+            q = self.rowPlans[w].nextRow[q]
+            local dq = q and self.rowPlans[w].dir[q]
+            hx, hz = dq and dq.x, dq and dq.z
+        elseif q then
+            hx, hz = other.dirX, other.dirZ
+        end
+        if q and hx and math.abs(q - nr) == 1 and hx * d.x + hz * d.z < 0 then
+            local e, dr = plan.ends[r], plan.dir[r]
+            return math.max(0, (e.x - st.x) * dr.x + (e.z - st.z) * dr.z)
+        end
+    end
+    return nil
 end
 
 ---@return number|nil m along v's own headland waypoints
