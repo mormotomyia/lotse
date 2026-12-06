@@ -111,9 +111,9 @@ function TestCourseMulti:testNoConflictWithRowsAcrossTheLongEdge()
     end
 end
 
-function TestCourseMulti:testAPairOpenedSideBySideIsRefused()
-    -- without the stagger the two headers of a pair would touch on neighbouring rows: the generator never returns
-    -- such a plan (the harvesters now arrive one after the other, so it may still find one)
+function TestCourseMulti:testLastRowsSideBySideAreRefused()
+    -- without the stagger the two headers on the last rows where two lands meet would touch: the generator never
+    -- returns such a plan (one after the other it may still find one)
     local courses, err = FieldCourse.generate({ boundary = FIELDS.rectangle, workingWidth = W, headerWidth = H,
                                                 nVehicles = 2, nHeadlands = 1, turningRadius = R,
                                                 options = { pairGap = 0, ringGap = 0 } })
@@ -177,51 +177,112 @@ local function rowOrder(course)
     return out
 end
 
-function TestCourseMulti:testLandsAreWorkedAwayFromTheirPairBorder()
-    -- lands 1+2 and 3+4 are pairs: the first of a pair works down from the border, the second up
-    local courses = generate("rectangle", 4, 1)
-    for v, c in ipairs(courses) do
-        local rows = rowOrder(c)
-        local step = v % 2 == 1 and -1 or 1
-        for i = 2, #rows do
-            lu.assertEquals(rows[i] - rows[i - 1], step, "vehicle " .. v)
+function TestCourseMulti:testOuterLandsStartAtTheHeadlandAndAreWorkedTowardTheMiddle()
+    -- land 1 from the first row up, the last land from the last row down; lands in between open in their own middle
+    for n = 2, 4 do
+        local courses = generate("rectangle", n, 1)
+        local maxRow = 0
+        for _, c in ipairs(courses) do
+            for _, r in ipairs(rowOrder(c)) do maxRow = math.max(maxRow, r) end
+        end
+        local first, last = rowOrder(courses[1]), rowOrder(courses[n])
+        lu.assertEquals(first[1], 1)
+        lu.assertEquals(last[1], maxRow)
+        for i = 2, #first do
+            lu.assertEquals(first[i] - first[i - 1], 1, n .. " vehicles, vehicle 1")
+        end
+        for i = 2, #last do
+            lu.assertEquals(last[i] - last[i - 1], -1, n .. " vehicles, vehicle " .. n)
+        end
+        for v = 2, n - 1 do
+            local rows, own = rowOrder(courses[v]), {}
+            for _, r in ipairs(rows) do own[r] = true end
+            lu.assertTrue(own[rows[1] - 1] and own[rows[1] + 1], n .. " vehicles, vehicle " .. v .. " opens in its middle")
         end
     end
-    lu.assertEquals(rowOrder(courses[2])[1], rowOrder(courses[1])[1] + 1)
-    lu.assertEquals(rowOrder(courses[4])[1], rowOrder(courses[3])[1] + 1)
 end
 
-function TestCourseMulti:testWithThreeTheLastLandStartsAtTheEdge()
-    local courses = generate("rectangle", 3, 1)
-    local last = rowOrder(courses[3])
-    local maxRow = 0
-    for _, c in ipairs(courses) do
-        for _, r in ipairs(rowOrder(c)) do maxRow = math.max(maxRow, r) end
+--- per row of the course: how many of its waypoints have no harvested side
+local function withoutHarvestedSide(course)
+    local count = {}
+    for _, wp in ipairs(course.waypoints) do
+        if wp.section == "row" then
+            count[wp.rowIndex] = (count[wp.rowIndex] or 0) + (wp.harvestedSide and 0 or 1)
+        end
     end
-    lu.assertEquals(last[1], maxRow)
-    lu.assertEquals(last[2], maxRow - 1)
+    return count
 end
-function TestCourseMulti:testThePairOpensWithADoubleCut()
-    -- the first of the pair cuts through standing crop (nothing harvested beside it); the second, in the row
-    -- beside it, has the first one's row on its harvested side
-    local courses = generate("rectangle", 2, 1)
-    local first1, first2 = rowOrder(courses[1])[1], rowOrder(courses[2])[1]
-    lu.assertEquals(first2, first1 + 1)
-    local function sides(course, row)
-        local count, n = {}, 0
-        for _, wp in ipairs(course.waypoints) do
-            if wp.section == "row" and wp.rowIndex == row then
-                count[wp.harvestedSide or "none"] = (count[wp.harvestedSide or "none"] or 0) + 1
-                n = n + 1
+
+function TestCourseMulti:testEveryRowHasAHarvestedSideExceptTheOpeningCutOfAMiddleLand()
+    -- planned timing (harvestedSide): the headland or the row before beside every row; without the cross lane (it
+    -- leaves the rest of the innermost round beside the last land's first row for the very end)
+    for _, case in ipairs({ { 300, 150, 2 }, { 600, 200, 2 }, { 900, 300, 2 }, { 600, 200, 3 }, { 900, 300, 4 } }) do
+        local fw, fh, n = case[1], case[2], case[3]
+        local courses = assert(FieldCourse.generate({ boundary = rect(fw, fh), workingWidth = 7.5, headerWidth = 7.5,
+                                                      nVehicles = n, nHeadlands = 3, turningRadius = 3.5,
+                                                      options = { crossLane = false } }))
+        for v, c in ipairs(courses) do
+            local opening = v > 1 and v < n and rowOrder(c)[1]
+            for row, k in pairs(withoutHarvestedSide(c)) do
+                if row ~= opening then
+                    lu.assertTrue(k <= 1, string.format("%dx%d, %d vehicles: vehicle %d row %d, %d waypoints", fw, fh,
+                            n, v, row, k))
+                end
             end
         end
-        return count, n
     end
-    local c1, n1 = sides(courses[1], first1)
-    lu.assertTrue((c1.none or 0) >= n1 - 2, "first of the pair")
-    local c2, n2 = sides(courses[2], first2)
-    lu.assertTrue((c2.none or 0) <= 2, "second of the pair")
 end
+function TestCourseMulti:testAMiddleLandGoesRoundItsOpeningCutTowardThePreferredSide()
+    -- bed-wise the unloader always rides on the side toward the opening cut; the bed turns toward preferredSide (the
+    -- pipe side), so that is where the unloader rides (measured in FieldSim: turning the other way round, the unloader
+    -- of 600 x 200 m with 3 choppers got stuck in its first turn)
+    for _, side in ipairs({ "left", "right" }) do
+        for _, case in ipairs({ { 600, 200, 3 }, { 600, 300, 4 }, { 400, 250, 3 } }) do
+            local courses = assert(FieldCourse.generate({ boundary = rect(case[1], case[2]), workingWidth = 7.5,
+                                                          headerWidth = 7.5, nVehicles = case[3], nHeadlands = 3,
+                                                          turningRadius = 3.5, options = { preferredSide = side } }))
+            for v = 2, case[3] - 1 do
+                local first, second
+                for _, wp in ipairs(courses[v].waypoints) do
+                    if wp.section == "row" then
+                        if first == nil then
+                            first = { wp }
+                        elseif wp.rowIndex == first[1].rowIndex then
+                            first[2] = wp
+                        elseif second == nil then
+                            second = wp
+                        end
+                    end
+                end
+                local a, b = first[1], first[2]
+                local lx, lz = CourseGeometry.leftOf(b.x - a.x, b.z - a.z)
+                local onLeft = (second.x - a.x) * lx + (second.z - a.z) * lz > 0
+                lu.assertEquals(onLeft and "left" or "right", side,
+                        string.format("%dx%d, %d vehicles, vehicle %d", case[1], case[2], case[3], v))
+            end
+        end
+    end
+end
+
+function TestCourseMulti:testNoTurnFromARowAcrossTheField()
+    -- a turn out of a row stays at that end of the row (also to the rest of the innermost round the cross lane left:
+    -- that is reached along the round); rows run along x here
+    for _, case in ipairs({ { 600, 200, 3 }, { 900, 300, 4 }, { 600, 300, 4 } }) do
+        local courses = assert(FieldCourse.generate({ boundary = rect(case[1], case[2]), workingWidth = 7.5,
+                                                      headerWidth = 7.5, nVehicles = case[3], nHeadlands = 3,
+                                                      turningRadius = 3.5 }))
+        for v, c in ipairs(courses) do
+            local wps = c.waypoints
+            for i = 1, #wps - 1 do
+                if wps[i].turnStart and wps[i].section == "row" then
+                    lu.assertTrue(math.abs(wps[i + 1].x - wps[i].x) <= 30, string.format("%dx%d, %d vehicles: vehicle %d at %d",
+                            case[1], case[2], case[3], v, i))
+                end
+            end
+        end
+    end
+end
+
 function TestCourseMulti:testWhenDoneEveryHarvesterDrivesStraightOnToTheFieldEdgeAndParks()
     -- 600 x 200 m, 3 harvesters: off the end of its last row straight on to parkInset m inside the field edge,
     -- with the harvested side of its last row (where its unloader stays)
@@ -452,20 +513,33 @@ function TestCourseMulti:testTheHarvestedSideAtTheEndsOfARowIsThatOfTheRow()
     end
 end
 
-function TestCourseMulti:testLastRowAtTheLandBorderHasBothSidesHarvested()
-    -- land 2 cut its first row at the start, so beside land 1's last row both sides are free:
-    -- harvestedSide is then the preferred side (default left, the combine's pipe side)
+function TestCourseMulti:testWhereTwoLandsMeetTheLaterLastRowHasBothSidesHarvested()
+    -- the two last rows at the border of 2 lands: the one entered later has the other one's row (cut ahead of it or
+    -- before it) and its own row before beside it: harvestedSide is then the preferred side (default left, the
+    -- combine's pipe side)
     for _, side in ipairs({ "left", "right" }) do
         local courses = generate("rectangle", 2, 1, { options = { preferredSide = side } })
-        local wps, lastRow = courses[1].waypoints, nil
-        for _, wp in ipairs(wps) do
-            if wp.section == "row" then
-                lastRow = wp.rowIndex
+        local later, enter
+        for v, c in ipairs(courses) do
+            local rows = rowOrder(c)
+            local t = c.startDelay
+            for i, wp in ipairs(c.waypoints) do
+                if i > 1 then
+                    t = t + math.sqrt((wp.x - c.waypoints[i - 1].x) ^ 2 + (wp.z - c.waypoints[i - 1].z) ^ 2)
+                end
+                if wp.section == "row" and wp.rowIndex == rows[#rows] then
+                    if enter == nil or t > enter then
+                        later, enter = v, t
+                    end
+                    break
+                end
             end
         end
+        local wps = courses[later].waypoints
+        local rows = rowOrder(courses[later])
         local checked = 0
         for i, wp in ipairs(wps) do
-            if wp.rowIndex == lastRow and i > 1 and i < #wps then
+            if wp.section == "row" and wp.rowIndex == rows[#rows] and not wp.turnEnd and not wp.turnStart then
                 lu.assertEquals(wp.harvestedSide, side)
                 checked = checked + 1
             end
@@ -548,7 +622,8 @@ function TestCourseMulti:testHeadlandEndsStraightBehindTheFirstRow()
     end
 end
 
-function TestCourseMulti:testTheSecondOfAPairEntersItsFirstRowPairGapLater()
+function TestCourseMulti:testNobodyEntersItsLandBeforeTheOneOnTheNextOuterRing()
+    -- it would be level with it on the headland
     local courses = generate("rectangle", 4, 2)
     local reach = {}
     for v, c in ipairs(courses) do
@@ -564,11 +639,9 @@ function TestCourseMulti:testTheSecondOfAPairEntersItsFirstRowPairGapLater()
             end
         end
     end
-    -- and nobody enters its land before the one on the next outer ring (it would be level with it on the headland)
-    local gap = FieldCourse.DEFAULTS.pairGap
-    lu.assertAlmostEquals(reach[2], reach[1] + gap, 1e-6)
-    lu.assertAlmostEquals(reach[4], reach[3] + gap, 1e-6)
-    lu.assertTrue(reach[3] >= reach[2] - 1e-6)
+    for v = 2, 4 do
+        lu.assertTrue(reach[v] >= reach[v - 1] - 1e-6, "vehicle " .. v)
+    end
 end
 -- limits ----------------------------------------------------------------------------------------------------------
 

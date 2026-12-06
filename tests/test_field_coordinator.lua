@@ -410,24 +410,28 @@ function TestFieldCoordinator:testAChopperOnTheHeadlandBlocksAsWell()
     assertSides(out[2], true, false)
 end
 
-function TestFieldCoordinator:testThePairOnTheRealField()
-    -- the pair opens at its common border: harvester 1 on its first row (row 3, z = 60.3), harvester 2 on its
-    -- first row next to it (row 4, z = 53.4), both toward +x in the middle of the field, 6.875 m apart: both block
-    -- the side toward each other
-    local function rowPose(course, index)
-        local wps = course.waypoints
-        for i = 2, #wps do
-            local a, b = wps[i - 1], wps[i]
-            if a.rowIndex == index and b.rowIndex == index and not a.turnStart
-                and (a.x - 150) * (b.x - 150) <= 0 and a.x ~= b.x then
-                local len = math.sqrt((b.x - a.x) ^ 2 + (b.z - a.z) ^ 2)
-                return onRows(150, a.z, (b.x - a.x) / len, (b.z - a.z) / len)
+function TestFieldCoordinator:testWhereTwoLandsMeetOnTheRealField()
+    -- where two lands meet their rows may be driven one behind the other: harvester 1 on the row of its land at the
+    -- border, harvester 2 on the neighbouring row of its land, both toward +x in the middle of the field, 6.875 m
+    -- apart: both block the side toward each other
+    local function rowsOf(course)
+        local z = {}
+        for _, wp in ipairs(course.waypoints) do
+            if wp.section == "row" then
+                z[wp.rowIndex] = wp.z
             end
         end
+        return z
     end
-    local s1, s2 = rowPose(self.courses[1], 3), rowPose(self.courses[2], 4)
-    lu.assertAlmostEquals(s1.z - s2.z, 6.875, 1e-6)
-    lu.assertTrue(s1.dirX * s2.dirX > 0)    -- the same way
+    local rows1, rows2 = rowsOf(self.courses[1]), rowsOf(self.courses[2])
+    local z1, z2
+    for r, z in pairs(rows1) do
+        if not z1 and (rows2[r - 1] or rows2[r + 1]) then
+            z1, z2 = z, rows2[r - 1] or rows2[r + 1]
+        end
+    end
+    local s1, s2 = onRows(150, z1, 1, 0), onRows(150, z2, 1, 0)
+    lu.assertAlmostEquals(math.abs(s1.z - s2.z), 6.875, 1e-6)
     s2.x = s2.x - 40 * s2.dirX              -- pairGap behind
     local out = self.fc:update({ s1, s2 })
     local function towardOther(st, other)
@@ -438,6 +442,108 @@ function TestFieldCoordinator:testThePairOnTheRealField()
     assertSides(out[1], left1, not left1)
     local left2 = towardOther(s2, s1)
     assertSides(out[2], left2, not left2)
+end
+
+-- Where two lands meet, the two rows at the border are driven one behind the other (the same way) or one after the
+-- other, never towards each other (decided by the user). The plan only estimates the timing; on the field the
+-- coordinator makes sure: a chopper whose next row lies beside a row another chopper is driving (or turning into)
+-- the other way stops at the end of its row until that one has left it.
+
+--- per row of a course: first and last waypoint, and the row driven after it
+local function rowInfo(course)
+    local first, last, order = {}, {}, {}
+    for _, wp in ipairs(course.waypoints) do
+        if wp.section == "row" then
+            if first[wp.rowIndex] == nil then
+                table.insert(order, wp.rowIndex)
+            end
+            first[wp.rowIndex] = first[wp.rowIndex] or wp
+            last[wp.rowIndex] = wp
+        end
+    end
+    local nextRow = {}
+    for i = 1, #order - 1 do
+        nextRow[order[i]] = order[i + 1]
+    end
+    return first, last, order, nextRow
+end
+
+--- a chopper on row r of course c, `back` m before the end of the row, heading along it
+local function onRow(c, r, back, turning)
+    local first, last = rowInfo(c)
+    local a, b = first[r], last[r]
+    local len = math.sqrt((b.x - a.x) ^ 2 + (b.z - a.z) ^ 2)
+    local dx, dz = (b.x - a.x) / len, (b.z - a.z) / len
+    return { x = b.x - dx * back, z = b.z - dz * back, dirX = dx, dirZ = dz, onHeadland = false, rowIndex = r,
+             isTurning = turning or false }
+end
+
+--- the border of the lands of courses 1 and 2: the row of course 2 before its border row, its border row, and the
+--- neighbouring row of course 1
+local function border(courses)
+    local _, _, order2, next2 = rowInfo(courses[2])
+    local _, _, order1 = rowInfo(courses[1])
+    local own1 = {}
+    for _, r in ipairs(order1) do
+        own1[r] = true
+    end
+    for _, r in ipairs(order2) do
+        local nr = next2[r]
+        if nr and (own1[nr - 1] or own1[nr + 1]) then
+            return r, nr, own1[nr - 1] and nr - 1 or nr + 1
+        end
+    end
+end
+
+function TestFieldCoordinator:testAChopperWaitsAtTheEndOfItsRowBeforeTheBorderRowWhileTheNeighbourComesTowardsIt()
+    local courses = withoutEntry(rectCourses(600, 200, 2, 2))
+    local before, row, other = border(courses)
+    lu.assertNotNil(before)
+    local first1, last1 = rowInfo(courses[1])
+    local first2, last2 = rowInfo(courses[2])
+    -- the two border rows go opposite ways (or this test means nothing)
+    local d1x = last1[other].x - first1[other].x
+    local d2x = last2[row].x - first2[row].x
+    lu.assertTrue(d1x * d2x < 0)
+    local fc = FieldCoordinator.new(courses)
+    -- chopper 1 on its border row, chopper 2 20 m before the end of the row before its border row: it slows down to
+    -- stop at the end
+    local out = fc:update({ onRow(courses[1], other, 300), onRow(courses[2], before, 20) })
+    lu.assertFalse(out[2].hold)
+    lu.assertAlmostEquals(out[2].maxSpeed, math.sqrt(2 * FieldCoordinator.DEFAULTS.deceleration * 20), 0.5)
+    lu.assertNil(out[1].maxSpeed)
+    -- at the end it stands
+    out = fc:update({ onRow(courses[1], other, 200), onRow(courses[2], before, 0) })
+    lu.assertTrue(out[2].hold)
+    -- also while chopper 1 is still turning into its border row
+    local _, _, _, next1 = rowInfo(courses[1])
+    local prev1
+    for r, nr in pairs(next1) do
+        if nr == other then
+            prev1 = r
+        end
+    end
+    out = fc:update({ onRow(courses[1], prev1, 0, true), onRow(courses[2], before, 0) })
+    lu.assertTrue(out[2].hold)
+    -- once chopper 1 has left its row (parking: no row), chopper 2 goes on
+    local gone = onRow(courses[1], other, 0)
+    gone.rowIndex = nil
+    out = fc:update({ gone, onRow(courses[2], before, 0) })
+    lu.assertFalse(out[2].hold)
+    lu.assertNil(out[2].maxSpeed)
+end
+
+function TestFieldCoordinator:testNoWaitingForAChopperOnTheBorderRowGoingTheSameWay()
+    local courses = withoutEntry(rectCourses(600, 200, 2, 2))
+    local before, row, other = border(courses)
+    local fc = FieldCoordinator.new(courses)
+    local st1 = onRow(courses[1], other, 300)
+    -- turned round: as if it drove its border row the same way as chopper 2 will
+    st1.dirX, st1.dirZ = -st1.dirX, -st1.dirZ
+    local out = fc:update({ st1, onRow(courses[2], before, 0) })
+    lu.assertFalse(out[2].hold)
+    lu.assertNil(out[2].maxSpeed)
+    lu.assertNotNil(row)
 end
 
 -- two hand-made square rings: the outer one starts at (0, 40) and runs up the left side (400 m). The inner one

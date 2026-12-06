@@ -4,12 +4,11 @@ Feature: Three choppers with one unloader each on one field
   Choppers: 7.5 m working width, 12 km/h on the row, 10 km/h in the turn, turning circle 3.5 m.
   Unloaders: tractor with a 6 m turning circle.
   Every chopper first harvests its own headland ring (chopper 1 the outermost), then its land.
-  The lands are opened in pairs: lands 1 and 2 start together at their common border, both choppers in
-  neighbouring rows one behind the other (as on the headland), so the first cut through the standing crop is two
-  working widths wide; then they work away from each other. With an odd number of choppers the last land starts
-  at the field edge, next to the headland. Where two lands meet, the two choppers come towards each other; their
-  last two rows are driven like the opening of a pair: the same way, one behind the other (the unloaders can drive
-  on the outer sides, both are harvested by then), or one after the other.
+  The lands start outside-in (land_order.feature): lands 1 and 3 start at the long edges next to the harvested
+  headland and are worked toward the middle of the field; land 2 in the middle opens with one cut in its own middle
+  and is worked bed-wise around it. Where two lands meet, the two choppers come towards each other; their last
+  rows are driven the same way, one behind the other (the unloaders drive on the outer sides, both are harvested by
+  then), or one after the other.
   The rows are split into lands so that the whole field is done as early as possible.
   A chopper that has finished its land drives straight on out of its last row to the field edge, folds its header
   and is parked there; its unloader stops beside it.
@@ -94,30 +93,10 @@ Feature: Three choppers with one unloader each on one field
     Then at least 98 percent is harvested
 
 
-  # Opening the lands in pairs ----------------------------------------------------------------------------------
-
-  @pending
-  Scenario Outline: Which lands are opened in pairs
-    Given a field course for <n> choppers
-    Then the lands opened together in pairs are <pairs>
-    And the lands that start at the field edge are <edge>
-    And no land starts with a single cut through standing crop
-
-    Examples:
-      | n | pairs      | edge |
-      | 1 | none       | 1    |
-      | 2 | 1+2        | none |
-      | 3 | 1+2        | 3    |
-      | 4 | 1+2, 3+4   | none |
-
-  Scenario: In the pair the front chopper always stays in front
-    When the field has been harvested
-    Then in the first row of a pair the second chopper never came closer than 25 m behind the first
-    And it never got ahead of the first
+  # Where the lands meet (where each land starts: land_order.feature) ---------------------------------------------
 
   # Two 7.5 m headers on neighbouring rows 7.5 m apart would touch side by side and head-on: on neighbouring rows
-  # only one behind the other, the same way, as when a pair opens. Head-on two choppers pass at least two rows
-  # (13.7 m) apart.
+  # only one behind the other, the same way. Head-on two choppers pass at least two rows (13.7 m) apart.
   Scenario: Where two lands meet the last two rows are driven one behind the other
     When the field has been harvested
     Then two choppers on neighbouring rows at the same time always drove the same way, the one behind at least 25 m back

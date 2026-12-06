@@ -189,11 +189,3 @@ Steps:define("^every row was harvested by exactly one chopper$", function(world)
         end
     end
 end)
-Steps:define("^in the first row of a pair the second chopper never came closer than ([%d%.]+) m behind the first$", function(world, m)
-    local nb = world.sim.neighbours
-    lu.assertTrue(nb.minGap >= tonumber(m), string.format("only %.1f m apart on neighbouring rows", nb.minGap))
-end)
-Steps:define("^it never got ahead of the first$", function(world)
-    lu.assertEquals(world.sim.neighbours.secondAhead, 0,
-            string.format("%.1f s ahead of the first", world.sim.neighbours.secondAhead))
-end)

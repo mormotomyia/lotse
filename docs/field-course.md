@@ -53,16 +53,34 @@ The tests show that the checker detects this (`testNaiveSplitIsDetected`, `testR
 2. **Nobody starts in the middle of the field**: every harvester starts `startOutside` (3 m) outside the field edge and
    drives in (section `entry`): onto its first headland round at 45 degrees from behind its round start, cutting through
    the outer rounds; without a headland straight into its first row.
-3. **`startDelay`**: everybody reaches the first row of its land at the same moment, the second of a pair `pairGap` later.
-   Whoever would be early waits outside the field before it drives in. Nobody turns on a headland that is still being
-   harvested.
-4. **Lands in pairs** (`planLands`, `planCandidates`): the rows (evenly distributed, at most one working width apart) are
-   split into nVehicles contiguous lands. Lands 1+2 (and 3+4) are opened together at their common border, the second
-   harvester `pairGap` behind the first in the neighbouring row, and worked away from each other; with an odd number the
-   last land starts at the field edge. Where two lands meet, their last rows are driven one behind the other (same way,
-   at least `pairGap` apart) or one after the other, never towards each other on neighbouring rows. Every split is
+3. **`startDelay`**: every land starts as soon as its harvester is there, but not before the land of the harvester on
+   the next outer ring. Whoever would be early waits outside the field before it drives in. Nobody turns on a headland
+   that is still being harvested.
+4. **Lands outside-in** (decided by the user on 2026-12-06; `planLands`, `planCandidates`): the rows (evenly
+   distributed, at most one working width apart) are split into nVehicles contiguous lands. The two outer lands start
+   at the long edge next to the harvested headland and are worked toward the middle of the field, toward the
+   neighbouring land. So every row a harvester drives has a free side for its unloader: the headland or its own row
+   before; two one-lane cuts side by side never happen.
+   A land in the middle (3 or 4 harvesters) borders no harvested edge. It needs at least 3 rows, opens with **one cut in
+   its own middle** and is then worked **bed-wise** around that cut: each next row on the other side of the cut, next to
+   the rows harvested before (e.g. 13, 14, 12, 15, 11, ...). After the opening cut every row has a free side, and the
+   unloader stays on the same side of the harvester the whole land (the side toward the cut). The turns get one row
+   wider each time, on the headland, and every turn crosses the unloader's lane (it turns by itself). The bed goes
+   round toward `preferredSide` (the pipe side, default left), so the unloader rides on that side (FieldSim: the
+   other way round, the unloader on 600 m x 200 m with 3 choppers got stuck in its first turn).
+   Rows alternate direction; the first row of every land is driven the same way.
+   Where two lands meet, the two neighbouring rows are driven one behind the other (the same way, at least `pairGap`
+   apart) or one after the other (at least `afterGap` apart), never towards each other on neighbouring rows, and the
+   opening cut of a middle land never runs beside a row another harvester drives at the same time. Every split is
    tried; the one with the earliest end of the whole field wins (then the least waiting), as long as the
-   ConflictChecker finds no conflict; otherwise there is an error ("use fewer harvesters").
+   ConflictChecker finds no conflict. The plan only estimates the timing (in FieldSim one harvester got to its land
+   48 s earlier than planned): on the field `FieldCoordinator` makes sure, a harvester whose next row lies beside a
+   row another harvester drives the other way waits at the end of its row.
+   Which edge is land 1: the innermost harvester gets the land it reaches first after its rounds, so that its way to
+   its land does not pass head-on beside the first row of a land that has already started: without the cross lane the
+   land next to the corner where the rounds start, with the cross lane the land at the edge where the lane ends. If no
+   plan is free of conflicts, the lands are counted from the other edge; then without the cross lane; otherwise there
+   is an error ("use fewer harvesters").
 5. **Parking**: when done, every harvester drives straight on out of its last row (section `park`, header folded) and
    stops `parkInset` (5 m) inside the field edge, its front at the edge.
 6. **Minimum distance**: Harvesters in different lands are at least two rows apart. Therefore
@@ -78,7 +96,11 @@ Calculated from the planned timeline (`CourseCoverage`): A side counts as harves
 working width next to it was harvested earlier by a *different* pass (row or headland round, also one of another harvester)
 and lies within the field. If both sides are clear, `preferredSide` applies (default `left`, the pipe of the combine).
 - Outermost headland round: `nil` (outside is the field edge).
-- First row without a headland, and the first row of each further land: `nil` (opening cut, the unloader follows behind).
+- First row without a headland, and the opening cut of a middle land: `nil` (the unloader follows behind).
+- Open (for the user to decide): with the cross lane the innermost harvester leaves the rest of its round (half of one
+  long side) for the very end. The first row of the land at that edge runs beside it: up to the lane its outer side is
+  standing crop. A way out: the innermost harvester drives back through its lane and cuts that rest before its own
+  land (as long as its way along the round now, no rest at the end); its land would then be the one at that edge.
 
 ## Supported
 
@@ -103,8 +125,8 @@ than one working width², harvested twice ≤ 5 %. A random check over 500 field
 ## Limits and next steps
 
 - **Equal speed is only the model.** In the game, the driver should (a) wait at the start of its land until
-  all harvesters have finished the headland (instead of only waiting out `startDelay`), and (b) check before the last row
-  whether the neighbour has left its first row. Proposal: waypoint flag `waitForGroup` or boundary-row info in the course.
+  all harvesters have finished the headland (instead of only waiting out `startDelay`). (b) Before the row at a land
+  border the harvester waits until the neighbour has left its row there, if it comes the other way (`FieldCoordinator`).
 - Fields that a row crosses more than once (U-shape, concave across the row direction): error. Later, split them into blocks
   like Courseplay does (`Block.lua`, `Center.lua`).
 - Islands in the field: not supported.

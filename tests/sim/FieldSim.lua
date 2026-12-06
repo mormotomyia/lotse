@@ -17,6 +17,9 @@ unloaders start behind their harvesters on standing crop):
   * for each harvester on an inner headland ring: how close it came behind the one on the next outer ring
   * how long it drove through standing crop (a 1 m grid of cells the harvester's header has cut)
   * the smallest distance to another unloader and to a foreign harvester
+  * for each chopper on a row: how far it drove with no free side (nothing harvested one working width to its left or
+    right), per row
+  * two choppers on neighbouring rows at the same time: which rows, how long, which way
 and the harvested share of the field.
 ]]
 
@@ -51,7 +54,7 @@ FieldSim.DEFAULTS = {
     parkedOutline = { width = 3.3, front = 5, rear = 4 },      -- chopper with its header folded
     unloaderOutline = { width = 3.0, front = 4, rear = 12 },   -- tractor and wagon as one body (for now)
     dt = 0.05,                      -- s
-    maxTime = 6000,                 -- s
+    maxTime = 12000,                -- s (900 m x 300 m with 2 choppers takes about 1 h 40 min)
     sampleEvery = nil,              -- s, record positions for pictures; nil: none
 }
 
@@ -120,9 +123,11 @@ FieldSim.room, FieldSim.outlineCorners = room, outlineCorners
 ---         areaHeadland (m^2 this chopper cut first, all / on its headland), landStart (s, it reached its land),
 ---         harvesterStart {x, z, yaw}, stoodOnWayIn (s it stood inside the field on its way in from the edge),
 ---         turnedInMiddle (s it turned within 20 m of the middle of the field, x = width / 2),
----         stoodTime (s it stood before it was done), maxToHarvester, neighbours { oppositeWay (s two choppers were
----         on neighbouring rows going opposite ways), minGap (m, smallest distance along the rows between two choppers
----         on neighbouring rows going the same way), secondAhead (s the second of a pair was ahead of the first) },
+---         stoodTime (s it stood before it was done), maxToHarvester, noFreeSide (rowIndex -> m it drove on that row
+---         with nothing harvested one working width to its left or right), neighbours { oppositeWay (s two choppers
+---         were on neighbouring rows going opposite ways), minGap (m, smallest distance along the rows between two
+---         choppers on neighbouring rows going the same way), rows (list of { a, b, rowA, rowB, time }: choppers a
+---         and b were on the neighbouring rows rowA and rowB at the same time for time s) },
 ---         minRingGap (m the chopper was at least behind the one on the next outer ring while both harvested their
 ---         headland, measured along the outer one's course; negative = ahead of it; nil for the outermost)}}, minUnloaderDistance, minUnloaderToForeignHarvester, samples, courses,
 ---         laneCutAtFirstLand (0..1 of the middle 2 m across the field cut 2 minutes after the first chopper reached
@@ -247,7 +252,7 @@ function FieldSim.run(opts)
             m = { outsideTime = 0, maxOutside = 0, outsideOnLand = 0, cropTime = 0, cropAt = {},
                   minToUnloader = math.huge, minToForeignHarvester = math.huge, maxToHarvester = 0,
                   minRoomToParked = math.huge, cutWhileParking = false,
-                  area = 0, areaHeadland = 0, stoodTime = 0, stoodOnWayIn = 0,
+                  area = 0, areaHeadland = 0, stoodTime = 0, stoodOnWayIn = 0, noFreeSide = {},
                   harvesterStart = { x = h.x, z = h.z, yaw = h.yaw } },
         })
     end
@@ -278,7 +283,8 @@ function FieldSim.run(opts)
     local close, openClose = {}, {}
     local laneCutAtFirstLand, firstLand
     -- two choppers on neighbouring rows at the same time (not in a turn): how they drove
-    local neighbours = { oppositeWay = 0, minGap = math.huge, secondAhead = 0 }
+    local neighbours = { oppositeWay = 0, minGap = math.huge, rows = {} }
+    local neighbourRows = {}
     local dt, t = o.dt, 0
     local samples, nextSample = {}, 0
     while t < o.maxTime do
@@ -287,7 +293,9 @@ function FieldSim.run(opts)
         for v, s in ipairs(units) do
             local st = s.team:harvesterState()
             states[v] = { x = s.h.x, z = s.h.z, dirX = math.sin(s.h.yaw), dirZ = math.cos(s.h.yaw),
-                          onHeadland = FieldCoordinator.isOnHeadland(st) }
+                          onHeadland = FieldCoordinator.isOnHeadland(st),
+                          rowIndex = st and st.section == "row" and st.rowIndex or nil,
+                          isTurning = st and st.isTurning or false }
         end
         for v, limit in pairs(coordinator:update(states)) do
             units[v].team:setHarvesterLimit(limit.maxSpeed, limit.hold)
@@ -316,6 +324,18 @@ function FieldSim.run(opts)
             local working = state.isWorking and math.abs(pose.speed) > 0.05      -- (also while it creeps)
             if working then
                 cut(pose, s, FieldCoordinator.isOnHeadland(state))
+            end
+            -- a free side for the unloader: one working width to the left or to the right of the chopper on its row
+            -- the ground was harvested before
+            if state.section == "row" and not state.isTurning and state.rowIndex and math.abs(pose.speed) > 0.3 then
+                local d = o.workingWidth
+                local function harvestedAt(x, z)
+                    return outside(x, z) == 0 and cutAt[cellKey(math.floor(x), math.floor(z))] ~= nil
+                end
+                if not harvestedAt(pose.x + pose.dirZ * d, pose.z - pose.dirX * d)
+                        and not harvestedAt(pose.x - pose.dirZ * d, pose.z + pose.dirX * d) then
+                    s.m.noFreeSide[state.rowIndex] = (s.m.noFreeSide[state.rowIndex] or 0) + math.abs(pose.speed) * dt
+                end
             end
             -- on its way in from the field edge: standing still inside the field
             if state.section == "entry" and outside(pose.x, pose.z) == 0 and math.abs(pose.speed) < 0.1 then
@@ -370,6 +390,14 @@ function FieldSim.run(opts)
                 if si and sj and si.section == "row" and sj.section == "row" and not si.isTurning
                         and not sj.isTurning and si.rowIndex and sj.rowIndex
                         and math.abs(si.rowIndex - sj.rowIndex) == 1 then
+                    local key = string.format("%d/%d/%d/%d", i, j, si.rowIndex, sj.rowIndex)
+                    local e = neighbourRows[key]
+                    if not e then
+                        e = { a = i, b = j, rowA = si.rowIndex, rowB = sj.rowIndex, time = 0 }
+                        neighbourRows[key] = e
+                        table.insert(neighbours.rows, e)
+                    end
+                    e.time = e.time + dt
                     local hi, hj = units[i].h, units[j].h
                     local dx, dz = math.sin(hi.yaw), math.cos(hi.yaw)
                     if dx * math.sin(hj.yaw) + dz * math.cos(hj.yaw) < 0 then
@@ -378,10 +406,6 @@ function FieldSim.run(opts)
                         -- along i's heading: > 0 means j is ahead of i
                         local along = (hj.x - hi.x) * dx + (hj.z - hi.z) * dz
                         neighbours.minGap = math.min(neighbours.minGap, math.abs(along))
-                        -- the second of a pair (j = i + 1, i odd) ahead of the first
-                        if i % 2 == 1 and j == i + 1 and along > 0 then
-                            neighbours.secondAhead = neighbours.secondAhead + dt
-                        end
                     end
                 end
             end

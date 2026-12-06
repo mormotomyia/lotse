@@ -317,7 +317,9 @@ function HarvestOperation:update(dt, input)
     local states = {}
     for i, team in ipairs(self.teams) do
         local p, st = input.choppers[i].pose, team:harvesterState()
-        states[i] = { x = p.x, z = p.z, dirX = p.dirX, dirZ = p.dirZ, onHeadland = FieldCoordinator.isOnHeadland(st) }
+        states[i] = { x = p.x, z = p.z, dirX = p.dirX, dirZ = p.dirZ, onHeadland = FieldCoordinator.isOnHeadland(st),
+                      rowIndex = st and st.section == "row" and st.rowIndex or nil,
+                      isTurning = st and st.isTurning or false }
     end
     for i, limit in pairs(self.coordinator:update(states)) do
         local team = self.teams[i]
