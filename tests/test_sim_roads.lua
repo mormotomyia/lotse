@@ -180,6 +180,70 @@ function TestSimRoads:testFromTheBaysTheWayBackIsOnTheOtherLane()
     lu.assertFalse(onOut)
 end
 
+--- a 4 m grass shoulder beside the road (decided by the user, 2026-12-07: room to manoeuvre and reverse with a
+--- trailer): outside the ring road and on both sides of the silo road; inside the ring the strip is the field side
+function TestSimRoads:testAShoulderOutsideTheRingRoad()
+    local r = ring()
+    lu.assertEquals(r.shoulder, 4)
+    -- the outer road edge is 5 + 2 * 3.5 = 12 m outside the field edge on the straights
+    for _, p in ipairs({ { 300, -12.5 }, { 300, -15.9 }, { W + 13, 100 }, { 300, H + 14 }, { -14, 100 } }) do
+        lu.assertTrue(r.isShoulder(p[1], p[2]), string.format("(%.1f, %.1f) is a shoulder", p[1], p[2]))
+    end
+    for _, p in ipairs({ { 300, 100 }, { 300, -2 }, { 300, -6.75 }, { 300, -11.5 }, { 300, -16.5 }, { -17, 100 } }) do
+        lu.assertFalse(r.isShoulder(p[1], p[2]), string.format("(%.1f, %.1f) is no shoulder", p[1], p[2]))
+    end
+end
+
+--- at a corner the shoulder follows the rounded road: the outer road edge has the radius 9 + 3.5 + 1.75 = 14.25 m
+--- round the corner's centre, 2.25 m inside the field corner
+function TestSimRoads:testAtACornerTheShoulderFollowsTheRoad()
+    local r = ring()
+    local c, s = 2.25, math.sqrt(0.5)
+    lu.assertTrue(r.isShoulder(c - 16 * s, c - 16 * s))
+    lu.assertTrue(r.isShoulder(W - c + 15 * s, H - c + 15 * s))
+    lu.assertFalse(r.isShoulder(c - 13 * s, c - 13 * s), "the far lane")
+    lu.assertFalse(r.isShoulder(c - 19 * s, c - 19 * s), "beyond the shoulder")
+end
+
+function TestSimRoads:testAShoulderOnBothSidesOfTheSiloRoad()
+    local r = ring()
+    -- the silo road's lanes are 150 +- 1.75, its edges 150 +- 3.5
+    for _, z in ipairs({ -30, -500, -2011 }) do
+        lu.assertTrue(r.isShoulder(155, z), "east of the silo road at z = " .. z)
+        lu.assertTrue(r.isShoulder(145, z), "west of the silo road at z = " .. z)
+        lu.assertFalse(r.isShoulder(151, z), "on the lane to the silo at z = " .. z)
+        lu.assertFalse(r.isShoulder(149, z), "on the lane back at z = " .. z)
+        lu.assertFalse(r.isShoulder(158, z), "beyond the shoulder at z = " .. z)
+        lu.assertFalse(r.isShoulder(142, z), "beyond the shoulder at z = " .. z)
+    end
+end
+
+--- where the silo road meets the ring the turns are road, not shoulder; the grass between them is shoulder
+function TestSimRoads:testAtTheJunctionTheTurnsAreNoShoulder()
+    local r = ring()
+    -- the right turn from the far lane into the silo road: round (159.75, -18.25) with radius 8
+    local a = math.rad(135)
+    lu.assertFalse(r.isShoulder(159.75 + 8 * math.cos(a), -18.25 + 8 * math.sin(a)))
+    -- the right turn from the silo road onto the far lane: round (140.25, -18.25) with radius 8
+    a = math.rad(45)
+    lu.assertFalse(r.isShoulder(140.25 + 8 * math.cos(a), -18.25 + 8 * math.sin(a)))
+    -- the mouth of the silo road between the turns
+    lu.assertFalse(r.isShoulder(150, -14))
+    -- grass inside the right turns
+    lu.assertTrue(r.isShoulder(156, -15))
+    lu.assertTrue(r.isShoulder(144, -15.5))
+end
+
+function TestSimRoads:testTheShoulderWidthCanBeChosen()
+    local wide = SimRoads.ring(300, 100, { shoulder = 6, siloDistance = 100 })
+    lu.assertEquals(wide.shoulder, 6)
+    lu.assertTrue(wide.isShoulder(60, -17.5))
+    lu.assertTrue(wide.isShoulder(150 + 9, -50))
+    local none = SimRoads.ring(300, 100, { shoulder = 0, siloDistance = 100 })
+    lu.assertFalse(none.isShoulder(60, -12.5))
+    lu.assertFalse(none.isShoulder(155, -50))
+end
+
 function TestSimRoads:testTheRingNodesAreListedForTheFieldSide()
     local r = ring()
     lu.assertEquals(#r.ringNodes, #r.lanes.ringNear + #r.lanes.ringFar)

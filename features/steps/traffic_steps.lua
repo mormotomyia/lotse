@@ -55,16 +55,17 @@ local function traffic(world)
     local W, H, strip = fieldSize(world)
     local roads = SimRoads.ring(W, H, { strip = strip, siloDistance = 300 })
     local roadBand = strip + 7
+    local edge = roadBand + roads.shoulder      -- the outer edge of the shoulder outside the ring road
     local harvested = world.isHarvested or function() return true end
     local nav = UnloaderNavigator.new({
         network = roads.network, siloTargets = roads.siloBays, candidates = roads.ringNodes,
         isNearLane = roads.isNearLane, turningRadius = UNLOADER_TURNING_RADIUS,
         isDrivable = function(x, z)
             local out = outside(world, x, z)
-            return (out > 0 and out <= roadBand) or (out == 0 and harvested(x, z))
+            return (out > 0 and out <= roadBand) or (out == 0 and harvested(x, z)) or roads.isShoulder(x, z)
         end,
         isOnFieldOrStrip = function(x, z) return outside(world, x, z) <= strip end,
-        bounds = { minX = -roadBand - 1, minZ = -roadBand - 1, maxX = W + roadBand + 1, maxZ = H + roadBand + 1 },
+        bounds = { minX = -edge - 1, minZ = -edge - 1, maxX = W + edge + 1, maxZ = H + edge + 1 },
     })
     local op = setmetatable({ drivers = {} }, HarvestOperation)
     for k, v in pairs(HarvestOperation.DEFAULTS) do
@@ -172,6 +173,21 @@ Steps:define("^unloader (%a+) waits on the headland at (.-) facing (%a+)$", func
     local x, z = point(at)
     local d = addUnloader(world, id, x, z, YAW[facing], "idle", 0, { x = x, z = z, yaw = YAW[facing] })
     d.state, d.spot = "waiting", { x = x, z = z, yaw = YAW[facing] }
+end)
+
+-- on a shoulder of the road (tests/sim/Roads.lua): it waits there (as on a waiting spot)
+Steps:define("^unloader (%a+) stands on the grass beside the road at (.-) facing (%a+)$", function(world, id, at, facing)
+    local x, z = point(at)
+    lu.assertTrue(traffic(world).roads.isShoulder(x, z), string.format("(%.1f, %.1f) is no shoulder", x, z))
+    local d = addUnloader(world, id, x, z, YAW[facing], "idle", 0, { x = x, z = z, yaw = YAW[facing] })
+    d.state, d.spot = "waiting", { x = x, z = z, yaw = YAW[facing] }
+end)
+
+Steps:define("^(%a+) still stands on the grass beside the road$", function(world, id)
+    local t = world.traffic
+    local v = t.units[id].v
+    lu.assertTrue(t.roads.isShoulder(v.x, v.z), string.format("%s is at (%.1f, %.1f)", id, v.x, v.z))
+    lu.assertTrue(math.abs(v.speed) < 0.1, string.format("%s drives at %.1f m/s", id, v.speed))
 end)
 
 Steps:define("^unloader (%a+) drives (%a+) from (.-) to a place at ([%-%d%., ]-)$", function(world, id, facing, from, to)
@@ -344,6 +360,7 @@ local function stepTraffic(world)
         end
     end
     -- on the road: distance, against the lane, standing, same lane gap, how far from the start before the silo road
+    -- (a shoulder beside the road is not road)
     local W, H, strip = fieldSize(world)
     local others = {}
     for _, car in ipairs(t.cars) do
@@ -357,7 +374,7 @@ local function stepTraffic(world)
         local v = t.units[id].v
         local out = outside(world, v.x, v.z)
         local lx, lz = nil, nil
-        if out > strip then
+        if out > strip and not t.roads.isShoulder(v.x, v.z) then
             lx, lz = t.laneAt(v.x, v.z)
         end
         if v.z < -(strip + 7) - 1 then
@@ -388,7 +405,7 @@ local function stepTraffic(world)
                 t.standOnRoad[id] = 0
             end
             for _, o in ipairs(others) do
-                if o.id ~= id and outside(world, o.x, o.z) > strip then
+                if o.id ~= id and outside(world, o.x, o.z) > strip and not t.roads.isShoulder(o.x, o.z) then
                     local d = math.sqrt((o.x - v.x) ^ 2 + (o.z - v.z) ^ 2)
                     if math.cos(o.yaw - v.yaw) > 0.87 and d < t.minSameLane then
                         t.minSameLane = d

@@ -105,6 +105,19 @@ Feature: Unloaders take the harvest to the silo and take turns at the choppers
     Then on the road A never came closer than 15 m to a vehicle on its lane
     And A never stood still on the road for longer than 2 seconds
 
+  # Decided by the user (2026-12-07): beside the road is a 4 m grass shoulder, outside the ring road and on both
+  # sides of the road to the silo (inside the ring the 5 m strip). Unloaders need room to manoeuvre and to reverse
+  # with their trailers: one may stand there briefly, then go on on the road. A shoulder is not road.
+  Scenario: Standing briefly on the grass beside the road is not standing on the road
+    Given the whole field has been harvested
+    And unloader A stands on the grass beside the road at 300, -13 facing east
+    And unloader B stands on the grass beside the road at 154.5, -100 facing south
+    When they have driven for 10 seconds
+    Then A still stands on the grass beside the road
+    And B still stands on the grass beside the road
+    And A never stood still on the road for longer than 2 seconds
+    And B never stood still on the road for longer than 2 seconds
+
   # Traffic on the road ---------------------------------------------------------------------------------------
 
   @pending

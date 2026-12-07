@@ -56,6 +56,8 @@ LogisticsSim.DEFAULTS = {
     offField = 10,                  -- m outside the field an unloader may make room at a corner
     unloaderStartBack = 12,         -- m, the first unloader of each chopper starts this far behind it
     roadBand = 12,                  -- m outside the field: strip and both lanes
+    shoulder = 4,                   -- m of grass beside the road, outside the ring and along the silo road
+                                    -- (tests/sim/Roads.lua; decided by the user, 2026-12-07)
     parking = true,                 -- the car park (HarvestOperation); false: the waiting spots only
     lotGap = 4,                     -- m east of the turn from the far lane into the silo road: the junction lot
     lotYard = 15,                   -- m of open ground round the junction lot (to get in and out forwards)
@@ -82,7 +84,10 @@ function LogisticsSim.run(opts)
     local courses = assert(FieldCourse.generate({
         boundary = boundary, workingWidth = o.workingWidth, headerWidth = o.workingWidth, nVehicles = o.nChoppers,
         nHeadlands = o.nHeadlands, turningRadius = o.harvesterTurningRadius }))
-    local roads = SimRoads.ring(W, H, { strip = o.strip, siloDistance = o.siloDistance, speedLimit = o.roadSpeed })
+    local roads = SimRoads.ring(W, H, { strip = o.strip, siloDistance = o.siloDistance, speedLimit = o.roadSpeed,
+                                        shoulder = o.shoulder })
+    -- a shoulder is grass beside the road: drivable, but neither road nor beside the road (the measurements)
+    local isShoulder = roads.isShoulder
 
     -- the field
     local cutAt = {}
@@ -96,7 +101,7 @@ function LogisticsSim.run(opts)
     end
     local function teamDrivable(x, z)
         local out = outside(x, z)
-        return (out > 0 and out <= o.offField) or isHarvested(x, z)
+        return (out > 0 and out <= o.offField) or isHarvested(x, z) or isShoulder(x, z)
     end
     -- the car park at the junction (the map's ground, decided by the user): beside the ring road, outside it, just
     -- east of the turn into the silo road; the bays face away from the road, the yard round them is open ground
@@ -118,7 +123,7 @@ function LogisticsSim.run(opts)
     end
     local function navDrivable(x, z)
         local out = outside(x, z)
-        return (out > 0 and out <= o.roadBand) or isHarvested(x, z) or inYard(x, z)
+        return (out > 0 and out <= o.roadBand) or isHarvested(x, z) or inYard(x, z) or isShoulder(x, z)
     end
     -- road nodes in a 5 m grid: is a point on the road, and which way does its lane go
     local net, roadGrid = roads.network, {}
@@ -161,6 +166,7 @@ function LogisticsSim.run(opts)
     end
     local siloZ = bays[1].z
 
+    local edge = o.roadBand + roads.shoulder        -- m outside the field: the shoulder's outer edge
     local nav = UnloaderNavigator.new({
         network = net, siloTargets = roads.siloBays, candidates = roads.ringNodes, isNearLane = roads.isNearLane,
         isDrivable = navDrivable, turningRadius = o.unloaderTurningRadius, roadSpeed = o.roadSpeed,
@@ -168,8 +174,9 @@ function LogisticsSim.run(opts)
         road = { maxSpeed = o.roadSpeed },
         isOnFieldOrStrip = function(x, z) return outside(x, z) <= o.strip or inYard(x, z) end,
         isOnField = function(x, z) return outside(x, z) <= o.strip end,
-        bounds = { minX = -o.roadBand - 1, minZ = math.min(-o.roadBand - 1, o.yard and o.yard.minZ - 1 or 0),
-                   maxX = W + o.roadBand + 1, maxZ = H + o.roadBand + 1 },
+        -- the field's surroundings up to the shoulder's outer edge (the silo road's shoulders are beyond them)
+        bounds = { minX = -edge - 1, minZ = math.min(-edge - 1, o.yard and o.yard.minZ - 1 or 0),
+                   maxX = W + edge + 1, maxZ = H + edge + 1 },
     })
     local ids = {}
     for k = 1, o.nUnloaders do
@@ -876,8 +883,10 @@ function LogisticsSim.run(opts)
             elseif speed > 0.5 then
                 siloWait[id] = 0
             end
-            -- round the field on the road: the angle round the field's middle, summed while on the road round it
-            if out > o.strip and out <= o.roadBand then
+            -- round the field on the road: the angle round the field's middle, summed while on the road round it (a
+            -- stop on its shoulder does not start a new count)
+            local onShoulder = isShoulder(x, z)
+            if (out > o.strip and out <= o.roadBand) or (onShoulder and out <= edge) then
                 local a, r = math.atan2(z - H / 2, x - W / 2), round[id]
                 if r then
                     local d = a - r.last
@@ -899,6 +908,9 @@ function LogisticsSim.run(opts)
                     m.cropTime[id] = m.cropTime[id] + dt
                     fCrop = true
                 end
+            elseif onShoulder then
+                -- beside the road on the grass: not on the road (no lane, no standing on it), not off the road
+                stand[id] = 0
             elseif out > o.strip then
                 local node, dist = nearestRoadNode(x, z)
                 if node == nil or dist > 3 then
@@ -1020,7 +1032,8 @@ function LogisticsSim.run(opts)
                             m.minOnField, m.minOnFieldAt = dist, { t = t, a = ids[i], b = ids[j], x = a.x, z = a.z,
                                                                   sa = da:getState(), sb = db:getState() }
                         end
-                    elseif outside(a.x, a.z) > o.strip and outside(b.x, b.z) > o.strip then
+                    elseif outside(a.x, a.z) > o.strip and outside(b.x, b.z) > o.strip
+                            and not isShoulder(a.x, a.z) and not isShoulder(b.x, b.z) then
                         local same = math.sin(a.yaw) * math.sin(b.yaw) + math.cos(a.yaw) * math.cos(b.yaw) > 0.87
                         local inBays = (a.z < siloZ + 60 and b.z < siloZ + 60) or (inYard(a.x, a.z) and inYard(b.x, b.z))
                         if same and not inBays and dist < m.minSameLane then
@@ -1098,6 +1111,7 @@ function LogisticsSim.run(opts)
     m.maxCrop = 0
     for _, c in pairs(m.cropTime) do m.maxCrop = math.max(m.maxCrop, c) end
     -- choppers[v]: area (m² this chopper cut first), finishedAt (s), waited (s standing while not finished)
+    -- roads: SimRoads.ring's table, with the shoulders (roads.shoulder m wide, roads.isShoulder(x, z)) for a viewer
     return { choppers = choppers, time = t, harvested = harvested / cells, m = m, samples = samples, roads = roads, courses = courses,
              W = W, H = H, finished = op:isFinished(), lots = { op.junctionLot, op.fieldLot }, yard = o.yard,
              standstills = standstills,     -- every standstill of standMin s or more (see trackStandstill)
