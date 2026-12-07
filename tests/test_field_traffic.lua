@@ -420,3 +420,42 @@ function TestFieldTraffic:testTheSweepAlongAPathReachesItsWholeStoppingRoom()
     lu.assertAlmostEquals(poses[#poses].d, t:stoppingRoom(v), 1e-6)
     lu.assertAlmostEquals(poses[#poses].z, t:stoppingRoom(v), 1e-6)
 end
+
+function TestFieldTraffic:testWithATrailerTheWagonIsWhereTheTrailerIs()
+    -- decided by the user (2026-12-07): trailers are simulated; the game and the sim give the trailer's pose
+    local t = FieldTraffic.new()
+    local v = unloader("A", R.called, pose(0, 0, 0, 1))
+    v.trailerPose = { x = -3, z = -7, dirX = math.sin(math.rad(30)), dirZ = math.cos(math.rad(30)) }
+    local body = t:body(v)
+    lu.assertAlmostEquals(body[2].x, -3, 1e-9)
+    lu.assertAlmostEquals(body[2].z, -7, 1e-9)
+    lu.assertAlmostEquals(body[2].front, FieldTraffic.DEFAULTS.unloader.trailerFront, 1e-9)
+end
+
+function TestFieldTraffic:testWithATrailerItMakesWayBackingUpOnlyStraightAndALittle()
+    -- decided by the user (2026-12-07): trailers are simulated; backing up along a bent track jackknifes the trailer
+    local t = FieldTraffic.new()
+    -- B came from the west and turned south onto A's way: its track bends 2 m behind it
+    for x = -30, -2 do t:remember("B", x, 2) end
+    t:remember("B", -1, 1.5)
+    t:remember("B", 0, 0)
+    local a = unloader("A", R.toSilo, pose(0, -9, 0, 1, 0), ahead(3))
+    local b = unloader("B", R.park, pose(0, 0, 0, -1, 0))
+    b.trailerPose = { x = -6, z = 2, dirX = 1, dirZ = 0 }
+    local out
+    for _ = 1, 40 do
+        out = t:update(0.05, { a, b })
+    end
+    local c = t.clearings.B
+    -- straight back it would have to go along all of A's way: no way out, A plans round it
+    lu.assertNil(c, "not back along its bent track")
+    lu.assertEquals(out.A.replanAround, "B")
+    if c then
+        local first = c.path[1]
+        for _, p in ipairs(c.path) do
+            if p.forward == false then
+                lu.assertAlmostEquals(p.x, first.x, 0.01, "backing up only straight")
+            end
+        end
+    end
+end

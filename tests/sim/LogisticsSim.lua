@@ -30,6 +30,7 @@ dofile(ROOT .. "/tests/sim/Vehicle.lua")
 dofile(ROOT .. "/tests/sim/Roads.lua")
 dofile(ROOT .. "/tests/sim/Loss.lua")
 dofile(ROOT .. "/tests/sim/Bodies.lua")
+dofile(ROOT .. "/tests/sim/Trailer.lua")
 
 LogisticsSim = {}
 
@@ -40,6 +41,9 @@ LogisticsSim.DEFAULTS = {
     nHeadlands = 3,
     workingWidth = 7.5,
     workingSpeed = 15 / 3.6,        -- (decided by the user, 2026-12-06: 15 km/h)
+    hitchOffset = 1.5,              -- m behind the tractor's rear axle: the trailer (decided by the user, 2026-12-07)
+    drawbarLength = 6,              -- m from the hitch to the trailer's axle
+    maxArticulation = math.rad(60), -- beyond this the rig jackknifes
     turnSpeed = 10 / 3.6,
     harvesterTurningRadius = 3.5,
     unloaderTurningRadius = 6.0,
@@ -59,7 +63,8 @@ LogisticsSim.DEFAULTS = {
     maxTime = 3 * 3600,
     sampleEvery = nil,              -- s, record positions for the animation
     -- where the pipe reaches (chopper frame, m): beside it or behind it in its lane
-    pipeBesideAlong = { -9, 4 }, pipeBesideLateral = { 4, 12.5 }, pipeBehindAlong = { -17, -7 }, pipeBehindLateral = 3.5,
+    -- where the pipe reaches the trailer (beside: as the unloader before trailers; behind: over the tractor)
+    pipeBesideAlong = { -9, 4 }, pipeBesideLateral = { 4, 12.5 }, pipeBehindAlong = { -24.5, -14.5 }, pipeBehindLateral = 3.5,
 }
 
 local function cellKey(ix, iz)
@@ -159,6 +164,7 @@ function LogisticsSim.run(opts)
     local nav = UnloaderNavigator.new({
         network = net, siloTargets = roads.siloBays, candidates = roads.ringNodes, isNearLane = roads.isNearLane,
         isDrivable = navDrivable, turningRadius = o.unloaderTurningRadius, roadSpeed = o.roadSpeed,
+        trailer = true,                 -- every unloader pulls a trailer (decided by the user, 2026-12-07)
         road = { maxSpeed = o.roadSpeed },
         isOnFieldOrStrip = function(x, z) return outside(x, z) <= o.strip or inYard(x, z) end,
         isOnField = function(x, z) return outside(x, z) <= o.strip end,
@@ -172,7 +178,8 @@ function LogisticsSim.run(opts)
     local op = HarvestOperation.new(courses, {
         team = { driver = { turningRadius = o.harvesterTurningRadius, turnRadiusMargin = 1.0, workingSpeed = o.workingSpeed,
                             turnSpeed = o.turnSpeed, maxLateralAcceleration = 2.5 },
-                 unloaderTurningRadius = o.unloaderTurningRadius, isAllowed = isHarvested, isDrivable = teamDrivable },
+                 unloaderTurningRadius = o.unloaderTurningRadius, isAllowed = isHarvested, isDrivable = teamDrivable,
+                 rigOffset = o.hitchOffset + o.drawbarLength },      -- the pipe fills the trailer
         nav = nav, unloaders = ids, boundary = boundary, stripWidth = o.strip, isHarvested = isHarvested,
         headlandWidth = HeadlandPlan.adjustHeadlandCount(o.nHeadlands, o.nChoppers) * o.workingWidth,
         parking = o.parking, junctionLot = junctionLot,
@@ -233,6 +240,9 @@ function LogisticsSim.run(opts)
                       v = SimVehicle.new({ x = x, z = z, yaw = yaw, wheelbase = 3,
                                            maxSteeringAngle = math.atan(3 / o.unloaderTurningRadius),
                                            maxSpeed = o.roadSpeed, acceleration = 1.5, deceleration = 3 }) }
+        -- physics (decided by the user, 2026-12-07): every unloader pulls a one-axle trailer (tests/sim/Trailer.lua)
+        units[id].trailer = SimTrailer.new({ tractor = units[id].v, hitchOffset = o.hitchOffset,
+                                             drawbarLength = o.drawbarLength, maxArticulation = o.maxArticulation })
     end
 
     local m = {
@@ -245,6 +255,9 @@ function LogisticsSim.run(opts)
         parkedField = 0, parkedJunction = 0,            -- s parked in a bay on the field / at the junction
         maxTrafficWait = 0, trafficWaitAt = nil,        -- s the longest one stood for another (FieldTraffic)
         backToRoad = 0, backToRoadAt = nil,             -- called unloaders back onto the road from the field/strip
+        maxArticulation = 0, articulationAt = nil,      -- rad, the largest angle between tractor and trailer
+        jackknifed = 0, jackknifeAt = nil,              -- s beyond the largest articulation
+        reversed = 0, maxReverse = 0, reverseAt = nil,  -- m reversed in all, the longest reverse in one go
         maxIdle = 0, idleAt = nil,                      -- s the longest an unloader on its way stood still
         maxPipeStand = 0, pipeStandAt = nil,            -- s the longest a chopper stood with its unloader at the pipe
     }
@@ -252,6 +265,7 @@ function LogisticsSim.run(opts)
     for _, id in ipairs(ids) do m.cropTime[id] = 0 end
     local stand, prevState, calledAt, siloWait, gapRun = {}, {}, {}, {}, {}
     local wasOff, wasCalled, idle = {}, {}, {}      -- back onto the road while called; standing on its way
+    local reversing = {}                            -- m reversed in one go
     -- the start places are only set up for the example (decided by the user): standing there until it first drives
     -- off is no standing on the road
     local startAt, moved = {}, {}
@@ -268,7 +282,7 @@ function LogisticsSim.run(opts)
         local fx, fz = math.sin(h.yaw), math.cos(h.yaw)
         local best, bestD
         for _, id in ipairs(ids) do
-            local u = units[id].v
+            local u = units[id].trailer         -- the pipe fills the trailer, not the tractor
             local dx, dz = u.x - h.x, u.z - h.z
             local along, lateral = dx * fx + dz * fz, math.abs(dx * fz - dz * fx)
             local beside = along >= o.pipeBesideAlong[1] and along <= o.pipeBesideAlong[2]
@@ -662,16 +676,9 @@ function LogisticsSim.run(opts)
                 end
             end
             for _, id in ipairs(ids) do
-                local u = units[id].v
-                table.insert(boxes, { id = id, r = { x = u.x, z = u.z, yaw = u.yaw, front = TRACTOR_BOX.front,
-                                                    rear = TRACTOR_BOX.rear, width = TRACTOR_BOX.width } })
-                -- the wagon on the tractor's own track (straight back while the track is short or it reverses)
-                local wx, wz, wyaw = trackBack(trails[id] or {}, WAGON_BACK)
-                if wx == nil or u.speed < -0.1 then
-                    wx, wz, wyaw = u.x - math.sin(u.yaw) * WAGON_BACK, u.z - math.cos(u.yaw) * WAGON_BACK, u.yaw
+                for _, b in ipairs(bodiesOf(id)) do
+                    table.insert(boxes, { id = id, r = b })
                 end
-                table.insert(boxes, { id = id, r = { x = wx, z = wz, yaw = wyaw, front = WAGON_BOX.front,
-                                                    rear = WAGON_BOX.rear, width = WAGON_BOX.width } })
             end
             local touching = {}
             for i = 1, #boxes do
@@ -714,7 +721,7 @@ function LogisticsSim.run(opts)
             return boxes
         end
         local u = units[key].v
-        return SimBodies.unloader({ x = u.x, z = u.z, yaw = u.yaw, speed = u.speed }, trails[key])
+        return SimBodies.rig({ x = u.x, z = u.z, yaw = u.yaw }, units[key].trailer:getPose())
     end
     local allKeys = {}
     for v in ipairs(choppers) do table.insert(allKeys, "H" .. v) end
@@ -723,11 +730,18 @@ function LogisticsSim.run(opts)
     local function stepWithBodies(key, veh, cmd)
         local before = bodiesOf(key)
         local x, z, yaw = veh.x, veh.z, veh.yaw
+        local tr = units[key] and units[key].trailer
+        local saved = tr and { x = tr.x, z = tr.z, yaw = tr.yaw }
         veh:step(dt, cmd)
+        if tr then tr:step(dt) end
         local after = bodiesOf(key)
         for _, other in ipairs(allKeys) do
             if other ~= key and SimBodies.blocks(before, after, bodiesOf(other)) then
                 veh.x, veh.z, veh.yaw, veh.speed = x, z, yaw, 0
+                if tr then
+                    tr.x, tr.z, tr.yaw = saved.x, saved.z, saved.yaw
+                    tr:rememberTractorPose()
+                end
                 local pair = key < other and (key .. "|" .. other) or (other .. "|" .. key)
                 bumped[pair] = t + 1
                 if o.onBlock then o.onBlock(t, key, other, cmd) end
@@ -741,7 +755,8 @@ function LogisticsSim.run(opts)
             input.choppers[v] = { pose = pose(c.h), harvested = c.harvested }
         end
         for _, id in ipairs(ids) do
-            input.unloaders[id] = { pose = pose(units[id].v), fill = units[id].fill, capacity = o.capacity }
+            input.unloaders[id] = { pose = pose(units[id].v), fill = units[id].fill, capacity = o.capacity,
+                                    trailer = units[id].trailer:getPose() }
         end
         local out = op:update(dt, input)
         if o.onStep then o.onStep(t, op, input, out) end      -- for looking inside (debugging), changes nothing
@@ -809,6 +824,25 @@ function LogisticsSim.run(opts)
         end
         for _, id in ipairs(ids) do
             stepWithBodies(id, units[id].v, out.unloaders[id])
+            -- the trailer: articulation, jackknifing, reversing (measured only)
+            local tr, a = units[id].trailer, math.abs(units[id].trailer:articulation())
+            if a > m.maxArticulation then
+                m.maxArticulation, m.articulationAt = a, { t = t, id = id, x = units[id].v.x, z = units[id].v.z }
+            end
+            if a > o.maxArticulation then
+                m.jackknifed = m.jackknifed + dt
+                m.jackknifeAt = m.jackknifeAt or { t = t, id = id, x = units[id].v.x, z = units[id].v.z }
+            end
+            if units[id].v.speed < -0.1 then
+                local s = -units[id].v.speed * dt
+                reversing[id] = (reversing[id] or 0) + s
+                m.reversed = m.reversed + s
+                if reversing[id] > m.maxReverse then
+                    m.maxReverse, m.reverseAt = reversing[id], { t = t, id = id, x = units[id].v.x, z = units[id].v.z }
+                end
+            elseif units[id].v.speed > 0.1 then
+                reversing[id] = 0
+            end
         end
         t = t + dt
         measureLoss()
@@ -1027,7 +1061,7 @@ function LogisticsSim.run(opts)
             for _, id in ipairs(ids) do
                 local u, d = units[id], op:getDriver(id)
                 table.insert(row.u, { x = u.v.x, z = u.v.z, yaw = u.v.yaw, fill = u.fill, state = d:getState(),
-                                      chopper = d.chopperId })
+                                      chopper = d.chopperId, tx = u.trailer.x, tz = u.trailer.z, tyaw = u.trailer.yaw })
             end
             table.insert(samples, row)
         end

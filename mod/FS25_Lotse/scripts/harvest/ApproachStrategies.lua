@@ -238,6 +238,26 @@ function ApproachStrategies.meetAhead.stale(driver, team, goal, activePose, forT
     return ApproachStrategies.behindChopper.stale(driver, team, goal, activePose, forThePipe)
 end
 
+--- the side (1 left, -1 right) of the course at s where the unloader can drive beside the chopper (team's free side
+--- check: drivable ground), nil if neither
+function ApproachStrategies.drivableSide(team, path, s, x, z, i)
+    if team.sideIsHarvested == nil or (team.isDrivable == nil and team.isAllowed == nil) then
+        return nil
+    end
+    local nx, nz = DrivePath.pointAt(path, s + 1, i)
+    local len = math.sqrt((nx - x) ^ 2 + (nz - z) ^ 2)
+    if len < 1e-6 then
+        return nil
+    end
+    local state = { x = x, z = z, dirX = (nx - x) / len, dirZ = (nz - z) / len }
+    for _, side in ipairs({ 1, -1 }) do
+        if team:sideIsHarvested(state, side) then
+            return side
+        end
+    end
+    return nil
+end
+
 --- the turns of the path from s0 on: { startS, endS, kind }
 local function turnsAhead(path, s0)
     local list = {}
@@ -267,12 +287,17 @@ function ApproachStrategies.meetPoints(driver, team, lateralOverride, ahead)
     sign = sign or 1
     local course = team.driver and team.driver.course
     local function sideAt(s)
-        local _, _, i = DrivePath.pointAt(path, s)
+        local x, z, i = DrivePath.pointAt(path, s)
         local ci = path.points[i] and path.points[i].courseIndex
         local wp = course and ci and course.waypoints[ci]
         local hs = wp and wp.harvestedSide
         if hs == "left" then return 1 elseif hs == "right" then return -1 elseif hs == "both" then return sign end
-        return wp == nil and sign or nil
+        if wp ~= nil then
+            -- nothing harvested beside it there: drivable ground still is a free side (the strip outside the
+            -- field on the first round, decided by the user 2026-12-07)
+            return ApproachStrategies.drivableSide(team, path, s, x, z, i)
+        end
+        return sign
     end
     local lateral = lateralOverride
             or (team.escortParams and team.escortParams.pipeLateral) or ChopperEscort.DEFAULTS.pipeLateral
@@ -337,6 +362,10 @@ local function besideStandingChopper(driver, nav, pose, team)
     local s0, speed, path = progress(team)
     local state = team and team:harvesterState()
     local sign = state and (state.pipeSide == "left" and 1 or state.pipeSide == "right" and -1 or nil)
+    if s0 ~= nil and path ~= nil and sign == nil then
+        local x, z, i = DrivePath.pointAt(path, s0)
+        sign = ApproachStrategies.drivableSide(team, path, s0, x, z, i)
+    end
     if s0 == nil or path == nil or sign == nil or speed >= 0.1 then
         return nil
     end

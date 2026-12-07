@@ -112,6 +112,20 @@ Steps:define("^no unloader on its way stood still for more than ([%d%.]+) second
             at and string.format(" (%s, %s, until %.0f s at %.0f, %.0f)", at.id, at.state, at.t, at.x, at.z) or ""))
 end)
 
+Steps:define("^no rig's trailer turned more than ([%d%.]+) degrees against its tractor$", function(world, deg)
+    local r = demo(world).m
+    local at = r.articulationAt
+    lu.assertTrue(math.deg(r.maxArticulation) <= tonumber(deg), string.format("%.0f degrees%s", math.deg(r.maxArticulation),
+            at and string.format(" (%s at %.0f s)", at.id, at.t) or ""))
+end)
+
+Steps:define("^no unloader reversed more than ([%d%.]+) m in one go$", function(world, m)
+    local r = demo(world).m
+    local at = r.reverseAt
+    lu.assertTrue(r.maxReverse <= tonumber(m), string.format("%.0f m%s", r.maxReverse,
+            at and string.format(" (%s at %.0f s)", at.id, at.t) or ""))
+end)
+
 Steps:define("^no two vehicles touched each other$", function(world)
     local r = demo(world)
     local n = r.loss.parts.collision / SimLoss.DEFAULTS.collisionPenalty

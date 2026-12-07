@@ -255,6 +255,41 @@ function TestHarvestTeam:testTheChopperWaitingTooLongForItsUnloaderSaysTheEscort
     lu.assertTrue(uc.stalled, "the driver plans a way instead")
 end
 
+function TestHarvestTeam:testWithATrailerThePipeFillsTheTrailerAndTheTractorDrivesAheadOfIt()
+    -- decided by the user (2026-12-07): trailers are simulated; the pipe fills the trailer, not the tractor
+    local rig = 7.5                                         -- hitch 1.5 m + drawbar 6 m behind the tractor's axle
+    local team = HarvestTeam.new(SimCourses.straight(200, 2, "right"), { driver = DRIVER, rigOffset = rig })
+    lu.assertAlmostEquals(team.escortParams.alongOffset, ChopperEscort.DEFAULTS.alongOffset + rig, 1e-9,
+            "its place: the trailer where the unloader was without one")
+    -- the tractor beside the chopper, its trailer behind it: within reach is where the trailer is
+    local tractor = pose(-7, 50 + ChopperEscort.DEFAULTS.alongOffset + rig, 3)
+    tractor.trailer = { x = -7, z = 50 + ChopperEscort.DEFAULTS.alongOffset, dirX = 0, dirZ = 1 }
+    lu.assertTrue(team:inPipeReach(pose(0, 50, 3), tractor))
+    -- without a trailer pose: rigOffset behind the tractor
+    tractor.trailer = nil
+    lu.assertTrue(team:inPipeReach(pose(0, 50, 3), tractor))
+    -- behind the chopper (the opening cut): the pipe reaches over the tractor to its trailer behind it
+    local behind = pose(0, 50 - 10, 3)
+    behind.trailer = { x = 0, z = 50 - 10 - rig, dirX = 0, dirZ = 1 }
+    lu.assertTrue(team:inPipeReach(pose(0, 50, 3), behind), "the trailer 17.5 m behind the chopper")
+    -- the tractor where the unloader without a trailer would be: its trailer is out of reach behind
+    lu.assertFalse(team:inPipeReach(pose(0, 50, 3), pose(-7, 50 + ChopperEscort.DEFAULTS.alongOffset - 1, 3)))
+end
+
+function TestHarvestTeam:testOnTheFirstRoundTheUnloaderDrivesBesideItOnTheStripOutsideTheField()
+    -- the user (2026-12-07, v66 at 7:20): on the outer round the unloader belongs beside the chopper on the strip
+    -- outside the field, not behind it; drivable ground beside the chopper is a free side, harvested or not
+    local course = openingCut(200)
+    local team = HarvestTeam.new(course, { driver = DRIVER, isAllowed = function() return false end,
+                                           isDrivable = function(x) return x < -1 end })
+    for i = 0, 20 do
+        team:update(0.1, pose(0, 50 + 0.3 * i, 3), pose(-7, 48 + 0.3 * i, 3))
+    end
+    local r = team:escortResult()
+    lu.assertEquals(r.mode, "beside", r.reason)
+    lu.assertEquals(r.side, "right", "toward the strip (-x)")
+end
+
 function TestHarvestTeam:testAtTheStartTheChopperOpensItsWayAloneSoThatAnUnloaderCanFollow()
     -- nothing is harvested yet: no unloader can get to it before it has cut the first metres
     local team = HarvestTeam.new(SimCourses.straight(200, 2, "right"), { driver = DRIVER })
@@ -708,9 +743,10 @@ function TestHarvestTeam:testAfterTheCornerTheChopperWaitsForItsUnloader()
     lu.assertTrue(corner().harvestedWithoutUnloader <= 2, string.format("%.1f m", corner().harvestedWithoutUnloader))
 end
 
-function TestHarvestTeam:testAfterTheCornerTheUnloaderFollowsBehindAgain()
+function TestHarvestTeam:testAfterTheCornerTheUnloaderIsBackAtThePipe()
+    -- on the first round beside it on the strip outside the field (the user, 2026-12-07), else behind it
     local r = corner()
-    lu.assertEquals(r.modeAfter, "behind")
+    lu.assertTrue(r.modeAfter == "beside" or r.modeAfter == "behind", tostring(r.modeAfter))
     lu.assertTrue(r.distanceAfter <= 20, string.format("%.1f m from the chopper", r.distanceAfter or -1))
 end
 

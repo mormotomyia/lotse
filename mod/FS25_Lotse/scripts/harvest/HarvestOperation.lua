@@ -329,6 +329,7 @@ function HarvestOperation:update(dt, input)
         local activePose, anyPose
         if d then
             anyPose = poseFrom(input.unloaders[activeId].pose)
+            anyPose.trailer = input.unloaders[activeId].trailer       -- the pipe fills the trailer
             if d:getState() == "following" or d:getState() == "escort" then
                 activePose = anyPose
             end
@@ -388,7 +389,12 @@ function HarvestOperation:inPositionFor(id, cid, input)
         return true
     end
     local c, u = input.choppers[cid], input.unloaders[id]
-    return c ~= nil and u ~= nil and team:inPipeReach(c.pose, u.pose)
+    if c == nil or u == nil then
+        return false
+    end
+    local p = poseFrom(u.pose)
+    p.trailer = u.trailer
+    return team:inPipeReach(c.pose, p)
 end
 
 --- the priority of unloader `id` in the room on the field (FieldTraffic.RANK; agreed: chopper > full to the silo >
@@ -435,6 +441,7 @@ function HarvestOperation:trafficVehicles(input, out)
             local v = { id = id, kind = "unloader", rank = self:trafficRank(id), pose = u.pose, cmd = out.unloaders[id] }
             local spot = d:waitingSpot()
             v.parked = d:getState() == "waiting" and spot ~= nil and spot.bay == true
+            v.trailerPose = u.trailer
             local leg = d.legs and d.legs[d.legIndex or 1]
             if leg and type(leg) == "table" then
                 v.onRoad = leg.kind == "road"

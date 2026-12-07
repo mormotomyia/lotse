@@ -63,6 +63,8 @@ HarvestTeam.DEFAULTS = {
     cornerPrepareDistance = 15,     -- m before the chopper's corner turn the unloader pulls out
     cornerPathClearance = 6,        -- m, pulling out keeps this far from the chopper's turn path
     -- where the pipe reaches the unloader, in the chopper's frame (m along, m sideways): beside or behind it
+    rigOffset = 0,              -- m from the tractor's rear axle back to its trailer's axle (0: no trailer); the pipe
+                                -- fills the trailer (decided by the user, 2026-12-07: trailers are simulated)
     pipeBesideAlong = { -9, 4 },
     escortGiveUp = 20,          -- s the chopper waits for its unloader before the escort counts as stalled (the
                                 -- driver then plans a way to the pipe)
@@ -118,6 +120,10 @@ function HarvestTeam.new(course, params)
     escort.pipeReachMinLateral = escort.pipeReachMinLateral or self.pipeBesideLateral[1]
     escort.pipeReachMaxLateral = escort.pipeReachMaxLateral or self.pipeBesideLateral[2]
     escort.unloaderTurningRadius = escort.unloaderTurningRadius or self.unloaderTurningRadius
+    if self.rigOffset > 0 then
+        -- with a trailer the pipe fills the trailer: the tractor drives rigOffset m further ahead
+        escort.alongOffset = (escort.alongOffset or ChopperEscort.DEFAULTS.alongOffset) + self.rigOffset
+    end
     self.escortParams = escort
     self.isAllowed = params.isAllowed
     self.isDrivable = params.isDrivable or params.isAllowed
@@ -643,7 +649,9 @@ function HarvestTeam:sideIsHarvested(state, sign)
         for _, along in ipairs(self.freeSideCheckAlong) do
             local x = state.x + lx * side + state.dirX * along
             local z = state.z + lz * side + state.dirZ * along
-            if not self.isAllowed(x, z) then
+            -- drivable ground is a free side, harvested or not: on the first round the strip outside the field
+            -- (the user, 2026-12-07: there the unloader belongs beside the chopper, not behind it)
+            if not (self.isDrivable or self.isAllowed)(x, z) then
                 return false
             end
         end
@@ -653,15 +661,24 @@ end
 
 --- can the pipe reach the unloader (beside the chopper on either side, or behind it in its lane)?
 function HarvestTeam:inPipeReach(harvesterPose, unloaderPose)
-    local dx, dz = unloaderPose.x - harvesterPose.x, unloaderPose.z - harvesterPose.z
+    -- with a trailer the pipe fills the trailer: where it is (else rigOffset m behind the tractor)
+    local p = unloaderPose.trailer
+    if p == nil and self.rigOffset > 0 then
+        local fx, fz = unloaderPose.dirX or 0, unloaderPose.dirZ or 1
+        p = { x = unloaderPose.x - fx * self.rigOffset, z = unloaderPose.z - fz * self.rigOffset }
+    end
+    p = p or unloaderPose
+    local dx, dz = p.x - harvesterPose.x, p.z - harvesterPose.z
     local along = dx * harvesterPose.dirX + dz * harvesterPose.dirZ
     local lateral = math.abs(dx * harvesterPose.dirZ - dz * harvesterPose.dirX)
     local a, l = self.pipeBesideAlong, self.pipeBesideLateral
     if along >= a[1] and along <= a[2] and lateral >= l[1] and lateral <= l[2] then
         return true
     end
+    -- behind it the pipe reaches over the tractor to its trailer (pipeBehindAlong is for the tractor)
     a = self.pipeBehindAlong
-    return along >= a[1] and along <= a[2] and lateral <= self.pipeBehindLateral
+    local shift = p ~= unloaderPose and self.rigOffset or 0
+    return along >= a[1] - shift and along <= a[2] - shift and lateral <= self.pipeBehindLateral
 end
 
 --- does the unloader need the chopper to move on to get to its place? Close behind it (needsRoomBehind m back,

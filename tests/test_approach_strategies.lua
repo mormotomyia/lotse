@@ -158,3 +158,25 @@ function TestApproachStrategies:testAtTheMeetingPointItWaitsForTheChopperAndThen
     lu.assertIs(d:update(c), escort)
     lu.assertEquals(d:getState(), "escort")
 end
+
+function TestApproachStrategies:testOnTheFirstRoundItComesBesideTheStandingChopperOnTheStrip()
+    -- the user (2026-12-07, v66 at 7:20): on the first round the unloader belongs beside the chopper on the strip
+    -- outside the field; measured (v70): with the chopper standing after its corner it planned to a place behind it,
+    -- off the strip, found no way and stood for 58 minutes
+    local course = SimCourses.straight(400, 2, "right")
+    for _, wp in ipairs(course.waypoints) do wp.harvestedSide = false end
+    local tm = HarvestTeam.new(course, { driver = { workingSpeed = 3, turnSpeed = 2 },
+                                         isAllowed = function() return false end,
+                                         isDrivable = function(x) return x < -1 end })
+    for z = 0, 80, 0.5 do
+        tm:update(0.05, pose(0, z, 3), pose(-7, z - 2, 3))
+    end
+    tm:update(0.05, pose(0, 80, 0), nil)                          -- it stands
+    local nav, d = fakeNav(), UnloaderDriver.new("B")
+    d:update({ pose = pose(-7, 40, 0), role = "active", team = tm, nav = nav, fill = 0, traffic = {},
+               waitingSpot = function() return nil end })
+    local g = d.legs and d.legs.goal
+    lu.assertNotNil(g, "a place to go to")
+    lu.assertTrue(g.x < -5, string.format("beside it on the strip: x %.1f", g.x))
+    lu.assertTrue(math.abs(g.z - 80) < 10, string.format("level with it: z %.1f", g.z))
+end

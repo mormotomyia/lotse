@@ -26,6 +26,16 @@ function TestSimBodies:testAnUnloaderIsItsTractorAndItsWagonOnItsTrack()
     lu.assertTrue(SimLoss.overlap(b[2], { x = -7, z = 0, yaw = 0, front = 0.5, rear = 0.5, width = 1 }))
 end
 
+function TestSimBodies:testARigIsItsTractorAndItsTrailerWhereTheTrailerIs()
+    -- decided by the user (2026-12-07): trailers are simulated; the wagon is where the trailer physics puts it
+    local boxes = SimBodies.rig({ x = 0, z = 0, yaw = 0 }, { x = -3, z = -7, yaw = math.rad(30) })
+    lu.assertEquals(#boxes, 2)
+    lu.assertTrue(SimLoss.overlap(boxes[2], { x = -3, z = -7, yaw = 0, front = 0.5, rear = 0.5, width = 1 }),
+            "the wagon round the trailer's axle")
+    lu.assertFalse(SimLoss.overlap(boxes[2], { x = 0, z = -7, yaw = 0, front = 0.5, rear = 0.5, width = 1 }),
+            "not straight behind the tractor")
+end
+
 function TestSimBodies:testAChopperIsItsBodyAndItsHeader()
     local boxes = SimBodies.chopper({ x = 0, z = 0, yaw = 0 })
     -- the header 7.5 m wide in front

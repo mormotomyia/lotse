@@ -57,6 +57,9 @@ UnloaderNavigator.DEFAULTS = {
     escapeRadius = 20,          -- m, an unloader standing in crop may leave it this far through the crop
     startClearance = 2.5,       -- m kept between where it stands and a shrunk obstacle (its half width + margin)
     reverseSpeed = 1.5,         -- m/s backing up (reverseTo)
+    trailer = false,            -- it pulls a trailer: it backs up only straight (turnManeuvers)
+    trailerMaxReverse = 15,     -- m it backs up at most to turn round with a trailer ...
+    trailerReverseStep = 5,     -- ... tried in these steps
     maxTripOptions = 3,         -- tripTo tries only the fastest of its ways (across the field, over the road)
     -- turning round (decided by the user: never a round of the field only to change direction)
     turnSpeed = 1.0,            -- m/s while turning round (on the road it crosses the lanes, never drives along them)
@@ -578,12 +581,20 @@ end
 function UnloaderNavigator:turnManeuvers(pose, towards)
     local R, rad = self.turningRadius, math.rad
     local defs = {}
-    for _, s in ipairs({ 1, -1 }) do
-        for _, a in ipairs({ { 90, 90 }, { 60, 60 }, { 45, 90 }, { 90, 45 }, { 60, 120 }, { 120, 60 } }) do
-            table.insert(defs, { { 1, s / R, rad(a[1]) }, { -1, -s / R, rad(a[2]) } })
+    if self.trailer then
+        -- with a trailer it backs up only straight (on an arc the trailer jackknifes, measured v68), at most
+        -- trailerMaxReverse m: the way on from there turns forwards
+        for d = self.trailerReverseStep, self.trailerMaxReverse + 1e-9, self.trailerReverseStep do
+            table.insert(defs, { { -1, 0, d } })
         end
-        for _, a in ipairs({ 90, 135, 180 }) do
-            table.insert(defs, { { -1, s / R, rad(a) } })
+    else
+        for _, s in ipairs({ 1, -1 }) do
+            for _, a in ipairs({ { 90, 90 }, { 60, 60 }, { 45, 90 }, { 90, 45 }, { 60, 120 }, { 120, 60 } }) do
+                table.insert(defs, { { 1, s / R, rad(a[1]) }, { -1, -s / R, rad(a[2]) } })
+            end
+            for _, a in ipairs({ 90, 135, 180 }) do
+                table.insert(defs, { { -1, s / R, rad(a) } })
+            end
         end
     end
     local drivable = self:drivable()
@@ -595,8 +606,10 @@ function UnloaderNavigator:turnManeuvers(pose, towards)
         local path, ok, step = { { x = x, z = z, yaw = yaw, forward = def[1][1] > 0, maxSpeed = self.turnSpeed } }, true, 0.25
         for _, seg in ipairs(def) do
             local dir, curvature, angle = seg[1], seg[2], seg[3]
-            local n = math.ceil(angle / math.abs(curvature) / step)
-            local ds = angle / math.abs(curvature) / n
+            -- a straight segment: `angle` is its length
+            local length = curvature == 0 and angle or angle / math.abs(curvature)
+            local n = math.ceil(length / step)
+            local ds = length / n
             for _ = 1, n do
                 x, z = x + dir * math.sin(yaw) * ds, z + dir * math.cos(yaw) * ds
                 yaw = yaw + dir * curvature * ds

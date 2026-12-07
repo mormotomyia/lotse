@@ -99,6 +99,23 @@ function TestUnloaderNavigator:testItCanAlwaysLeaveWhereItStandsAnObstacleTooClo
     end
 end
 
+function TestUnloaderNavigator:testWithATrailerItTurnsRoundOnlyBackingUpStraight()
+    -- decided by the user (2026-12-07): trailers are simulated; measured (v68): the turn round backed up on an arc,
+    -- the trailer jackknifed within 5 s and the rig never moved again
+    local n = nav()
+    n.trailer = true
+    local list = n:turnManeuvers({ x = 100, z = 100, yaw = 0 })
+    lu.assertTrue(#list > 0)
+    for _, m in ipairs(list) do
+        local path = m.leg.path
+        for _, p in ipairs(path) do
+            lu.assertFalse(p.forward ~= false, "backing up only")
+            lu.assertAlmostEquals(p.yaw, 0, 1e-9, "straight")
+        end
+        lu.assertTrue(path.length <= UnloaderNavigator.DEFAULTS.trailerMaxReverse + 1e-6)
+    end
+end
+
 function TestUnloaderNavigator:testItIgnoresItsOwnEntryInTheObstacles()
     local n = nav()
     n:setObstacles({ { x = 100, z = 100, r = 3.5, id = "A" } }, "A")

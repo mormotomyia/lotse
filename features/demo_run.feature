@@ -53,6 +53,15 @@ Feature: The demo run keeps every agreed rule
   Scenario: Unloaders on their way do not stand around
     Then no unloader on its way stood still for more than 20 seconds in a row
 
+  # Decided by the user (2026-12-07): every unloader pulls a trailer (tests/sim/Trailer.lua); the pipe fills the
+  # trailer. Reversing a trailer is hard: it is allowed, at most 10 km/h, only as much as necessary.
+  Scenario: No rig jackknifes
+    Then no rig's trailer turned more than 60 degrees against its tractor
+
+  @proposal
+  Scenario: Unloaders reverse only a little
+    Then no unloader reversed more than 15 m in one go
+
   Scenario: No two vehicles touch
     Then no two vehicles touched each other
 

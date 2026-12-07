@@ -56,7 +56,8 @@ FieldTraffic.DEFAULTS = {
     corridor = 60,              -- m of the other one's way the one that makes way gets clear of
     maxEscape = 80,             -- m the move out of the way may be long
     escapeSpeed = 1.5,          -- m/s on that move
-    escapeStuck = 3,            -- s it may stand on its way out of the way before it gives up
+    escapeStuck = 3,
+    trailerMaxReverse = 15,     -- m one with a trailer backs up at most, only straight            -- s it may stand on its way out of the way before it gives up
     escapeMargin = 1.5,         -- m it moves beyond the gap out of the other one's way (it stops a little short)
     holdMax = 60,               -- s it waits out of the way at most
     noWayRetry = 10,            -- s before it is asked again after it found no way out
@@ -64,7 +65,8 @@ FieldTraffic.DEFAULTS = {
     trailLength = 120,          -- m of its own track remembered (its wagon follows it, it may back along it)
     trailStep = 1,              -- m between the points of the track
     -- outlines (m): the unloader's tractor and its wagon (the middle of the wagon wagonBack behind on its track)
-    unloader = { front = 4, rear = 2, half = 1.5, wagonBack = 7, wagonFront = 5, wagonRear = 5 },
+    unloader = { front = 4, rear = 2, half = 1.5, wagonBack = 7, wagonFront = 5, wagonRear = 5,
+                 trailerFront = 4.5, trailerRear = 5.5 },  -- the wagon round the trailer's axle, when its pose is known
     -- the chopper's body and its header (header from headerRear to headerFront ahead of its pose)
     chopper = { front = 5, rear = 4, half = 1.65, headerFront = 6.2, headerRear = -5, headerHalf = 3.75 },
 }
@@ -250,6 +252,13 @@ function FieldTraffic:body(v)
     local fx, fz = dirOf(p)
     if v.kind == "chopper" then
         return self:chopperOutline(v, p.x, p.z, fx, fz)
+    end
+    local t = v.trailerPose
+    if t then
+        -- the trailer where the game (or the sim's physics) says it is
+        local u = self.unloader
+        local tfx, tfz = dirOf(t)
+        return { box(p.x, p.z, fx, fz, u.front, u.rear, u.half), box(t.x, t.z, tfx, tfz, u.trailerFront, u.trailerRear, u.half) }
     end
     local wx, wz, wfx, wfz = self:trackBack(v.id, p.x, p.z, self.unloader.wagonBack)
     return self:outlineAt("unloader", p.x, p.z, fx, fz, wx, wz, wfx, wfz)
@@ -757,9 +766,10 @@ function FieldTraffic:makeWay(victim, ben, list, out)
     local fx, fz = dirOf(p)
     local u = self.unloader
 
-    -- back along its own track
+    -- back along its own track (with a trailer only straight backing, see below: on a bend it jackknifes)
     local t = self.trails[victim.id]
-    if t and #t >= 2 then
+    local trailer = victim.trailerPose ~= nil
+    if t and #t >= 2 and not trailer then
         local path = { { x = p.x, z = p.z, forward = false } }
         local px, pz, s = p.x, p.z, 0
         for i = #t, 1, -1 do
@@ -802,7 +812,10 @@ function FieldTraffic:makeWay(victim, ben, list, out)
     end
     for _, sign in ipairs({ 1, -1 }) do
         local path = { { x = p.x, z = p.z, forward = sign > 0 } }
-        for d = 1, self.maxEscape do
+        -- with a trailer it backs up at most trailerMaxReverse m (decided by the user, 2026-12-07: only as much as
+        -- necessary)
+        local limit = (sign < 0 and trailer) and self.trailerMaxReverse or self.maxEscape
+        for d = 1, limit do
             if best and d >= best.length then break end
             local x, z = p.x + fx * d * sign, p.z + fz * d * sign
             local lead = sign > 0 and { box(x, z, fx, fz, u.front, u.rear, u.half) }

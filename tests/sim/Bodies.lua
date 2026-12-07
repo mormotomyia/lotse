@@ -53,6 +53,13 @@ function SimBodies.unloader(pose, track)
     return boxes
 end
 
+--- tractor at its pose, the wagon round the trailer's axle (SimTrailer:getPose()): physics of the trailer
+SimBodies.TRAILER_WAGON = { front = 4.5, rear = 5.5, width = 3 }
+function SimBodies.rig(pose, trailerPose)
+    return { box(pose.x, pose.z, pose.yaw, SimBodies.TRACTOR),
+             box(trailerPose.x, trailerPose.z, trailerPose.yaw, SimBodies.TRAILER_WAGON) }
+end
+
 function SimBodies.chopper(pose)
     return { box(pose.x, pose.z, pose.yaw, SimBodies.BODY), box(pose.x, pose.z, pose.yaw, SimBodies.HEADER) }
 end
