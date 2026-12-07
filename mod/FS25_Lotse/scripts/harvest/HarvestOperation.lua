@@ -362,6 +362,9 @@ function HarvestOperation:update(dt, input)
             pose = poseFrom(u.pose), fill = u.fill, role = role.role, team = team, nav = nav, traffic = traffic,
             activePose = activeId and activeId ~= id and input.unloaders[activeId].pose or nil,
             escortCommand = team and team.escortCommand, dt = dt, passages = self.passages, centralTraffic = true,
+            -- the next one: when the one at the pipe is full (its handover point, decided by the user 2026-12-07)
+            handoverIn = role.role ~= "active" and role.chopperId and plan.choppers[role.chopperId]
+                    and plan.choppers[role.chopperId].secondsToReserve or nil,
             waitingSpot = function(driver) return self:waitingSpotFor(driver, choppers, unloaders) end,
         })
     end
@@ -430,6 +433,8 @@ function HarvestOperation:trafficVehicles(input, out)
         local u, d = input.unloaders[id], self.drivers[id]
         if u then
             local v = { id = id, kind = "unloader", rank = self:trafficRank(id), pose = u.pose, cmd = out.unloaders[id] }
+            local spot = d:waitingSpot()
+            v.parked = d:getState() == "waiting" and spot ~= nil and spot.bay == true
             local leg = d.legs and d.legs[d.legIndex or 1]
             if leg and type(leg) == "table" then
                 v.onRoad = leg.kind == "road"

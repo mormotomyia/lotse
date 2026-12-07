@@ -421,6 +421,20 @@ function TestHarvestOperation:testAFinishedChopperHasItsHeaderFolded()
     lu.assertFalse(byId.H2.headerFolded == true)
 end
 
+function TestHarvestOperation:testAnUnloaderInItsBayIsParked()
+    local op = newOperation()
+    op.plan = { choppers = {}, unloaders = {} }
+    local input = { choppers = { at(50, 50), at(250, 120) }, unloaders = { A = at(150, -20), B = at(150, -40), C = at(160, -20) } }
+    local out = { choppers = { STAND, STAND }, unloaders = { A = STAND, B = STAND, C = STAND } }
+    local a = op:getDriver("A")
+    a.state, a.spot = "waiting", { x = 150, z = -20, bay = true }
+    op:getDriver("B").state, op:getDriver("B").spot = "waiting", { x = 150, z = -40 }
+    local byId = {}
+    for _, v in ipairs(op:trafficVehicles(input, out)) do byId[v.id] = v end
+    lu.assertTrue(byId.A.parked)
+    lu.assertFalse(byId.B.parked == true, "at a waiting spot, not in a bay")
+end
+
 function TestHarvestOperation:testOneThatMadeWayPlansAgain()
     local op = newOperation()
     local d = op:getDriver("A")

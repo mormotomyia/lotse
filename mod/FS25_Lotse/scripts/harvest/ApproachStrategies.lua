@@ -226,7 +226,8 @@ end
 
 -- meetAhead -------------------------------------------------------------------------------------------------------
 
-ApproachStrategies.meetAhead = { name = "meetAhead", follow = trackFollow, facesAlong = trackFaces }
+ApproachStrategies.meetAhead = { name = "meetAhead", follow = trackFollow, facesAlong = trackFaces,
+                                  waitsAhead = true }   -- the next one waits ahead, it never follows behind
 
 --- a meeting point is stale once the chopper has passed it (it would wait for nothing); else as behindChopper
 function ApproachStrategies.meetAhead.stale(driver, team, goal, activePose, forThePipe)
@@ -237,28 +238,131 @@ function ApproachStrategies.meetAhead.stale(driver, team, goal, activePose, forT
     return ApproachStrategies.behindChopper.stale(driver, team, goal, activePose, forThePipe)
 end
 
---- the meeting points ahead on the chopper's course before its next turn: beside the pipe (the side it announces)
-function ApproachStrategies.meetPoints(driver, team)
+--- the turns of the path from s0 on: { startS, endS, kind }
+local function turnsAhead(path, s0)
+    local list = {}
+    for _, t in ipairs(path.turns or {}) do
+        local a = t.startIndex and path.points[t.startIndex]
+        local b = t.endIndex and path.points[t.endIndex]
+        if a and (b == nil or b.s >= s0) then
+            table.insert(list, { startS = a.s, endS = b and b.s or a.s, kind = t.kind })
+        end
+    end
+    table.sort(list, function(x, y) return x.startS < y.startS end)
+    return list
+end
+
+--- the meeting points ahead on the chopper's course, beside the pipe: not in a turn and not within meetTurnMargin of
+--- one; on to the rows after its next turns (measured, v60: before a turn close ahead there were none, and the
+--- unloader drove to where the chopper had been). The side is the harvested side the course plans there (the pipe
+--- side: after a row change it is on the other hand); where the course plans none there is no meeting point.
+function ApproachStrategies.meetPoints(driver, team, lateralOverride, ahead)
     local s0, speed, path = progress(team)
     local state = team and team:harvesterState()
     local sign = state and (state.pipeSide == "left" and 1 or state.pipeSide == "right" and -1 or nil)
-    if s0 == nil or path == nil or sign == nil or speed < 0.1 then
+    -- the handover point (ahead given) also while the chopper stands or turns just now
+    if s0 == nil or path == nil or (speed < 0.1 and ahead == nil) then
         return {}, s0, speed
     end
-    local _, _, i = DrivePath.pointAt(path, s0)
-    local turnS = DrivePath.nextTurnStartS(path, i) or path.length
-    local lateral = (team.escortParams and team.escortParams.pipeLateral) or ChopperEscort.DEFAULTS.pipeLateral
+    sign = sign or 1
+    local course = team.driver and team.driver.course
+    local function sideAt(s)
+        local _, _, i = DrivePath.pointAt(path, s)
+        local ci = path.points[i] and path.points[i].courseIndex
+        local wp = course and ci and course.waypoints[ci]
+        local hs = wp and wp.harvestedSide
+        if hs == "left" then return 1 elseif hs == "right" then return -1 elseif hs == "both" then return sign end
+        return wp == nil and sign or nil
+    end
+    local lateral = lateralOverride
+            or (team.escortParams and team.escortParams.pipeLateral) or ChopperEscort.DEFAULTS.pipeLateral
+    local turns = turnsAhead(path, s0)
+    local margin = driver.meetTurnMargin
     local list = {}
-    for _, p in ipairs(coursePoints(driver, path, s0 + driver.entryStep,
-            math.min(s0 + driver.entryAhead, turnS - driver.meetTurnMargin))) do
-        local dx, dz = math.sin(p.yaw), math.cos(p.yaw)
-        table.insert(list, { x = p.x + dz * lateral * sign, z = p.z - dx * lateral * sign, yaw = p.yaw, s = p.s,
-                             meet = true })
+    for _, p in ipairs(coursePoints(driver, path, s0 + driver.entryStep, s0 + (ahead or driver.entryAhead))) do
+        local near = false
+        for _, t in ipairs(turns) do
+            if p.s >= t.startS - margin and p.s <= t.endS + margin then
+                near = true
+            end
+        end
+        local side = not near and sideAt(p.s)
+        if side then
+            local dx, dz = math.sin(p.yaw), math.cos(p.yaw)
+            table.insert(list, { x = p.x + dz * lateral * side, z = p.z - dx * lateral * side, yaw = p.yaw, s = p.s,
+                                 meet = true })
+        end
     end
     return list, s0, speed
 end
 
+--- the handover point of the next unloader (decided by the user, 2026-12-07): where the chopper will be when the
+--- unloader at its pipe is full (driver.handoverIn s from now), beside its way on the harvested side, handoverLateral
+--- m out (else handoverLateralMin: the harvested side may be narrower), so the unloader at the pipe passes it; the
+--- first such point it reaches meetLead m before the chopper. nil: none.
+local function planToHandover(driver, nav, pose, team)
+    local h = driver.handoverIn
+    local s0, speed = progress(team)
+    if h == nil or h == math.huge or s0 == nil then
+        return nil
+    end
+    -- standing, turning or reversing just now: on its way it drives at its working speed (measured, v65: in a corner
+    -- the next one got no handover point and went to where the chopper was)
+    local working = team.driver and team.driver.p and team.driver.p.workingSpeed or 3
+    speed = math.max(speed, working)
+    h = math.max(0, h)
+    local sh = s0 + speed * h
+    local ahead = speed * h + 2 * driver.meetTurnMargin + driver.entryAhead / 4
+    local valid = {}
+    for rank, lateral in ipairs({ driver.handoverLateral, driver.handoverLateralMin }) do
+        for _, e in ipairs(ApproachStrategies.meetPoints(driver, team, lateral, ahead)) do
+            e.eta = nav:eta(pose, e)
+            if e.s >= sh and s0 + speed * e.eta + driver.meetLead <= e.s then
+                e.handover, e.rank = true, rank
+                table.insert(valid, e)
+            end
+        end
+    end
+    -- the nearest to the handover first, the one further out first at the same place
+    table.sort(valid, function(a, b)
+        if math.abs(a.s - b.s) > 1e-6 then return a.s < b.s end
+        return a.rank < b.rank
+    end)
+    local legs = planToEntries(driver, nav, pose, valid, false)
+    return legs
+end
+
+--- the place beside the pipe of a chopper that stands (it waits for its unloader): the unloader comes there
+local function besideStandingChopper(driver, nav, pose, team)
+    local s0, speed, path = progress(team)
+    local state = team and team:harvesterState()
+    local sign = state and (state.pipeSide == "left" and 1 or state.pipeSide == "right" and -1 or nil)
+    if s0 == nil or path == nil or sign == nil or speed >= 0.1 then
+        return nil
+    end
+    local along = (team.escortParams and team.escortParams.alongOffset) or ChopperEscort.DEFAULTS.alongOffset
+    local lateral = (team.escortParams and team.escortParams.pipeLateral) or ChopperEscort.DEFAULTS.pipeLateral
+    local x, z, i = DrivePath.pointAt(path, s0 + along)
+    local nx, nz = DrivePath.pointAt(path, s0 + along + 1, i)
+    local yaw = math.atan2(nx - x, nz - z)
+    local dx, dz = math.sin(yaw), math.cos(yaw)
+    local e = { x = x + dz * lateral * sign, z = z - dx * lateral * sign, yaw = yaw }
+    return planToEntries(driver, nav, pose, { e }, true)
+end
+
 function ApproachStrategies.meetAhead.plan(driver, nav, pose, team, activePose, forThePipe)
+    if not forThePipe and team then
+        local legs = planToHandover(driver, nav, pose, team)
+        if legs then
+            return legs, true
+        end
+    end
+    if forThePipe and team then
+        local legs = besideStandingChopper(driver, nav, pose, team)
+        if legs then
+            return legs, true
+        end
+    end
     if forThePipe and team then
         local points, s0, speed = ApproachStrategies.meetPoints(driver, team)
         local valid = {}

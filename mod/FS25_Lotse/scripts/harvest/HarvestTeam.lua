@@ -64,6 +64,8 @@ HarvestTeam.DEFAULTS = {
     cornerPathClearance = 6,        -- m, pulling out keeps this far from the chopper's turn path
     -- where the pipe reaches the unloader, in the chopper's frame (m along, m sideways): beside or behind it
     pipeBesideAlong = { -9, 4 },
+    escortGiveUp = 20,          -- s the chopper waits for its unloader before the escort counts as stalled (the
+                                -- driver then plans a way to the pipe)
     pipeBesideLateral = { 4, 12.5 },
     pipeBehindAlong = { -17, -7 },
     pipeBehindLateral = 3.5,
@@ -523,8 +525,14 @@ function HarvestTeam:update(dt, harvesterPose, unloaderPose, activePose)
     end
     -- the chopper waits for it and the escort does not move it: it cannot get to its place by itself (the driver
     -- plans a way there after a while)
-    if not self.atPipe and (harvesterCmd.allowedToDrive == false or (harvesterCmd.speed or 0) <= 0)
-            and (unloaderCmd.speed or 0) < 0.1 then
+    local stands = harvesterCmd.allowedToDrive == false or (harvesterCmd.speed or 0) <= 0
+    if not self.atPipe and stands then
+        self.pipeWait = (self.pipeWait or 0) + dt
+    else
+        self.pipeWait = 0
+    end
+    -- also when the escort keeps it moving without bringing it there (measured, v62: back and forth for 50 min)
+    if not self.atPipe and stands and ((unloaderCmd.speed or 0) < 0.1 or self.pipeWait >= self.escortGiveUp) then
         unloaderCmd.stalled = true
     end
     return harvesterCmd, unloaderCmd

@@ -244,11 +244,14 @@ function LogisticsSim.run(opts)
         waitingNotInBay = 0, waitingNotInBayAt = nil,   -- s waiting (not called) anywhere but in its bay
         parkedField = 0, parkedJunction = 0,            -- s parked in a bay on the field / at the junction
         maxTrafficWait = 0, trafficWaitAt = nil,        -- s the longest one stood for another (FieldTraffic)
+        backToRoad = 0, backToRoadAt = nil,             -- called unloaders back onto the road from the field/strip
+        maxIdle = 0, idleAt = nil,                      -- s the longest an unloader on its way stood still
         maxPipeStand = 0, pipeStandAt = nil,            -- s the longest a chopper stood with its unloader at the pipe
     }
     local pipeStand = {}
     for _, id in ipairs(ids) do m.cropTime[id] = 0 end
     local stand, prevState, calledAt, siloWait, gapRun = {}, {}, {}, {}, {}
+    local wasOff, wasCalled, idle = {}, {}, {}      -- back onto the road while called; standing on its way
     -- the start places are only set up for the example (decided by the user): standing there until it first drives
     -- off is no standing on the road
     local startAt, moved = {}, {}
@@ -896,6 +899,26 @@ function LogisticsSim.run(opts)
             loss:span("crop", id, id, fCrop, t, dt, x, z)
             loss:span("wrongWay", id, id, fWrong, t, dt, x, z)
             loss:span("road", id, id, fRoad, t, dt, x, z)
+            -- called and from the field back onto the road (its target went stale; the strip is a lane of its own
+            -- the way to the road and along the field uses)
+            local called = state == "approaching" or state == "following" or state == "meeting"
+            local offRoad = out == 0
+            if out > 0 and out <= o.strip then offRoad = wasOff[id] end
+            if called and wasCalled[id] and wasOff[id] and not offRoad then
+                m.backToRoad = m.backToRoad + 1
+                m.backToRoadAt = m.backToRoadAt or { t = t, id = id, x = x, z = z }
+            end
+            wasOff[id], wasCalled[id] = offRoad, called
+            -- standing still on its way (to its chopper, to the silo, to its bay), not in the queue at the silo
+            if (state == "approaching" or state == "toSilo" or state == "toWaiting") and speed < 0.1 and not nearSilo
+                    and (x - startAt[id].x) ^ 2 + (z - startAt[id].z) ^ 2 > 4 then
+                idle[id] = (idle[id] or 0) + dt
+                if idle[id] > m.maxIdle then
+                    m.maxIdle, m.idleAt = idle[id], { t = t, id = id, x = x, z = z, state = state }
+                end
+            else
+                idle[id] = 0
+            end
             -- roles: called -> at the chopper; left the chopper only full
             local prev = prevState[id]
             if prev ~= state then

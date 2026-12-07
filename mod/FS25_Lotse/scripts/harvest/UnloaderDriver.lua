@@ -80,8 +80,13 @@ UnloaderDriver.DEFAULTS = {
                                 -- far ahead of it), facing its way; else it follows the track first
     makeRoomBack = 25,          -- m behind its standing chopper on its track it makes room for another unloader
     pipeApproachBacks = { 12, 20, 30, 45 },     -- m back on the chopper's track the unloader for the pipe drives to
-    approach = "behindChopper", -- ApproachStrategies: where it drives to reach its chopper and how it follows it
-                                -- (measured best of them: loss 0.74M against 1.79M for trailEntry, 2026-12-05)
+    approach = "meetAhead",     -- ApproachStrategies: where it drives to reach its chopper and how it follows it
+                                -- (decided by the user, 2026-12-07: where the chopper will be, the next one at
+                                -- the handover point ahead of the chopper)
+    handoverLateral = 14,       -- m beside the chopper's way the next one waits at the handover point (the one at
+    handoverLateralMin = 11,    -- the pipe drives 7 m out), else this far if the harvested side is narrower
+    meetStall = 5,              -- s: at its meeting point, called to the pipe, its chopper stands short of it: it
+                                -- comes to the chopper
     replanCheck = 1,            -- s: on its way to its chopper it checks this often whether its target went stale
     replanStale = 40,           -- m (behindChopper: the place behind the chopper moved this far from its target)
     replanMinLeft = 30,         -- m: closer to its target it does not plan anew any more
@@ -216,7 +221,7 @@ function UnloaderDriver:isInPositionFor(team)
     if self.state == "escort" then
         return true
     end
-    return self.state == "following" and self.inPlace == true
+    return (self.state == "following" or self.state == "meeting") and self.inPlace == true
 end
 
 --- the waiting spot it drives to or stands at, nil if none
@@ -364,7 +369,7 @@ function UnloaderDriver:fromBay(pose, fn)
     for _, leg in ipairs(legs) do
         table.insert(all, leg)
     end
-    all.roundsTheField, all.detour = legs.roundsTheField, legs.detour
+    all.roundsTheField, all.detour, all.goal = legs.roundsTheField, legs.detour, legs.goal
     return all, extra
 end
 
@@ -751,6 +756,7 @@ function UnloaderDriver:update(c)
         self.lastBay = self.spot                -- parked: it leaves on the car park's way out (fromBay)
     end
     self.centralTraffic = c.centralTraffic
+    self.handoverIn = c.handoverIn
     local cmd = self:updateState(c)
     if self.passages and not self.centralTraffic and (self.state == "escort" or self.state == "following") then
         cmd = self:keepOutOfOncoming(c.pose, cmd)
@@ -863,10 +869,30 @@ function UnloaderDriver:updateState(c)
             self.state, self.legs = "approaching", nil
             self.why = "its place is behind it: plans a way there instead of turning round blindly"
         end
+        local chopperStands = team ~= nil and team.harvesterPose ~= nil
+                and math.abs(team.harvesterPose.speed or 0) < 0.1
+        if self.state == "meeting" and role == "active" and chopperStands then
+            self.meetStalled = (self.meetStalled or 0) + self.dtNow
+        else
+            self.meetStalled = 0
+        end
         if self.state == "meeting" then
-            if role ~= "active" or team == nil then
+            if team == nil or (role ~= "active" and not (self.meetGoal and self.meetGoal.handover)) then
                 self.state, self.legs, self.meetGoal = "approaching", nil, nil
                 self.why = "no longer called to the pipe: leaves its meeting point"
+            elseif role ~= "active" then
+                -- the next one at its handover point (decided by the user): it waits until it is called to the pipe
+                if self.approach.stale(self, team, self.meetGoal, c.activePose, false) then
+                    self.state, self.legs, self.meetGoal = "approaching", nil, nil
+                    self.why = "its chopper passed its handover point: plans a new one"
+                else
+                    self.inPlace = true
+                    return STOP
+                end
+            elseif not (self:behindChopper(team, pose) and self:nearChopper(team, pose))
+                    and self.meetStalled >= self.meetStall then
+                self.state, self.legs, self.meetGoal, self.meetStalled = "approaching", nil, nil, 0
+                self.why = "its chopper stands short of its meeting point: comes to it"
             elseif self:behindChopper(team, pose) and self:nearChopper(team, pose) then
                 self.state, self.legs, self.meetGoal = "escort", nil, nil
                 self.why = "its chopper came level with its meeting point: takes over at the pipe"
@@ -892,7 +918,8 @@ function UnloaderDriver:updateState(c)
             -- on the chopper's track: keep the place behind it
             -- on the track (for the next one: and the track is long enough for its place)
             -- (not while it drives the way it planned because the escort could not bring it there)
-            local cmd = not self.stallPlan and team and (role == "active" or team:standbyTarget(c.activePose))
+            local cmd = not self.stallPlan and not (self.approach.waitsAhead and role ~= "active")
+                    and team and (role == "active" or team:standbyTarget(c.activePose))
                     and (self.state == "following" or self.approach.facesAlong(self, team, pose))
                     and self.approach.follow(self, team, pose, c.activePose)
             if cmd then
@@ -943,7 +970,7 @@ function UnloaderDriver:updateState(c)
         self:checkPlan(c, pose, team, nav, role)
         local goal = self.legs and self.legs.goal
         local cmd, done = self:driveTrip(pose, c.traffic)
-        if done and goal and goal.meet and role == "active" and not self.toSpot then
+        if done and goal and goal.meet and (role == "active" or goal.handover) and not self.toSpot then
             self.state, self.legs, self.meetGoal, self.inPlace = "meeting", nil, goal, true
             self.why = "at its meeting point: waits for its chopper to come level"
             return STOP

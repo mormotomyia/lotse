@@ -121,6 +121,24 @@ function TestApproachStrategies:testMeetAheadWaitsBesideTheCourseWhereTheChopper
     lu.assertTrue(nav.asked[#nav.asked].goal.meet ~= false)
 end
 
+function TestApproachStrategies:testCloseBeforeItsTurnTheMeetingPointIsAfterTheTurn()
+    -- measured (v60): called 50 m before the chopper's corner, it found no meeting point before the turn, drove to a
+    -- place behind where the chopper was, the chopper came towards it after its turn, it drove past it to that place
+    -- and back over the road (decided by the user, 2026-12-07: never to a place the chopper has left)
+    local nav, d = fakeNav(), UnloaderDriver.new("B", { approach = "meetAhead" })
+    local tm = HarvestTeam.new(SimCourses.twoRows(200, 7.5, "right"), { driver = { workingSpeed = 3, turnSpeed = 2 } })
+    for z = 0, 185, 0.5 do
+        tm:update(0.05, pose(0, z, 3), pose(-7, z - 2, 3))
+    end
+    d:update({ pose = pose(-20, 100, 0), role = "active", team = tm, nav = nav, fill = 0, traffic = {},
+               waitingSpot = function() return nil end })
+    local g = d.legs.goal
+    lu.assertTrue(g.meet == true, "a meeting point")
+    lu.assertTrue(g.z < 200 - UnloaderDriver.DEFAULTS.meetTurnMargin, "on the next row after the turn: z " .. g.z)
+    -- on the next row (back along -z at x = -7.5) the pipe is on the other hand: toward the harvested row 1
+    lu.assertAlmostEquals(g.x, -7.5 + ChopperEscort.DEFAULTS.pipeLateral, 0.6)
+end
+
 function TestApproachStrategies:testAtTheMeetingPointItWaitsForTheChopperAndThenTakesOver()
     local nav, d, tm = fakeNav(), UnloaderDriver.new("B", { approach = "meetAhead" }), team(80)
     local escort = { localX = 0, localZ = 5, speed = 3, moveForwards = true, allowedToDrive = true }

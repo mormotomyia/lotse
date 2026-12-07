@@ -44,7 +44,8 @@ FieldTraffic.__index = FieldTraffic
 FieldTraffic.RANK = { chopper = 5, toSilo = 4, pipe = 3, called = 2, park = 1 }
 
 FieldTraffic.DEFAULTS = {
-    gap = 1.0,                  -- m between two outlines, never less
+    gap = 1.0,                  -- m between two outlines, never less ...
+    parkGap = 0.3,              -- ... except beside one parked in its bay (the bays are 4.5 m apart, 1.5 m between)
     deceleration = 2.0,         -- m/s^2 a vehicle is assumed to brake with (it can brake harder)
     lookExtra = 1.0,            -- m of room ahead beyond its stopping distance
     step = 1.0,                 -- m between the poses of a sweep
@@ -55,6 +56,7 @@ FieldTraffic.DEFAULTS = {
     corridor = 60,              -- m of the other one's way the one that makes way gets clear of
     maxEscape = 80,             -- m the move out of the way may be long
     escapeSpeed = 1.5,          -- m/s on that move
+    escapeStuck = 3,            -- s it may stand on its way out of the way before it gives up
     escapeMargin = 1.5,         -- m it moves beyond the gap out of the other one's way (it stops a little short)
     holdMax = 60,               -- s it waits out of the way at most
     noWayRetry = 10,            -- s before it is asked again after it found no way out
@@ -281,10 +283,11 @@ local function alongPath(v, length, step)
                 table.insert(out, { x = px + tx * f, z = pz + tz * f, fx = fx, fz = fz, d = nextD, back = not forward })
                 nextD = nextD + step
             end
-            if nextD > length + 1e-9 then
+            if nextD > length + 1e-9 and s + len >= length - 1e-9 then
+                -- its stopping room ends on this segment (between two samples): a last pose there
                 if out[#out] == nil or out[#out].d < length - 1e-9 then
-                    local f = math.min(len, length - s)
-                    table.insert(out, { x = px + tx * f, z = pz + tz * f, fx = fx, fz = fz, d = s + f,
+                    local f = length - s
+                    table.insert(out, { x = px + tx * f, z = pz + tz * f, fx = fx, fz = fz, d = length,
                                         back = not forward })
                 end
                 return out
@@ -398,6 +401,20 @@ function FieldTraffic:applyClearing(v, byId)
         return
     end
     local ben = byId[c.forId]
+    local stuck = self.waits[v.id]
+    if c.phase == "move" and stuck and stuck.time >= self.escapeStuck then
+        -- it cannot get out of the way (measured, v64: a chopper stood on its way out for 90 s): it gives up, the
+        -- other one finds another way round it
+        self.clearings[v.id] = nil
+        self.noWay[v.id] = self.time + self.noWayRetry
+        self.gaveUp = self.gaveUp or {}
+        self.gaveUp[c.forId] = v.id
+        v.released = true
+        event(self, v.id, { kind = "noWayOut", from = "makingWay", to = tostring(c.forId),
+                            why = "cannot get out of the way of " .. tostring(c.forId) .. " (" .. tostring(stuck.id)
+                                    .. " is in its way): the other one finds another way" })
+        return
+    end
     local done = ben == nil or not wantsToDrive(ben.cmd) or self.time - c.since > self.holdMax
     if not done and c.phase == "hold" then
         -- still in the other one's way where it stood (or now)?
@@ -508,10 +525,12 @@ function FieldTraffic:update(dt, vehicles)
                 end
             end
             for _, w in ipairs(neighbours(v)) do
-                local gap = self.gap
+                -- beside one parked in its bay the car park's own spacing counts (bays 4.5 m apart)
+                local full = (v.parked or w.parked) and self.parkGap or self.gap
+                local gap = full
                 if anyOverlap(v.bodyBoxes, w.bodyBoxes, 0) then
                     gap = nil
-                elseif anyOverlap(v.bodyBoxes, w.bodyBoxes, self.gap) then
+                elseif anyOverlap(v.bodyBoxes, w.bodyBoxes, full) then
                     gap = 0
                 end
                 if gap then
@@ -595,6 +614,12 @@ function FieldTraffic:update(dt, vehicles)
         end
     end
     self:resolve(list, byId, edges, comes, out)
+    for benId, victimId in pairs(self.gaveUp or {}) do
+        if out[benId] then
+            out[benId].replanAround = victimId
+        end
+    end
+    self.gaveUp = nil
     return out
 end
 
@@ -655,6 +680,14 @@ function FieldTraffic:resolve(list, byId, edges, comes, out)
                     break                               -- queuing behind one that moves
                 end
                 -- one that waits for another to come stands for its own reasons, unless that one is in this chain
+                local prev = chain[#chain]
+                if edges[cur.id] and cur.kind ~= "chopper" and cur.rank < prev.rank and not comes[prev.id]
+                        and wants(prev) and not self.clearings[cur.id] then
+                    -- lower than the one it stands in the way of: it makes way, whatever it waits for itself
+                    -- (measured, v63: full ones queued for 40 minutes behind one waiting to park)
+                    self:makeWay(cur, prev, list, out)
+                    break
+                end
                 if edges[cur.id] and (not comes[cur.id] or seen[edges[cur.id]]) then
                     table.insert(chain, cur)
                     seen[cur.id] = #chain

@@ -43,6 +43,16 @@ Feature: The demo run keeps every agreed rule
     # other the lower priority gets out of the way, so nobody stands for another one for long
     Then no vehicle stood for another one for more than 30 seconds in a row
 
+  # Decided by the user (2026-12-07): the place a chopper calls its unloader to must not go stale. Measured (v60):
+  # the unloader drove to where the chopper was when it called, the chopper drove on, and the unloader went back
+  # over the road to where it was needed then, 17 times in 33 minutes.
+  Scenario: A called unloader does not go back onto the road on its way to its chopper
+    Then no called unloader drove from the field back onto the road
+
+  # Measured (v60): unloaders on their way stood still on the road and on the field for 35 to 70 seconds
+  Scenario: Unloaders on their way do not stand around
+    Then no unloader on its way stood still for more than 20 seconds in a row
+
   Scenario: No two vehicles touch
     Then no two vehicles touched each other
 

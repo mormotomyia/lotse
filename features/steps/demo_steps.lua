@@ -98,6 +98,20 @@ Steps:define("^no vehicle stood for another one for more than ([%d%.]+) seconds 
             at and string.format(" (%s for %s, until %.0f s)", at.id, at.other, at.t) or ""))
 end)
 
+Steps:define("^no called unloader drove from the field back onto the road$", function(world)
+    local r = demo(world).m
+    local at = r.backToRoadAt
+    lu.assertTrue(r.backToRoad == 0, string.format("%d times%s", r.backToRoad,
+            at and string.format(", the first: %s at %.0f s at %.0f, %.0f", at.id, at.t, at.x, at.z) or ""))
+end)
+
+Steps:define("^no unloader on its way stood still for more than ([%d%.]+) seconds in a row$", function(world, s)
+    local r = demo(world).m
+    local at = r.idleAt
+    lu.assertTrue(r.maxIdle <= tonumber(s), string.format("%.0f s%s", r.maxIdle,
+            at and string.format(" (%s, %s, until %.0f s at %.0f, %.0f)", at.id, at.state, at.t, at.x, at.z) or ""))
+end)
+
 Steps:define("^no two vehicles touched each other$", function(world)
     local r = demo(world)
     local n = r.loss.parts.collision / SimLoss.DEFAULTS.collisionPenalty

@@ -352,3 +352,71 @@ function TestFieldTraffic:testAChopperWithItsHeaderFoldedIsOnlyItsBody()
     lu.assertEquals(#body, 1)
     lu.assertAlmostEquals(body[1].half, FieldTraffic.DEFAULTS.chopper.half, 1e-9)
 end
+
+function TestFieldTraffic:testBesideAParkedOneTheSmallerParkingGapCounts()
+    -- measured (v63): bays 4.5 m apart; one turning into its bay beside a parked one came closer than 1 m and stood
+    -- on the road for 40 minutes, all the full ones behind it
+    local t = FieldTraffic.new()
+    local a = unloader("A", R.park, pose(0, -10, 0, 1, 4), ahead(4))
+    local b = unloader("B", R.park, pose(3.7, 10, 0, 1, 0))
+    b.parked = true
+    local out = t:update(0.05, { a, b })
+    lu.assertEquals(out.A.cmd.speed, 4, "0.7 m beside a parked one is fine")
+    b.parked = false
+    out = t:update(0.05, { a, b })
+    lu.assertTrue(out.A.cmd.speed < 4, "beside a moving one the full gap")
+end
+
+function TestFieldTraffic:testOneInTheWayOfAHigherOneMakesWayEvenIfItWaitsItself()
+    -- measured (v63): a full one (to the silo) stood behind one going to park, which waited for a parked one: the
+    -- full ones queued on the road for 40 minutes
+    local t = FieldTraffic.new()
+    cameFrom(t, "B", 0, 0, 0, 1, 30)
+    local a = unloader("A", R.toSilo, pose(-7, 0, 1, 0, 0), ahead(3))
+    local b = unloader("B", R.park, pose(0, 0, 0, -1, 0), ahead(3))
+    local c = unloader("C", R.park, pose(0, -20, 0, -1, 0))
+    for _ = 1, 40 do
+        t:update(0.05, { a, b, c })
+    end
+    lu.assertTrue(t:isClearing("B"), "B makes way for the full A")
+end
+
+function TestFieldTraffic:testOneThatCannotGetOutOfTheWayGivesUpAndTheOtherFindsAnotherWay()
+    -- measured (v64): the one making way stood for a chopper on its way out for 90 s and was asked again and again
+    local t = FieldTraffic.new()
+    cameFrom(t, "B", 0, 0, 0, 1, 30)
+    local events = {}
+    t.onEvent = function(id, e) table.insert(events, { id = id, e = e }) end
+    local a = unloader("A", R.toSilo, pose(-7, 0, 1, 0, 0), ahead(3))
+    local b = unloader("B", R.park, pose(0, 0, 0, -1, 0))
+    for _ = 1, 30 do
+        t:update(0.05, { a, b })
+    end
+    lu.assertTrue(t:isClearing("B"))
+    -- a chopper now stands right behind it, on its way out
+    local h = chopper("H1", pose(0, 16, 1, 0, 0))
+    local out
+    for _ = 1, (FieldTraffic.DEFAULTS.escapeStuck + 1) / 0.05 do
+        out = t:update(0.05, { a, b, h })
+    end
+    lu.assertFalse(t:isClearing("B"), "it gives up")
+    lu.assertEquals(out.A.replanAround, "B", "A finds another way round B")
+    local said = false
+    for _, ev in ipairs(events) do
+        if ev.id == "B" and ev.e.kind == "noWayOut" then said = true end
+    end
+    lu.assertTrue(said)
+end
+
+function TestFieldTraffic:testTheSweepAlongAPathReachesItsWholeStoppingRoom()
+    -- measured: on a path with points 1 m apart the sweep stopped at the first point, short of its stopping room,
+    -- and the vehicle drove into what stood 1.5 m further on
+    local t = FieldTraffic.new()
+    local path = {}
+    for z = 0, 10 do table.insert(path, { x = 0, z = z }) end
+    local v = unloader("A", R.called, pose(0, 0, 0, 1, 3), ahead(3))
+    v.path, v.pathIndex = path, 1
+    local poses = t:sweep(v)
+    lu.assertAlmostEquals(poses[#poses].d, t:stoppingRoom(v), 1e-6)
+    lu.assertAlmostEquals(poses[#poses].z, t:stoppingRoom(v), 1e-6)
+end

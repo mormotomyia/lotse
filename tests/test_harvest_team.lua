@@ -237,6 +237,24 @@ function TestHarvestTeam:testAheadOfItsPlaceItBacksUpOnlyOverDrivableGround()
     lu.assertTrue(stuck.stalled, "it says it cannot get to its place by itself")
 end
 
+function TestHarvestTeam:testTheChopperWaitingTooLongForItsUnloaderSaysTheEscortDoesNotBringItThere()
+    -- measured (v62, the west corner): the escort steered the unloader back and forth beside the waiting chopper,
+    -- never still, never within reach of the pipe, for 50 minutes
+    local team = HarvestTeam.new(SimCourses.straight(200, 2, "right"), { driver = DRIVER })
+    for i = 0, 10 do
+        team:update(0.1, pose(0, 50 + 0.3 * i, 3), pose(-7, 25, 3))
+    end
+    local uc
+    for _ = 1, (HarvestTeam.DEFAULTS.escortGiveUp - 1) * 10 do
+        _, uc = team:update(0.1, pose(0, 53, 0), pose(-7, 25, 3))
+    end
+    lu.assertFalse(uc.stalled == true, "not yet: the escort may still bring it there")
+    for _ = 1, 20 do
+        _, uc = team:update(0.1, pose(0, 53, 0), pose(-7, 25, 3))
+    end
+    lu.assertTrue(uc.stalled, "the driver plans a way instead")
+end
+
 function TestHarvestTeam:testAtTheStartTheChopperOpensItsWayAloneSoThatAnUnloaderCanFollow()
     -- nothing is harvested yet: no unloader can get to it before it has cut the first metres
     local team = HarvestTeam.new(SimCourses.straight(200, 2, "right"), { driver = DRIVER })

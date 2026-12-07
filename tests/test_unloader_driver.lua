@@ -62,6 +62,10 @@ local function ctx(t)
     return t
 end
 
+-- tests of following on the chopper's track behind it: the behindChopper approach (the default since 2026-12-07 is
+-- meetAhead, decided by the user: the next one waits at the handover point ahead of the chopper)
+BEHIND = { approach = "behindChopper" }
+
 TestUnloaderDriver = {}
 
 function TestUnloaderDriver:testAnIdleUnloaderGoesToItsWaitingSpotAndStaysThere()
@@ -210,7 +214,7 @@ function TestUnloaderDriver:testWithoutAWayToItsChopperItWaitsAtAWaitingSpotNotO
 end
 
 function TestUnloaderDriver:testOnTheChoppersTrackTheNextUnloaderFollowsIt()
-    local nav, d, team = fakeNav(), UnloaderDriver.new("B"), teamDrivenTo(80)
+    local nav, d, team = fakeNav(), UnloaderDriver.new("B", BEHIND), teamDrivenTo(80)
     local c = ctx({ pose = pose(-10, 0), role = "approaching", team = team, activePose = pose(-7, 78), nav = nav })
     d:update(c)
     c.pose = pose(0, 50, 3)              -- arrived on the track
@@ -240,7 +244,7 @@ function TestUnloaderDriver:testOnTheTrackButFacingTheWrongWayItDoesNotFollow()
 end
 
 function TestUnloaderDriver:testTheActiveUnloaderFromTheTrackGoesToThePipe()
-    local nav, d, team = fakeNav(), UnloaderDriver.new("B"), teamDrivenTo(80)
+    local nav, d, team = fakeNav(), UnloaderDriver.new("B", BEHIND), teamDrivenTo(80)
     local c = ctx({ pose = pose(0, 60, 3), role = "approaching", team = team, activePose = pose(-7, 78), nav = nav })
     d:update(c)
     lu.assertEquals(d:getState(), "following")
@@ -393,7 +397,7 @@ end
 function TestUnloaderDriver:testOnTheChoppersTrackItWaitsBeforeACutTheFullOneBacksOutOf()
     -- decided by the user (2026-12-06): the full unloader backs out of the cut, the next one waits before it;
     -- one already in the cut backs out first (it cannot wait in it). A holds the cut x = 0, z 40 .. 76, coming south.
-    local nav, d, team = fakeNav(), UnloaderDriver.new("B"), teamDrivenTo(80)
+    local nav, d, team = fakeNav(), UnloaderDriver.new("B", BEHIND), teamDrivenTo(80)
     local passages = NarrowPassages.new()
     local cells = {}
     for z = 76, 40, -2 do cells[NarrowPassages.key(0, z)] = { dx = 0, dz = -1 } end
@@ -413,7 +417,7 @@ function TestUnloaderDriver:testOnTheChoppersTrackItWaitsBeforeACutTheFullOneBac
     cmd = d:update(c)
     lu.assertEquals(cmd.speed, 0)
     -- the next one coming along the track stops passageWait before it
-    local e = UnloaderDriver.new("C")
+    local e = UnloaderDriver.new("C", BEHIND)
     e.state = "following"
     local c2 = ctx({ pose = pose(0, 22, 3), role = "approaching", team = team, activePose = pose(0, 18), nav = nav,
                      passages = passages })
@@ -439,6 +443,23 @@ function TestUnloaderDriver:testLeavingItsBayItDrivesTheWayOutOfTheCarParkFirst(
     local e = stop.exit[#stop.exit]
     lu.assertAlmostEquals(nav.asked[1].from.x, e.x, 1e-9, "the way to the silo from the end of it")
     lu.assertAlmostEquals(nav.asked[1].from.z, e.z, 1e-9)
+end
+
+function TestUnloaderDriver:testLeavingItsBayItKeepsTheTargetOfItsWay()
+    -- measured (v65): out of the car park its way had no target any more, so it never noticed its target went stale
+    -- and never waited at its handover point
+    local lot = ParkingLot.new({ origin = { x = 0, z = 0 }, along = { x = 1, z = 0 }, inward = { x = 0, z = -1 }, bays = 3 })
+    local b = lot:bays()[2]
+    local stop = { x = b.x + math.sin(b.yaw) * 4, z = b.z + math.cos(b.yaw) * 4, yaw = b.yaw, bay = true }
+    stop.exit = lot:exitPath(b, stop, 6)
+    local nav, d, team = fakeNav(), UnloaderDriver.new("A"), teamDrivenTo(80)
+    d.state, d.spot = "waiting", stop
+    local here = { x = stop.x, z = stop.z, dirX = math.sin(b.yaw), dirZ = math.cos(b.yaw), speed = 0 }
+    d:update(ctx({ pose = here, role = "idle", nav = nav }))
+    d:update(ctx({ pose = here, role = "active", team = team, nav = nav }))
+    lu.assertEquals(d:getState(), "approaching")
+    lu.assertIs(d.legs[1].path, stop.exit, "first the way out of the car park")
+    lu.assertNotNil(d.legs.goal, "the target of its way")
 end
 
 function TestUnloaderDriver:testAtAStandingChopperItMakesRoomBehindItForAnotherUnloader()
@@ -853,7 +874,7 @@ end
 function TestUnloaderDriver:testOnTheChoppersTrackItDropsTheWayItCameBy()
     -- seen: an unloader at its chopper's pipe still had its way to the car park; the animation showed that as its
     -- target. A way it no longer drives is dropped.
-    local nav, d, team = fakeNav(), UnloaderDriver.new("B"), teamDrivenTo(80)
+    local nav, d, team = fakeNav(), UnloaderDriver.new("B", BEHIND), teamDrivenTo(80)
     local c = ctx({ pose = pose(-10, 0), role = "idle", nav = nav })
     d:update(c)
     lu.assertNotNil(d.legs, "on its way to its waiting place")
@@ -960,7 +981,7 @@ end
 function TestUnloaderDriver:testItPlansAnewBeforeArrivingWhenTheChoppersPlaceHasMovedOn()
     local p = UnloaderDriver.DEFAULTS
     lu.assertEquals({ p.replanCheck, p.replanStale, p.replanMinLeft, p.replanLock }, { 1, 40, 30, 8 })
-    local nav, d, team = longNav(), UnloaderDriver.new("B"), longTeam(80)
+    local nav, d, team = longNav(), UnloaderDriver.new("B", BEHIND), longTeam(80)
     local events = {}
     d.onEvent = function(e) table.insert(events, e) end
     local c = ctx({ pose = pose(-60, 0), role = "active", team = team, nav = nav })
@@ -1018,7 +1039,7 @@ end
 
 function TestUnloaderDriver:testWhenPlanningAnewFailsItKeepsTheWayItHas()
     -- measured (v28, A4 at 16:30 on the road from the silo): planning anew failed and it was left without a way
-    local nav, d, team = longNav(), UnloaderDriver.new("B"), longTeam(80)
+    local nav, d, team = longNav(), UnloaderDriver.new("B", BEHIND), longTeam(80)
     local c = ctx({ pose = pose(-60, 0), role = "active", team = team, nav = nav })
     d:update(c)
     local legs = d.legs
