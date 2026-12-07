@@ -9,7 +9,7 @@ for _, f in ipairs({ "course/CourseGeometry", "course/HeadlandPlan", "course/Cou
                      "drive/HarvesterDriver", "harvest/HarvesterTrail", "harvest/ChopperEscort",
                      "drive/PathFollower", "harvest/UnloaderTurnPlanner", "harvest/HarvestTeam",
                      "harvest/FieldCoordinator", "harvest/FillRateEstimator", "harvest/UnloaderCoordinator",
-                     "harvest/FieldLogistics", "harvest/ParkingLot", "harvest/NarrowPassages", "harvest/ApproachStrategies", "harvest/UnloaderDriver", "harvest/FieldTraffic",
+                     "harvest/FieldLogistics", "harvest/ParkingLot", "harvest/NarrowPassages", "harvest/ApproachStrategies", "harvest/UnloaderDriver", "harvest/FieldTraffic", "drive/TrailerReverser",
                      "harvest/HarvestOperation" }) do
     dofile(ROOT .. "/mod/FS25_Lotse/scripts/" .. f .. ".lua")
 end
@@ -433,6 +433,22 @@ function TestHarvestOperation:testAnUnloaderInItsBayIsParked()
     for _, v in ipairs(op:trafficVehicles(input, out)) do byId[v.id] = v end
     lu.assertTrue(byId.A.parked)
     lu.assertFalse(byId.B.parked == true, "at a waiting spot, not in a bay")
+end
+
+function TestHarvestOperation:testWithATrailerEveryStraightBackingIsSteeredByTheTrailer()
+    -- decided by the user (2026-12-07): reverse properly with the trailer; measured (v71): backing up as a tractor
+    -- alone jackknifed the trailer
+    local op = newOperation()
+    op.plan = { choppers = {}, unloaders = {} }
+    local a = at(150, -20)
+    a.trailer = { x = 150 - 7.5 * math.sin(math.rad(15)), z = -20 - 7.5 * math.cos(math.rad(15)),
+                  dirX = math.sin(math.rad(15)), dirZ = math.cos(math.rad(15)) }
+    local input = { choppers = { at(50, 50), at(250, 120) }, unloaders = { A = a, B = at(150, -60), C = at(190, -20) } }
+    local back = { localX = 0, localZ = -5, speed = 1.5, moveForwards = false, allowedToDrive = true }
+    local out = { choppers = { STAND, STAND }, unloaders = { A = back, B = STAND, C = STAND } }
+    op:passTraffic(0.05, input, out)
+    lu.assertFalse(out.unloaders.A.moveForwards)
+    lu.assertTrue(math.abs(out.unloaders.A.localX) > 0.1, "it steers to straighten the trailer out")
 end
 
 function TestHarvestOperation:testOneThatMadeWayPlansAgain()

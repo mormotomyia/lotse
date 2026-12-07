@@ -60,6 +60,12 @@ UnloaderNavigator.DEFAULTS = {
     trailer = false,            -- it pulls a trailer: it backs up only straight (turnManeuvers)
     trailerMaxReverse = 15,     -- m it backs up at most to turn round with a trailer ...
     trailerReverseStep = 5,     -- ... tried in these steps
+    tractorTurningRadius = nil, -- m, the tractor's own (backing a trailer it steers this hard; nil: turningRadius)
+    trailerOffset = 7.5,        -- m from the tractor's rear axle back to its trailer's axle (hitch + drawbar)
+    hitchOffset = 1.5,          -- m, the trailer's hitch behind the tractor's rear axle ...
+    drawbarLength = 6,          -- ... and its axle behind the hitch
+    trailerArcRadius = 10,      -- m, the quarter circle the trailer backs round to turn the rig
+    trailerArcStraight = 4,     -- m it backs on straight after it (the rig straightens out)
     maxTripOptions = 3,         -- tripTo tries only the fastest of its ways (across the field, over the road)
     -- turning round (decided by the user: never a round of the field only to change direction)
     turnSpeed = 1.0,            -- m/s while turning round (on the road it crosses the lanes, never drives along them)
@@ -557,7 +563,8 @@ function UnloaderNavigator:tripTime(legs)
         if leg.kind == "road" then
             t = t + polylineLength(leg.route) / self.roadSpeed
         else
-            t = t + (leg.path.length or polylineLength(leg.path)) / (leg.turning and self.turnSpeed or self.fieldSpeed)
+            local pts = leg.path or leg.trailerPath     -- a trailer backed round a bend (TrailerReverser.leg)
+            t = t + (pts.length or polylineLength(pts)) / ((leg.turning or leg.trailerPath) and self.turnSpeed or self.fieldSpeed)
         end
     end
     return t
@@ -578,6 +585,51 @@ end
 --- other) and backing round, each checked on the drivable ground (strip, road, harvested field). The ones whose
 --- end heading fits `towards` (a unit vector) best first.
 ---@return table array of { leg (PathFollower, kind "field", turning = true), endPose {x, z, yaw}, time }
+--- the trailer's quarter circles back to either side (with a trailer): { leg, endPose, time, fit }
+function UnloaderNavigator:trailerArcs(pose, drivable, halfWidth, towards)
+    local start = poseOf(pose)
+    local tr = pose.trailer
+    local tx, tz, tyaw
+    if tr then
+        tx, tz, tyaw = tr.x, tr.z, tr.yaw or math.atan2(tr.dirX, tr.dirZ)
+    else
+        tx, tz, tyaw = start.x - math.sin(start.yaw) * self.trailerOffset,
+                start.z - math.cos(start.yaw) * self.trailerOffset, start.yaw
+    end
+    local R, list = self.trailerArcRadius, {}
+    for _, side in ipairs({ 1, -1 }) do
+        -- in its direction of travel (backwards) the trailer turns to `side`; its heading turns the other way
+        local path, ok = { { x = tx, z = tz } }, true
+        local x, z, yaw = tx, tz, tyaw
+        local n = 30
+        local ds = (math.pi / 2) * R / n
+        for _ = 1, n + math.ceil(self.trailerArcStraight / ds) do
+            local turning = #path <= n
+            local travel = yaw + math.pi
+            x, z = x + math.sin(travel) * ds, z + math.cos(travel) * ds
+            if turning then
+                yaw = yaw - side * ds / R
+            end
+            local ax, az = x + math.sin(yaw) * self.trailerOffset, z + math.cos(yaw) * self.trailerOffset
+            if not placeFree(drivable, x, z, yaw, halfWidth) or not placeFree(drivable, ax, az, yaw, halfWidth) then
+                ok = false
+                break
+            end
+            table.insert(path, { x = x, z = z })
+        end
+        if ok then
+            local leg = TrailerReverser.leg(path, { hitchOffset = self.hitchOffset, drawbarLength = self.drawbarLength,
+                                                    minTurningRadius = self.tractorTurningRadius or self.turningRadius })
+            local endPose = { x = x + math.sin(yaw) * self.trailerOffset, z = z + math.cos(yaw) * self.trailerOffset,
+                              yaw = yaw }
+            local fit = towards and (math.sin(yaw) * towards.x + math.cos(yaw) * towards.z) or 0
+            table.insert(list, { leg = leg, endPose = endPose, time = polylineLength(path) / self.reverseSpeed,
+                                 fit = fit })
+        end
+    end
+    return list
+end
+
 function UnloaderNavigator:turnManeuvers(pose, towards)
     local R, rad = self.turningRadius, math.rad
     local defs = {}
@@ -630,6 +682,13 @@ function UnloaderNavigator:turnManeuvers(pose, towards)
             local fit = towards and (math.sin(yaw) * towards.x + math.cos(yaw) * towards.z) or 0
             table.insert(list, { leg = leg, endPose = { x = x, z = z, yaw = yaw }, time = path.length / self.turnSpeed,
                                  fit = fit })
+        end
+    end
+    if self.trailer then
+        -- the trailer backs round a quarter circle to either side (TrailerReverser), as a driver turns a rig in a
+        -- gateway; the tractor ends up trailerOffset ahead of the trailer on its new heading
+        for _, m in ipairs(self:trailerArcs(pose, drivable, halfWidth, towards)) do
+            table.insert(list, m)
         end
     end
     table.sort(list, function(a, b) return a.fit > b.fit end)
@@ -833,7 +892,7 @@ end
 function UnloaderNavigator:isDetour(legs, from, goal)
     local length, road = 0, false
     for _, leg in ipairs(legs or {}) do
-        local pts = leg.path or leg.route
+        local pts = leg.path or leg.route or leg.trailerPath or {}
         if leg.kind == "road" then
             road = true
         end

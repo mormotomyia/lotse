@@ -22,7 +22,7 @@ for _, f in ipairs({ "course/CourseGeometry", "course/HeadlandPlan", "course/Cou
                      "drive/PathFollower", "drive/FieldPathPlanner", "harvest/UnloaderTurnPlanner",
                      "harvest/HarvestTeam", "harvest/FieldCoordinator", "harvest/FillRateEstimator",
                      "harvest/UnloaderCoordinator", "harvest/FieldLogistics", "road/RoadNetwork", "road/RoadDriver",
-                     "harvest/NarrowPassages", "harvest/UnloaderNavigator", "harvest/ParkingLot", "harvest/ApproachStrategies", "harvest/UnloaderDriver", "harvest/FieldTraffic",
+                     "harvest/NarrowPassages", "harvest/UnloaderNavigator", "harvest/ParkingLot", "harvest/ApproachStrategies", "harvest/UnloaderDriver", "harvest/FieldTraffic", "drive/TrailerReverser",
                      "harvest/HarvestOperation" }) do
     dofile(ROOT .. "/mod/FS25_Lotse/scripts/" .. f .. ".lua")
 end
@@ -46,7 +46,8 @@ LogisticsSim.DEFAULTS = {
     maxArticulation = math.rad(60), -- beyond this the rig jackknifes
     turnSpeed = 10 / 3.6,
     harvesterTurningRadius = 3.5,
-    unloaderTurningRadius = 6.0,
+    unloaderTurningRadius = 6.0,    -- the tractor's (its steering); the rig with its trailer plans with ...
+    rigTurningRadius = 10.0,        -- ... this: tighter forwards the 6 m drawbar's trailer turns more than 45 degrees
     capacity = 60000,               -- l (decided by the user: 60 m^3 wagons)
     fullAfter = 600,                -- m of harvesting fill one unloader (the same crop per metre as before)
     unloadTime = 30,                -- s at the silo (decided by the user)
@@ -163,7 +164,8 @@ function LogisticsSim.run(opts)
 
     local nav = UnloaderNavigator.new({
         network = net, siloTargets = roads.siloBays, candidates = roads.ringNodes, isNearLane = roads.isNearLane,
-        isDrivable = navDrivable, turningRadius = o.unloaderTurningRadius, roadSpeed = o.roadSpeed,
+        isDrivable = navDrivable, turningRadius = o.rigTurningRadius, roadSpeed = o.roadSpeed,
+        tractorTurningRadius = o.unloaderTurningRadius,
         trailer = true,                 -- every unloader pulls a trailer (decided by the user, 2026-12-07)
         road = { maxSpeed = o.roadSpeed },
         isOnFieldOrStrip = function(x, z) return outside(x, z) <= o.strip or inYard(x, z) end,
@@ -178,12 +180,13 @@ function LogisticsSim.run(opts)
     local op = HarvestOperation.new(courses, {
         team = { driver = { turningRadius = o.harvesterTurningRadius, turnRadiusMargin = 1.0, workingSpeed = o.workingSpeed,
                             turnSpeed = o.turnSpeed, maxLateralAcceleration = 2.5 },
-                 unloaderTurningRadius = o.unloaderTurningRadius, isAllowed = isHarvested, isDrivable = teamDrivable,
+                 unloaderTurningRadius = o.rigTurningRadius, isAllowed = isHarvested, isDrivable = teamDrivable,
                  rigOffset = o.hitchOffset + o.drawbarLength },      -- the pipe fills the trailer
         nav = nav, unloaders = ids, boundary = boundary, stripWidth = o.strip, isHarvested = isHarvested,
         headlandWidth = HeadlandPlan.adjustHeadlandCount(o.nHeadlands, o.nChoppers) * o.workingWidth,
         parking = o.parking, junctionLot = junctionLot,
         driver = o.approach and { approach = o.approach } or nil,      -- ApproachStrategies, to compare them
+        rig = { hitchOffset = o.hitchOffset, drawbarLength = o.drawbarLength },   -- the trailer (reversing)
     })
     --- the bay unloader `id` has (car park), nil if none
     local function bayOf(id)

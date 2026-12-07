@@ -3,7 +3,7 @@ UnloaderNavigator: the unloaders' ways across the field and on the road (feature
 Field 600 m x 200 m, fully harvested; road around it 5 m from the edge, silo 2000 m away (tests/sim/Roads.lua).
 ]]
 local lu = require("luaunit")
-for _, f in ipairs({ "drive/Dubins", "drive/PathFollower", "drive/FieldPathPlanner", "road/RoadNetwork",
+for _, f in ipairs({ "drive/Dubins", "drive/PathFollower", "drive/TrailerReverser", "drive/FieldPathPlanner", "road/RoadNetwork",
                      "road/RoadDriver", "harvest/NarrowPassages", "harvest/UnloaderNavigator" }) do
     dofile(ROOT .. "/mod/FS25_Lotse/scripts/" .. f .. ".lua")
 end
@@ -99,21 +99,38 @@ function TestUnloaderNavigator:testItCanAlwaysLeaveWhereItStandsAnObstacleTooClo
     end
 end
 
-function TestUnloaderNavigator:testWithATrailerItTurnsRoundOnlyBackingUpStraight()
-    -- decided by the user (2026-12-07): trailers are simulated; measured (v68): the turn round backed up on an arc,
+function TestUnloaderNavigator:testWithATrailerTheTractorNeverBacksUpOnABend()
+    -- decided by the user (2026-12-07): trailers are simulated; measured (v68): the tractor backed up on an arc,
     -- the trailer jackknifed within 5 s and the rig never moved again
     local n = nav()
     n.trailer = true
     local list = n:turnManeuvers({ x = 100, z = 100, yaw = 0 })
     lu.assertTrue(#list > 0)
     for _, m in ipairs(list) do
-        local path = m.leg.path
+        local path = m.leg.path or { length = 0 }   -- the trailer's bends: see the next test
         for _, p in ipairs(path) do
             lu.assertFalse(p.forward ~= false, "backing up only")
             lu.assertAlmostEquals(p.yaw, 0, 1e-9, "straight")
         end
         lu.assertTrue(path.length <= UnloaderNavigator.DEFAULTS.trailerMaxReverse + 1e-6)
     end
+end
+
+function TestUnloaderNavigator:testWithATrailerItTurnsRoundBackingTheTrailerRoundABend()
+    -- decided by the user (2026-12-07): reverse properly with the trailer instead of driving round the field; to
+    -- turn round it backs the trailer round a quarter circle (as a driver does in a gateway), then on forwards
+    local n = nav()
+    n.trailer = true
+    local list = n:turnManeuvers({ x = 100, z = 100, yaw = 0 })
+    local arcs = 0
+    for _, m in ipairs(list) do
+        if m.leg.trailerPath then
+            arcs = arcs + 1
+            local turned = math.abs(math.deg(m.endPose.yaw))
+            lu.assertTrue(turned > 60 and turned < 120, string.format("turned %.0f degrees", turned))
+        end
+    end
+    lu.assertTrue(arcs >= 2, "left and right")
 end
 
 function TestUnloaderNavigator:testItIgnoresItsOwnEntryInTheObstacles()
@@ -676,4 +693,26 @@ function TestUnloaderNavigator:testTwoWaysThroughTheSameNarrowLaneShareItsCells(
     local p = NarrowPassages.new()
     lu.assertTrue(p:request("A", a, 1))
     lu.assertFalse(p:request("B", b, 1))
+end
+
+function TestUnloaderNavigator:testAWayWithATrailerBendHasALengthAndATime()
+    -- measured (v73): the time and the detour check of a way read every leg's path; the trailer's bend has only
+    -- the trailer's path
+    local n = nav()
+    local leg = TrailerReverser.leg({ { x = 0, z = 0 }, { x = 0, z = -10 } })
+    local legs = { leg }
+    lu.assertTrue(n:tripTime(legs) > 0)
+    lu.assertFalse(n:isDetour(legs, { x = 0, z = 0 }, { x = 0, z = -10 }))
+end
+
+function TestUnloaderNavigator:testWithATrailerItPlansForTheRigButBacksUpWithTheTractorsFullLock()
+    -- measured (v73): planned for the tractor's 6 m the rig turned so tight forwards that the trailer jackknifed
+    -- (6 m drawbar); the rig's radius is what the planner uses, backing up the tractor steers as hard as it can
+    local n = nav()
+    n.trailer, n.turningRadius, n.tractorTurningRadius = true, 10, 6
+    for _, m in ipairs(n:turnManeuvers({ x = 100, z = 100, yaw = 0 })) do
+        if m.leg.reverser then
+            lu.assertEquals(m.leg.reverser.minTurningRadius, 6)
+        end
+    end
 end

@@ -301,6 +301,11 @@ end
 function UnloaderDriver:driveTrip(pose, traffic)
     local legs = self.legs
     while legs and legs[self.legIndex] and legs[self.legIndex]:isFinished() do
+        if legs[self.legIndex].failed then
+            -- a manoeuvre that failed (backing a trailer round a bend about to jackknife): plan anew from here
+            self.legs, self.retry = nil, 0
+            return STOP, false
+        end
         self.legIndex = self.legIndex + 1
     end
     if legs == nil and self:mustMakeRoom(traffic) then

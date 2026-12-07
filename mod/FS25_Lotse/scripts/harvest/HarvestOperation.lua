@@ -359,8 +359,10 @@ function HarvestOperation:update(dt, input)
         local activeId = role.chopperId and plan.choppers[role.chopperId] and plan.choppers[role.chopperId].activeId
         local traffic, obstacles = self:trafficFor(id)
         nav:setObstacles(obstacles, id)
+        local up = poseFrom(u.pose)
+        up.trailer = u.trailer              -- legs that back the trailer (TrailerReverser) steer by it
         out.unloaders[id] = d:update({
-            pose = poseFrom(u.pose), fill = u.fill, role = role.role, team = team, nav = nav, traffic = traffic,
+            pose = up, fill = u.fill, role = role.role, team = team, nav = nav, traffic = traffic,
             activePose = activeId and activeId ~= id and input.unloaders[activeId].pose or nil,
             escortCommand = team and team.escortCommand, dt = dt, passages = self.passages, centralTraffic = true,
             -- the next one: when the one at the pipe is full (its handover point, decided by the user 2026-12-07)
@@ -471,6 +473,12 @@ function HarvestOperation:passTraffic(dt, input, out)
     end
     for _, id in ipairs(self.order) do
         if res[id] then out.unloaders[id] = res[id].cmd end
+        -- with a trailer whatever backs up straight is steered by the trailer (decided by the user, 2026-12-07:
+        -- reverse properly); a way planned for the trailer (cmd.trailerSteered) already is
+        local u, cmd = input.unloaders[id], out.unloaders[id]
+        if u and u.trailer and cmd and not cmd.trailerSteered then
+            out.unloaders[id] = TrailerReverser.steerStraight(cmd, u.pose, u.trailer, self.rig)
+        end
     end
     self.trafficResult = res
     self:afterTraffic(res)

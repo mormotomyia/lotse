@@ -1084,6 +1084,20 @@ function TestUnloaderDriver:testStuckBesideItsWaitingChopperItPlansAWayToItsPlac
     lu.assertTrue(#nav.asked >= 1, "it plans a way to its place")
 end
 
+function TestUnloaderDriver:testALegThatFailsMakesItPlanAgain()
+    -- backing the trailer round a bend may fail (about to jackknife): it plans anew from where it is
+    local nav, d = fakeNav(), UnloaderDriver.new("A")
+    local failing = { kind = "field", failed = true }
+    function failing:update() return { localX = 0, localZ = -5, speed = 1, moveForwards = false, allowedToDrive = true } end
+    function failing:isFinished() return true end
+    d.state, d.legs, d.legIndex = "toSilo", { failing, fakeLeg(2, "road") }, 1
+    local cmd = d:update(ctx({ pose = pose(0, 0), role = "leaving", fill = 1, nav = nav }))
+    lu.assertNil(d.legs, "the failed way is dropped")
+    d:update(ctx({ pose = pose(0, 0), role = "leaving", fill = 1, nav = nav }))
+    lu.assertTrue(#nav.asked >= 1, "it planned anew")
+    lu.assertTrue(cmd.allowedToDrive == false or cmd.moveForwards ~= false, "not on with the failed manoeuvre")
+end
+
 -- making way for a stuck vehicle (StuckWatch, decided by the user: stuck vehicles must get unstuck) -------------
 
 function TestUnloaderDriver:testItMakesWayAwayFromTheStuckOneAndThenLetsItPass()
