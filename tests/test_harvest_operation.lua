@@ -409,6 +409,18 @@ function TestHarvestOperation:testAChopperWaitingForItsUnloaderSaysWhoItWaitsFor
     lu.assertEquals(h1.waitsFor, "B", "it stands for want of its unloader at the pipe")
 end
 
+function TestHarvestOperation:testAFinishedChopperHasItsHeaderFolded()
+    local op = newOperation()
+    op.plan = { choppers = {}, unloaders = {} }
+    local input = { choppers = { at(50, 50), at(250, 120) }, unloaders = { A = at(150, -20), B = at(150, -40), C = at(160, -20) } }
+    local out = { choppers = { STAND, STAND }, unloaders = { A = STAND, B = STAND, C = STAND } }
+    op:getTeam(1).isFinished = function() return true end
+    local byId = {}
+    for _, v in ipairs(op:trafficVehicles(input, out)) do byId[v.id] = v end
+    lu.assertTrue(byId.H1.headerFolded)
+    lu.assertFalse(byId.H2.headerFolded == true)
+end
+
 function TestHarvestOperation:testOneThatMadeWayPlansAgain()
     local op = newOperation()
     local d = op:getDriver("A")

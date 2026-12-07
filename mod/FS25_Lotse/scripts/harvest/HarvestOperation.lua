@@ -420,8 +420,11 @@ function HarvestOperation:trafficVehicles(input, out)
         if cp and cp.activeId and not team.atPipe and stands(cmd) and not team:isFinished() then
             waitsFor = cp.activeId              -- it stands for want of its unloader at the pipe
         end
+        -- finished, or driving out to park: its header is folded (decided by the user)
+        local st = team:harvesterState()
+        local folded = team:isFinished() or (st ~= nil and st.section == "park")
         table.insert(list, { id = "H" .. i, kind = "chopper", rank = FieldTraffic.RANK.chopper, pose = c.pose,
-                             cmd = cmd, waitsFor = waitsFor })
+                             cmd = cmd, waitsFor = waitsFor, headerFolded = folded })
     end
     for _, id in ipairs(self.order) do
         local u, d = input.unloaders[id], self.drivers[id]

@@ -341,3 +341,14 @@ function TestFieldTraffic:testACircleThroughAChopperWaitingForItsUnloaderTheUnlo
     lu.assertEquals(out.A2.waitsFor, "H1")
     lu.assertEquals(out.A2.replanAround, "H1")
 end
+
+function TestFieldTraffic:testAChopperWithItsHeaderFoldedIsOnlyItsBody()
+    -- decided by the user: a finished chopper parks at the field edge with its header folded (measured, v59: the
+    -- other chopper waited for ever beside the parked one's unfolded 7.5 m header)
+    local t = FieldTraffic.new()
+    local h = chopper("H1", pose(0, 0, 0, 1))
+    h.headerFolded = true
+    local body = t:body(h)
+    lu.assertEquals(#body, 1)
+    lu.assertAlmostEquals(body[1].half, FieldTraffic.DEFAULTS.chopper.half, 1e-9)
+end

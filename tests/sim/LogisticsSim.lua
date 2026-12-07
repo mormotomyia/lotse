@@ -402,6 +402,12 @@ function LogisticsSim.run(opts)
         return nil
     end
     local CHOPPER_BOX, HEADER_BOX = { front = 5, rear = 4, width = 3.3 }, { front = 6.2, rear = -5, width = 7.5 }
+    -- physics: the mod folds the header of a finished chopper and of one driving out to park
+    local function headerFolded(v)
+        local team = op:getTeam(v)
+        local st = team:harvesterState()
+        return team:isFinished() or (st ~= nil and st.section == "park")
+    end
     --- the points of an unloader's way it reaches within crossHorizon s, from where it is
     local function wayAhead(d, vx, vz)
         local pts, legs = {}, d.legs
@@ -646,8 +652,11 @@ function LogisticsSim.run(opts)
             for v, c in ipairs(choppers) do
                 table.insert(boxes, { id = "H" .. v, r = { x = c.h.x, z = c.h.z, yaw = c.h.yaw, front = CHOPPER_BOX.front,
                                                           rear = CHOPPER_BOX.rear, width = CHOPPER_BOX.width } })
-                table.insert(boxes, { id = "H" .. v, r = { x = c.h.x, z = c.h.z, yaw = c.h.yaw, front = HEADER_BOX.front,
-                                                          rear = HEADER_BOX.rear, width = HEADER_BOX.width } })
+                if not headerFolded(v) then
+                    table.insert(boxes, { id = "H" .. v, r = { x = c.h.x, z = c.h.z, yaw = c.h.yaw,
+                                                              front = HEADER_BOX.front, rear = HEADER_BOX.rear,
+                                                              width = HEADER_BOX.width } })
+                end
             end
             for _, id in ipairs(ids) do
                 local u = units[id].v
@@ -695,7 +704,11 @@ function LogisticsSim.run(opts)
         local v = tonumber(tostring(key):match("^H(%d+)$"))
         if v then
             local h = choppers[v].h
-            return SimBodies.chopper({ x = h.x, z = h.z, yaw = h.yaw })
+            local boxes = SimBodies.chopper({ x = h.x, z = h.z, yaw = h.yaw })
+            if headerFolded(v) then
+                boxes[2] = nil
+            end
+            return boxes
         end
         local u = units[key].v
         return SimBodies.unloader({ x = u.x, z = u.z, yaw = u.yaw, speed = u.speed }, trails[key])

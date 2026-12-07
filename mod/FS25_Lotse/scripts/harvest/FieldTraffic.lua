@@ -247,7 +247,7 @@ function FieldTraffic:body(v)
     local p = v.pose
     local fx, fz = dirOf(p)
     if v.kind == "chopper" then
-        return self:outlineAt("chopper", p.x, p.z, fx, fz)
+        return self:chopperOutline(v, p.x, p.z, fx, fz)
     end
     local wx, wz, wfx, wfz = self:trackBack(v.id, p.x, p.z, self.unloader.wagonBack)
     return self:outlineAt("unloader", p.x, p.z, fx, fz, wx, wz, wfx, wfz)
@@ -349,9 +349,19 @@ function FieldTraffic:sweep(v, length)
 end
 
 --- the outline of v at a pose of its sweep (forwards: its tractor or the chopper; backwards: its wagon leads)
+--- a chopper's outline: body and header, only its body with the header folded (finished, parking: decided by the
+--- user, it parks with its header folded)
+function FieldTraffic:chopperOutline(v, x, z, fx, fz)
+    local boxes = self:outlineAt("chopper", x, z, fx, fz)
+    if v.headerFolded then
+        return { boxes[1] }
+    end
+    return boxes
+end
+
 function FieldTraffic:sweptOutline(v, s)
     if v.kind == "chopper" then
-        return self:outlineAt("chopper", s.x, s.z, s.fx, s.fz)
+        return self:chopperOutline(v, s.x, s.z, s.fx, s.fz)
     end
     local u = self.unloader
     if s.back then
