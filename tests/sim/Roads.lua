@@ -30,6 +30,11 @@ Coordinates (world x, z; GIANTS: facing +z the left side is +x, facing (dirX, di
     bayGap (8 m) apart around the lane to the silo; the unloading point of each bay (siloBays) is 40 m beyond
     siloZ. Behind the bays they merge again, a turn-around loop of radius turnaroundRadius (12 m) turns left and
     leads back, beside the bays, onto the lane back to the field. Speed limit in the silo area: siloSpeed.
+  - Shoulders (decided by the user, 2026-12-07): `shoulder` m (4) of grass beside the road where an unloader may
+    stand briefly and manoeuvre or reverse with its trailer, then go on on the road. Outside the ring road (beyond
+    its outer edge, strip + 2 * laneWidth = 12 m outside the field edge, following the rounded corners) and on both
+    sides of the silo road (beyond x = siloX +- laneWidth) from the ring to siloZ; not in the silo area. Inside the
+    ring the strip is the grass beside the road. A shoulder is not road: no lane, no turn at the junction.
 
 roads = {
   network,                     -- RoadNetwork
@@ -39,6 +44,8 @@ roads = {
   siloBays = {node1, node2},   -- unloading points (route targets)
   ringNodes,                   -- all nodes of both ring lanes: where an unloader can get on/off from the strip
   isNearLane, isRingNode,      -- sets by node id
+  shoulder,                    -- m, the shoulders' width
+  isShoulder(x, z),            -- is (x, z) on a shoulder? (a function, not a method)
 }
 ]]
 
@@ -51,6 +58,7 @@ SimRoads.DEFAULTS = {
     nodeSpacing = 2,            -- m
     siloX = 150,                -- m, where the silo road leaves the bottom side
     siloDistance = 2000,        -- m from the outer road edge to the end of the silo road
+    shoulder = 4,               -- m of grass beside the road, outside the ring and along the silo road
     turnRadius = 8,             -- m, right turns at the junction (left turns: + laneWidth)
     bayGap = 8,                 -- m between the centres of the two bays
     turnaroundRadius = 12,      -- m
@@ -202,6 +210,43 @@ function SimRoads.ring(width, height, opts)
     pts[1], pts[#pts] = merge, siloIn[1]
     local turnaround = net:addLane(pts, { speedLimit = o.siloSpeed })
 
+    -- the shoulders: grass beside the road edge, outside the ring road (the rounded road's outer edge plus up to
+    -- `shoulder` m) and on both sides of the silo road, from the ring to siloZ; never on a lane or a turn
+    local roadOuter, sh = o.strip + 2 * lw, o.shoulder
+    local arcs = {      -- the turns at the junction: centre, radius, angle range
+        { cx = sx + hw - rl, cz = -dn - rl, r = rl, a0 = 0, a1 = math.pi / 2 },             -- nearToSilo
+        { cx = sx + hw + rr, cz = -df - rr, r = rr, a0 = math.pi / 2, a1 = math.pi },       -- farToSilo
+        { cx = sx - hw + rl, cz = zj, r = rl, a0 = math.pi / 2, a1 = math.pi },             -- siloToNear
+        { cx = sx - hw - rr, cz = zj, r = rr, a0 = 0, a1 = math.pi / 2 },                   -- siloToFar
+    }
+    local function onTurn(x, z)
+        for _, a in ipairs(arcs) do
+            local dx, dz = x - a.cx, z - a.cz
+            local ang = math.atan2(dz, dx)
+            if math.abs(math.sqrt(dx * dx + dz * dz) - a.r) <= hw and ang >= a.a0 - 1e-9 and ang <= a.a1 + 1e-9 then
+                return true
+            end
+        end
+        return false
+    end
+    local function isShoulder(x, z)
+        if sh <= 0 then
+            return false
+        end
+        -- distance outside the field, measured to the rounded road (the corners' centres are `inset` inside)
+        local dx = math.max(inset - x, 0, x - (width - inset))
+        local dz = math.max(inset - z, 0, z - (height - inset))
+        local ringOut = math.sqrt(dx * dx + dz * dz) - inset
+        local alongSilo = z >= siloZ and z <= -roadOuter
+        local side = math.abs(x - sx)
+        if alongSilo and side <= lw then
+            return false                                -- the silo road, up to the ring
+        end
+        local besideRing = ringOut > roadOuter and ringOut <= roadOuter + sh
+        local besideSilo = alongSilo and side <= lw + sh
+        return (besideRing or besideSilo) and not onTurn(x, z)
+    end
+
     local ringNodes, isNearLane, isRingNode = {}, {}, {}
     for _, id in ipairs(ringNear) do
         table.insert(ringNodes, id)
@@ -228,5 +273,7 @@ function SimRoads.ring(width, height, opts)
         ringNodes = ringNodes,
         isNearLane = isNearLane,
         isRingNode = isRingNode,
+        shoulder = sh,
+        isShoulder = isShoulder,
     }
 end
