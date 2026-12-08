@@ -448,7 +448,10 @@ view.addEventListener('mousedown', e => {
   const px = e.clientX - r.left, py = e.clientY - r.top, w = toWorld(px, py);
   if (e.button !== 0) { drag = { kind: 'pan', x: e.clientX, z: e.clientY, cx: cam.x, cz: cam.z }; return; }
   if (S.tool !== 'course') { toolDown(w, px, py); draw(); return; }
-  if (F.list.length > 1 && leaderOf(F.list[F.sel])) return;     // it drives another's way: nothing of its own to draw
+  if (F.list.length > 1 && leaderOf(F.list[F.sel])) {
+    // it drove another's way: drawing gives it its own (asked for by the user: a third vehicle could not get a course)
+    F.list[F.sel].follows = null; $('follows').value = ''; renderFleet();
+  }
   const h = hit(px, py);
   if (!h) {
     // a point of another vehicle's course: that vehicle is selected (nothing added)
@@ -1078,18 +1081,18 @@ function drawMultiRun(r) {
     polyline(way, col, 2);
     const end = way[way.length - 1];
     ctx.fillStyle = col; ctx.beginPath(); ctx.arc(X(end.x), Y(end.z), 3 * devicePixelRatio, 0, 7); ctx.fill();
-    // the label beside the line (not on it: a short gap would vanish under it), to the right on the screen
-    const m = midway(way), k = devicePixelRatio, text = gapText(s);
+    // the label: to the right of the tractor (chopper) on the screen, outside a circle round it whatever way it
+    // faces, so it moves with the vehicle and nothing else (beside the gap line it swayed and jumped from side to
+    // side; the user felt sick watching it)
+    const k = devicePixelRatio, text = gapText(s), dm = rv.dims || {};
     ctx.font = `bold ${12 * k}px system-ui`;
-    const lw = ctx.measureText(text).width + 10 * k, lh = 18 * k;
-    let px = -(Y(end.z) - Y(way[0].z)), py = X(end.x) - X(way[0].x);
-    const pl = Math.hypot(px, py) || 1; px /= pl; py /= pl;
-    if (pl < 1) { px = 1; py = 0; }
-    if (px < 0) { px = -px; py = -py; }
-    const dm = rv.dims || {};
-    const half = (Math.max(dm.tractorWidth || 0, dm.trailerWidth || 0, dm.bodyWidth || 0, dm.headerWidth || 0) || 3) / 2 * cam.scale * k;
-    const off = half + 6 * k + px * lw / 2 + Math.abs(py) * lh / 2;
-    labels.push([text, X(m.x) + px * off, Y(m.z) + py * off, col]);
+    const lw = ctx.measureText(text).width + 10 * k;
+    const rig = rv.vehicle === 'rig';
+    const front = rig ? dm.tractorFront || 4 : dm.headerAhead + dm.headerDepth || 4, rear = rig ? dm.tractorRear || 2 : dm.bodyRear || 6.5;
+    const width = rig ? dm.tractorWidth || 3 : dm.headerWidth || 7.5;
+    const mid = (front - rear) / 2, cx = s.x + Math.sin(s.yaw) * mid, cz = s.z + Math.cos(s.yaw) * mid;
+    const radius = Math.hypot((front + rear) / 2, width / 2) * cam.scale * k;
+    labels.push([text, Math.round(X(cx) + radius + 8 * k + lw / 2), Math.round(Y(cz)), col]);
   });
   vs.forEach((rv, k) => {
     const s = at(rv);
