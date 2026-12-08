@@ -20,9 +20,10 @@ Challenge (what the web page sends):
   maxTime      s it may take at most (default 600)
 Result: { finished, passed, failures, metrics, samples, course }
   samples every sampleEvery s: { t, x, z, yaw, tx, tz, tyaw (trailer), speed, articulation (deg), section,
-  curvature, preview (every previewEvery s) = { forward, backward } }; preview: the swept path of the steering held
-  as it is (asked for by the user): previewDistance m in steps of previewStep m, each step the outline boxes'
-  corners { x1, z1, ..., x4, z4 }.
+  curvature, steering (rad: the tractor's front wheels, the chopper's rear wheels; > 0 turned to the left),
+  preview (every previewEvery s) = { forward, backward } }; preview: the swept path of the steering held as it is
+  (asked for by the user): previewDistance m in steps of previewStep m, each step the outline boxes' corners
+  { x1, z1, ..., x4, z4 }; it ends where the rig would jackknife (then preview.backwardJackknifes = true).
 ]]
 
 local Vehicles = require("sim.Vehicles")
@@ -76,6 +77,11 @@ function Lab.sweptPath(state, direction, distance, step)
     local out = {}
     for _ = 1, math.floor(distance / step + 0.5) do
         v:step(1, cmd)
+        if v.isJackknifed and v:isJackknifed() then
+            -- a real rig stops here: the preview ends where it would jackknife
+            out.jackknifed = true
+            break
+        end
         local step = {}
         for _, b in ipairs(v:outline()) do
             table.insert(step, corners(b))
@@ -143,7 +149,7 @@ function Lab.run(challenge, opts)
         if t >= nextSample - 1e-9 then
             nextSample = nextSample + o.sampleEvery
             local s = { t = t, x = v.x, z = v.z, yaw = v.yaw, speed = v.speed, section = idx,
-                        curvature = v:curvature() }
+                        curvature = v:curvature(), steering = v.steering }
             if v.trailerPose then
                 local tr = v:trailerPose()
                 s.tx, s.tz, s.tyaw, s.articulation = tr.x, tr.z, tr.yaw, math.deg(v:articulation())
@@ -153,8 +159,10 @@ function Lab.run(challenge, opts)
                 local state = { vehicle = kind, curvature = v:curvature(),
                                 pose = { x = v.x, z = v.z, yaw = v.yaw,
                                          articulation = v.articulation and v:articulation() or 0 } }
+                local back = Lab.sweptPath(state, -1, o.previewDistance, o.previewStep)
                 s.preview = { forward = Lab.sweptPath(state, 1, o.previewDistance, o.previewStep),
-                              backward = Lab.sweptPath(state, -1, o.previewDistance, o.previewStep) }
+                              backward = back, backwardJackknifes = back.jackknifed == true }
+                back.jackknifed = nil       -- (an array for the page)
             end
             table.insert(samples, s)
         end

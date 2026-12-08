@@ -93,6 +93,7 @@
   <h2>Aufgaben</h2>
   <div class="row"><input id="name" type="text" placeholder="Name" style="width:150px"><button id="save">Speichern</button></div>
   <div class="row"><select id="saved" style="width:150px"></select><button id="load">Laden</button></div>
+  <div id="description" class="hint"></div>
 </aside>
 <main>
   <canvas id="view"></canvas>
@@ -127,9 +128,10 @@ function resize() {
   draw();
 }
 const X = x => (view.width / 2 + (x - cam.x) * cam.scale * devicePixelRatio);
-const Y = z => (view.height / 2 - (z - cam.z) * cam.scale * devicePixelRatio);
+// as the game's map: x to the right (east), z down (south); facing +z the vehicle's left is +x, on the screen's right
+const Y = z => (view.height / 2 + (z - cam.z) * cam.scale * devicePixelRatio);
 const toWorld = (px, py) => ({ x: cam.x + (px * devicePixelRatio - view.width / 2) / (cam.scale * devicePixelRatio),
-                               z: cam.z - (py * devicePixelRatio - view.height / 2) / (cam.scale * devicePixelRatio) });
+                               z: cam.z + (py * devicePixelRatio - view.height / 2) / (cam.scale * devicePixelRatio) });
 
 // ---------------------------------------------------------------------------------------------------------------
 // drawing the course: Bezier curves (asked for by the user). Every section is a chain of anchors, each with an in
@@ -244,7 +246,7 @@ view.addEventListener('mousedown', e => {
 window.addEventListener('mousemove', e => {
   if (!drag) return;
   if (drag.kind === 'pan') {
-    cam.x = drag.cx - (e.clientX - drag.x) / cam.scale; cam.z = drag.cz + (e.clientY - drag.z) / cam.scale; draw(); return;
+    cam.x = drag.cx - (e.clientX - drag.x) / cam.scale; cam.z = drag.cz - (e.clientY - drag.z) / cam.scale; draw(); return;
   }
   const r = view.getBoundingClientRect();
   const w = toWorld(e.clientX - r.left, e.clientY - r.top);
@@ -403,6 +405,7 @@ function challenge() {
   if (S.start) c.startPose = S.start;
   if (S.goal) c.goal = S.goal;
   if (S.planned && S.start) c.start = S.start;
+  if ($('description').textContent) c.description = $('description').textContent;
   return c;
 }
 function setChallenge(c) {
@@ -466,13 +469,13 @@ function showResult(r) {
 // ---------------------------------------------------------------------------------------------------------------
 // drawing
 function box(x, z, yaw, w, front, rear, fill, stroke) {
-  ctx.save(); ctx.translate(X(x), Y(z)); ctx.rotate(yaw); const k = cam.scale * devicePixelRatio; ctx.scale(k, k);
+  ctx.save(); ctx.translate(X(x), Y(z)); ctx.rotate(Math.PI - yaw); const k = cam.scale * devicePixelRatio; ctx.scale(k, k);
   ctx.fillStyle = fill; ctx.fillRect(-w / 2, -front, w, front + rear);
   if (stroke) { ctx.lineWidth = 1.5 / k; ctx.strokeStyle = stroke; ctx.strokeRect(-w / 2, -front, w, front + rear); }
   ctx.restore();
 }
 function outlineBox(x, z, yaw, w, front, rear, color) {
-  ctx.save(); ctx.translate(X(x), Y(z)); ctx.rotate(yaw); const k = cam.scale * devicePixelRatio; ctx.scale(k, k);
+  ctx.save(); ctx.translate(X(x), Y(z)); ctx.rotate(Math.PI - yaw); const k = cam.scale * devicePixelRatio; ctx.scale(k, k);
   ctx.lineWidth = 2 / k; ctx.strokeStyle = color; ctx.strokeRect(-w / 2, -front, w, front + rear); ctx.restore();
 }
 function polyline(pts, color, width, dash) {
@@ -496,6 +499,21 @@ function sweep(steps, color) {
     for (let i = 2; i < 8; i += 2) ctx.lineTo(X(c[i]), Y(c[i + 1]));
     ctx.closePath(); ctx.fill();
   }));
+}
+function sweepOutline(step, color) {
+  ctx.strokeStyle = color; ctx.lineWidth = 2 * devicePixelRatio; ctx.setLineDash([4, 3]);
+  step.forEach(c => {
+    ctx.beginPath(); ctx.moveTo(X(c[0]), Y(c[1]));
+    for (let i = 2; i < 8; i += 2) ctx.lineTo(X(c[i]), Y(c[i + 1]));
+    ctx.closePath(); ctx.stroke();
+  });
+  ctx.setLineDash([]);
+}
+// a wheel: at `ahead` m ahead of and `left` m left of the vehicle's reference point, turned by `steer` (rad)
+function wheel(s, yaw, ahead, left, steer, len, w) {
+  const x = s.x + Math.sin(yaw) * ahead + Math.cos(yaw) * left;
+  const z = s.z + Math.cos(yaw) * ahead - Math.sin(yaw) * left;
+  box(x, z, yaw + steer, w, len / 2, len / 2, '#1d1d1b', null);
 }
 function draw() {
   if (!view.width) return;
@@ -568,7 +586,11 @@ function draw() {
   if ($('showPreview').checked) {
     let k = S.idx; while (k > 0 && !r.samples[k].preview) k--;
     const pv = r.samples[k].preview;
-    if (pv) { sweep(pv.forward, 'rgba(30,138,76,.10)'); sweep(pv.backward, 'rgba(192,57,43,.10)'); }
+    if (pv) {
+      sweep(pv.forward, 'rgba(30,138,76,.10)'); sweep(pv.backward, 'rgba(192,57,43,.10)');
+      // backing with the steering held, the rig would jackknife here: the preview ends, marked
+      if (pv.backwardJackknifes && pv.backward.length) sweepOutline(pv.backward[pv.backward.length - 1], '#c0392b');
+    }
   }
   // the vehicle
   const d = r.dims;
@@ -577,12 +599,26 @@ function draw() {
     polyline([{ x: hx, z: hz }, { x: s.tx, z: s.tz }], '#333', 1.5);
     box(s.tx, s.tz, s.tyaw, d.trailerWidth, d.trailerFront, d.trailerRear, '#e2b84a', '#7a5d10');
     box(s.x, s.z, s.yaw, d.tractorWidth, d.tractorFront, d.tractorRear, '#2e7d32', '#14451a');
+    // the wheels (asked for by the user: which way they point): trailer, tractor rear, tractor front steered
+    const t = { x: s.tx, z: s.tz };
+    [-1, 1].forEach(side => {
+      wheel(t, s.tyaw, 0, side * 1.2, 0, 1.2, 0.5);
+      wheel(s, s.yaw, 0, side * 1.05, 0, 1.8, 0.6);
+      wheel(s, s.yaw, d.wheelbase, side * 0.95, s.steering || 0, 1.2, 0.45);
+    });
   } else {
     box(s.x, s.z, s.yaw, d.bodyWidth, d.bodyFront, d.bodyRear, '#7cb342', '#2f4f12');
     const hx = s.x + Math.sin(s.yaw) * d.headerAhead, hz = s.z + Math.cos(s.yaw) * d.headerAhead;
     box(hx, hz, s.yaw, d.headerWidth, d.headerDepth, 0, '#333', null);
+    // the wheels: front axle fixed, rear axle steered (turned against the turn)
+    [-1, 1].forEach(side => {
+      wheel(s, s.yaw, 0, side * 1.2, 0, 1.8, 0.7);
+      wheel(s, s.yaw, -d.wheelbase, side * 1.1, -(s.steering || 0), 1.2, 0.5);
+    });
   }
+  const st = (s.steering || 0) * 180 / Math.PI;
   $('clock').textContent = s.t.toFixed(1) + ' s' + (s.articulation !== undefined ? ` · Knick ${s.articulation.toFixed(0)}°` : '')
+    + ` · Lenkung ${Math.abs(st).toFixed(0)}°${Math.abs(st) < 0.5 ? '' : st > 0 ? ' links' : ' rechts'}`
     + ` · ${(Math.abs(s.speed) * 3.6).toFixed(1)} km/h${s.speed < -0.05 ? ' rückwärts' : ''}`;
 }
 function fit() {
@@ -630,8 +666,10 @@ $('save').onclick = async () => {
 };
 $('load').onclick = async () => {
   const name = $('saved').value; if (!name) return;
-  setChallenge(await fetch('/challenges/' + name).then(r => r.json()));
+  const c = await fetch('/challenges/' + name).then(r => r.json());
+  setChallenge(c);
   $('name').value = name;
+  $('description').textContent = c.description || '';
 };
 $('vehicle').onchange = draw;
 

@@ -59,6 +59,7 @@ function TestLab:testEveryMomentShowsTheSweptPathOfItsSteeringHeld()
             -- each step: the outline boxes' corners
             lu.assertEquals(#s.preview.forward[1], 2, "tractor and trailer")
             lu.assertEquals(#s.preview.forward[1][1], 8, "4 corners x, z")
+            lu.assertNotNil(s.preview.backwardJackknifes, "whether the backwards preview ends jackknifing")
         end
     end
     lu.assertTrue(withPreview > 3)
@@ -69,9 +70,48 @@ function TestLab:testBackwardsWithATrailerTheSweptPathBendsMoreThanWithout()
     local p = Lab.sweptPath({ vehicle = "rig", pose = { x = 0, z = 0, yaw = 0, articulation = 0 }, curvature = 1 / 12 },
             -1, 12, 1)
     local last = p[#p]
-    -- the trailer's box (second) is turned against the tractor's (first): its corners spread
-    lu.assertTrue(#p >= 10)
-    lu.assertNotNil(last[2])
+    -- the trailer's box (second) turns away against the tractor's (first), soon so far that it would jackknife
+    lu.assertTrue(#p >= 3)
+    local a, b = last[1], last[2]
+    local ya = math.atan2(a[1] - a[7], a[2] - a[8])
+    local yb = math.atan2(b[1] - b[7], b[2] - b[8])
+    lu.assertTrue(math.abs(math.atan2(math.sin(ya - yb), math.cos(ya - yb))) > math.rad(30))
+end
+
+function TestLab:testTheSweptPathEndsWhereTheRigWouldJackknife()
+    -- backing with the steering held, the trailer folds further and further; beyond jackknifing a real rig stops (the
+    -- user saw the preview swing the trailer round through the tractor, 2026-12-08)
+    local p = Lab.sweptPath({ vehicle = "rig", pose = { x = 0, z = 0, yaw = 0, articulation = math.rad(45) },
+                              curvature = 0 }, -1, 15, 1)
+    lu.assertTrue(p.jackknifed, "it says so")
+    lu.assertTrue(#p < 15, string.format("%d steps", #p))
+    -- every step shown: the trailer's box turned at most 60 degrees against the tractor's
+    for _, step in ipairs(p) do
+        local a, b = step[1], step[2]
+        local ya = math.atan2(a[1] - a[7], a[2] - a[8])    -- front left corner minus rear left corner
+        local yb = math.atan2(b[1] - b[7], b[2] - b[8])
+        local d = math.abs(math.atan2(math.sin(ya - yb), math.cos(ya - yb)))
+        lu.assertTrue(d <= math.rad(60) + 1e-6, string.format("%.0f deg", math.deg(d)))
+    end
+    local ok = Lab.sweptPath({ vehicle = "rig", pose = { x = 0, z = 0, yaw = 0, articulation = 0 }, curvature = 0 },
+            -1, 15, 1)
+    lu.assertFalse(ok.jackknifed == true)
+    lu.assertEquals(#ok, 15)
+end
+
+function TestLab:testEveryMomentShowsTheSteeringAngle()
+    -- asked for by the user (2026-12-08): "I need to know what the wheel orientation is"
+    local c = { vehicle = "rig", sections = { { points = {} } } }
+    for a = 0, 180, 5 do
+        table.insert(c.sections[1].points, { x = 20 - 20 * math.cos(math.rad(a)), z = 20 * math.sin(math.rad(a)) })
+    end
+    local r = Lab.run(c)
+    local mid = r.samples[math.floor(#r.samples / 2)]
+    lu.assertNotNil(mid.steering)
+    -- a circle of 20 m round: the front wheels turned atan(wheelbase / 20), to the left (+x of +z: left)
+    lu.assertAlmostEquals(mid.steering, math.atan(3 / 20), math.rad(2))
+    local ch = Lab.run({ vehicle = "chopper", sections = c.sections })
+    lu.assertNotNil(ch.samples[math.floor(#ch.samples / 2)].steering, "the chopper's rear wheels")
 end
 
 function TestLab:testTheChopperToo()
