@@ -14,15 +14,24 @@ A search (hybrid A*) over the vehicle's own moves, each `step` m long:
 A move is taken if every `checkEvery` m the outline keeps `gap` to the obstacles and the articulation stays below
 maxArticulation. Cost: length, backwards times reversePenalty, a change of direction switchPenalty, a change of
 curvature steerPenalty per step. Estimate: the length of the shortest way round the obstacles on a grid (no turning
-radius), at least the straight line. States are told apart by cell, heading and (rig) articulation.
+radius), at least the straight line; onto a goal pose at least the shortest way of the vehicle's radius (Dubins, no
+obstacles) to where it comes in straight or to where it backs in (and that). States are told apart by cell, heading
+and (rig) articulation.
 A goal counts as reached within goalPosition m, goalYaw of its heading and (rig) goalArticulation: the rig stands
-where the user put it, the trailer straight behind. It is reached by driving there on the shortest way of the
-vehicle's radius (Dubins), coming in straight for the shortest lead-in (leadIns) that straightens the trailer; the
-search tries that every analyticEvery steps. A waypoint counts within waypointPosition m, any heading.
+where the user put it, the trailer straight behind. Every analyticEvery steps the search tries to get there from the
+state it is at, each way a candidate at its cost:
+  forwards       the shortest way of the vehicle's radius (Dubins), coming in straight for the shortest lead-in
+                 (leadIns, at least 10 m: the driver settles on it) that straightens the trailer
+  backwards      straight backwards onto the goal (reverse parking), only if short (reverseStretch)
+  backing in     as a driver parks: forwards to where he stops (backInPoses: the vehicle driven forwards out of the
+                 goal) and from there backwards along the way it came out
+After its first candidate the search goes on lookOn steps for a cheaper one (or until no open state can be cheaper)
+and takes the cheapest: forwards is preferred as backwards costs more. A waypoint counts within waypointPosition m,
+any heading.
 The search's way is made of fixed bends and snakes; it is smoothed afterwards: pieces in a row forwards are replaced
 by the shortest way of the vehicle's radius between their ends, when the whole way, driven again, still keeps its
-gap, passes the waypoints in their order and ends on the goal. The way comes out as course sections: forwards the tractor's (chopper's) way, backwards with a trailer the
-trailer's way, as the driver drives them.
+gap, passes the waypoints in their order and ends on the goal. The way comes out as course sections: forwards the
+tractor's (chopper's) way, backwards with a trailer the trailer's way, as the driver drives them.
 
 Planner.plan{ vehicle = "rig" | "chopper", start = {x, z, yaw}, goal = {x, z, yaw}, waypoints = { {x, z} },
               obstacles = { polygon, ... }, gap = 1, maxExpansions }
@@ -32,6 +41,8 @@ Planner.plan{ vehicle = "rig" | "chopper", start = {x, z, yaw}, goal = {x, z, ya
 local Vehicles = require("sim.Vehicles")
 local Obstacles = require("world.Obstacles")
 local Dubins = require("plan.Dubins")
+local Course = require("drive.Course")
+local Driver = require("drive.Driver")
 
 local Planner = {}
 
@@ -54,13 +65,20 @@ Planner.DEFAULTS = {
     goalPosition = 0.25,        -- m: the goal is where the user put it ...
     goalYaw = math.rad(2),      -- ... facing as the user set it ...
     goalArticulation = math.rad(2), -- ... and the trailer straight behind (asked for by the user 2026-12-08)
-    leadIns = { 0, 4, 8, 12, 16, 20, 25, 30 }, -- m straight onto the goal to try: the shortest that straightens it
+    leadIns = { 10, 15, 20, 25, 30 }, -- m straight onto the goal to try: the shortest that straightens the trailer;
+                                      -- at least 10 m: the driver (its steering lags) settles on it
+    reverseLeadIns = { 8, 12, 16, 20, 25, 30 }, -- m straight backwards onto the goal (the trailer settles on it)
+    backInStraights = { 4, 8, 12, 16, 20 }, -- m a driver drives out of the goal straight before he turns (backInPoses)
+    backInSettle = 10,          -- m straight on after the turn: the trailer straightens
+    reverseStretch = 1.5,       -- a backwards way onto the goal (before its lead-in) at most this times the straight
+                                -- line: reversing only as far as needed
     waypointPosition = 2.0,
     gap = 1.0,
     margin = 40,                -- m round everything the search may use
     maxExpansions = 60000,
     weight = 1.5,               -- the estimate counts this much (faster, a little longer ways)
     analyticEvery = 5,          -- every this many steps of the search: straight to the goal on a Dubins way?
+    lookOn = 100,               -- steps the search goes on after its first way onto the goal, for a cheaper one
 }
 
 local function normalise(a)
@@ -168,6 +186,8 @@ end
 --   { reverse, controls = { {k, ds}, ... } }  the tractor (chopper: its front axle) on these curvatures, ds m each
 --   { reverse = true, trailerCurvature, length }  the rig backwards: its trailer on an arc, steered by the
 --                                                 articulation as the driver does it
+--   { reverse = true, trailerPath }                the rig backwards: its trailer along a course section, steered
+--                                                 as drive.Driver does it (articulation, its feedback, its gains)
 
 --- a vehicle in a planning state, steering set at once (no lag: planning)
 local function vehicleAt(kind, s)
@@ -190,7 +210,8 @@ local function arcPiece(p, reverse, k, length)
 end
 
 --- drives a piece from state s. nil if it hits something or the trailer folds too far; else the new state, the
---- points of the way (forwards the tractor's, backwards with a trailer the trailer's) and the tractor's points
+--- points of the way (forwards the tractor's, backwards with a trailer the trailer's), the tractor's points and (rig)
+--- the trailer's points
 local function drive(p, kind, s, piece, obstacles)
     local v = vehicleAt(kind, s)
     local h, L = v.hitchOffset, v.drawbarLength
@@ -202,13 +223,38 @@ local function drive(p, kind, s, piece, obstacles)
         end
         return { x = v.x, z = v.z }
     end
-    local pts, tractor = { ref() }, { { x = v.x, z = v.z } }
-    local n = piece.controls and #piece.controls or math.max(1, math.floor(piece.length / p.substep + 0.5))
+    local function trailerPoint()
+        if kind == "rig" then
+            local t = v:trailerPose()
+            return { x = t.x, z = t.z }
+        end
+    end
+    local pts, tractor, trailer = { ref() }, { { x = v.x, z = v.z } }, { trailerPoint() }
+    local sec, hint = piece.trailerPath, 1
+    local n = piece.controls and #piece.controls
+            or sec and math.ceil(2 * sec.length / p.substep) + 40
+            or math.max(1, math.floor(piece.length / p.substep + 0.5))
     local travelled, nextCheck = 0, p.checkEvery
+    local D = Driver.DEFAULTS
     for i = 1, n do
         local k, d
         if piece.controls then
             k, d = piece.controls[i][1], piece.controls[i][2]
+        elseif sec then
+            local t = v:trailerPose()
+            local q = Course.project(sec, t.x, t.z, hint)
+            hint = q.index
+            if q.s >= sec.length - 1e-3 then break end
+            d = math.min(p.substep, sec.length - q.s)
+            local c = Course.curvatureAt(sec, q.s + math.max(0.5, D.reverseSpeed * D.preview))
+                    - D.trailerGainLateral * q.lateral
+                    - D.trailerGainHeading * math.sin(normalise(t.yaw + math.pi - q.yaw))
+            local aim = 0
+            for _ = 1, 3 do aim = -math.asin(clamp(c * (L + h * math.cos(aim)), -0.99, 0.99)) end
+            aim = clamp(aim, -D.aimArticulation, D.aimArticulation)
+            local theta = v:articulation()
+            k = (D.gainArticulation * (theta - aim) + math.sin(theta) / L) / (1 + h * math.cos(theta) / L)
+            k = clamp(k, -1 / v.minTurningRadius, 1 / v.minTurningRadius)
         else
             d = piece.length / n
             -- the trailer backs on its arc: the articulation that holds it there, steered to by the tractor
@@ -233,8 +279,12 @@ local function drive(p, kind, s, piece, obstacles)
         end
         table.insert(pts, ref())
         table.insert(tractor, { x = v.x, z = v.z })
+        trailer[#trailer + 1] = trailerPoint()
     end
-    return stateOf(v), pts, tractor
+    if sec and not obstacles:outlineClear(v:outline(), p.gap) then
+        return nil
+    end
+    return stateOf(v), pts, tractor, trailer
 end
 
 local function moves(p, kind)
@@ -253,8 +303,7 @@ end
 
 --- the shortest forwards way (Dubins, the vehicle's radius) from state s to pose q, as a piece. Dubins' frame: x,
 --- y = z, heading counter-clockwise from +x; there "left" turns counter-clockwise, to the right in ours
-local function dubinsControls(p, kind, s, q, controls)
-    local R = kind == "chopper" and p.chopperRadius or p.rigRadius
+local function dubinsControls(p, R, s, q, controls)
     local path = Dubins.solve({ x = s.x, y = s.z, t = math.pi / 2 - s.yaw }, { x = q.x, y = q.z, t = math.pi / 2 - q.yaw }, R)
     if path == nil then return nil end
     -- segment by segment, so that each bend is driven exactly as long as it is
@@ -272,25 +321,175 @@ end
 --- forwards from state s onto pose q. Onto the goal (isGoal) the rig comes in straight for the last leadIn m, so
 --- that its trailer stands straight behind it: the shortest lead-in that does it. Nil if each way hits something.
 --- Else the piece, the state it ends in, the points and the tractor's points.
+--- the points of a way driven on controls { {k, ds} } from pose `from` (its yaw: the direction of travel)
+local function integrate(from, controls)
+    local pts, x, z, yaw = { { x = from.x, z = from.z } }, from.x, from.z, from.yaw
+    for _, c in ipairs(controls) do
+        local mid = yaw + c[1] * c[2] / 2
+        x, z, yaw = x + math.sin(mid) * c[2], z + math.cos(mid) * c[2], yaw + c[1] * c[2]
+        table.insert(pts, { x = x, z = z })
+    end
+    return pts
+end
+
+--- a quick test before a way is driven: its reference point keeps half the vehicle's width and the gap to the
+--- obstacles (less a little, the grid is approximate) every metre. Only a way that passes it can hold.
+local function roughlyClear(p, kind, obstacles, pts)
+    local need = (kind == "chopper" and 1.65 or 1.5) + p.gap - 0.3
+    for i = 1, #pts, 4 do
+        if obstacles:distance(pts[i].x, pts[i].z) < need then return false end
+    end
+    return true
+end
+
 local function approach(p, kind, s, q, obstacles, isGoal)
     local leadIns = isGoal and p.leadIns or { 0 }
     for _, d in ipairs(leadIns) do
         local fx, fz = math.sin(q.yaw), math.cos(q.yaw)
         local pre = { x = q.x - fx * d, z = q.z - fz * d, yaw = q.yaw }
-        local controls = dubinsControls(p, kind, s, pre, {})
+        local controls = dubinsControls(p, kind == "chopper" and p.chopperRadius or p.rigRadius, s, pre, {})
         if controls then
             if d > 0 then
                 local n = math.max(1, math.floor(d / p.substep + 0.5))
                 for _ = 1, n do table.insert(controls, { 0, d / n }) end
             end
-            local piece = { reverse = false, controls = controls }
+            if roughlyClear(p, kind, obstacles, integrate(s, controls)) then
+                local piece = { reverse = false, controls = controls }
+                local e, pts, tractor = drive(p, kind, s, piece, obstacles)
+                if e and (not isGoal or math.abs(e.art) <= p.goalArticulation) then
+                    return piece, e, pts, tractor
+                end
+            end
+        end
+    end
+    return nil
+end
+
+local function onGoal(p, e, q)
+    return math.sqrt((e.x - q.x) ^ 2 + (e.z - q.z) ^ 2) <= p.goalPosition
+            and math.abs(normalise(e.yaw - q.yaw)) <= p.goalYaw and math.abs(e.art) <= p.goalArticulation
+end
+
+local function lengthOf(controls)
+    local length = 0
+    for _, c in ipairs(controls) do length = length + c[2] end
+    return length
+end
+
+--- a backwards way no longer than reverseStretch times the straight line from a to b: reversing only as far as
+--- needed (a long loop backwards is not what a driver does: he drives forwards and backs in a short way)
+local function shortEnough(p, controls, a, b)
+    return lengthOf(controls) <= p.reverseStretch * math.sqrt((a.x - b.x) ^ 2 + (a.z - b.z) ^ 2) + 1e-6
+end
+
+--- backwards from state s onto the goal pose q (reverse parking). The rig: its trailer on the shortest way of
+--- trailerRadius to where it stands behind the tractor on the goal, the last lead-in m straight, steered as the
+--- driver does it. The chopper: its front axle on the shortest way of its radius. Only short ways (shortEnough).
+--- The shortest lead-in that ends on the goal; nil if none does or each hits something. Else as approach.
+local function approachBackwards(p, kind, s, q, obstacles)
+    local fx, fz = math.sin(q.yaw), math.cos(q.yaw)
+    local v0 = vehicleAt(kind, s)
+    for _, d in ipairs(p.reverseLeadIns) do
+        local piece
+        if kind == "chopper" then
+            -- in its direction of travel (heading turned round): the lead-in ends on q, d m ahead of q it starts
+            local pre = { x = q.x + fx * d, z = q.z + fz * d, yaw = q.yaw + math.pi }
+            local controls = dubinsControls(p, p.chopperRadius, { x = s.x, z = s.z, yaw = s.yaw + math.pi }, pre, {})
+            if controls and not shortEnough(p, controls, s, pre) then controls = nil end
+            if controls then
+                local n = math.max(1, math.floor(d / p.substep + 0.5))
+                for _ = 1, n do table.insert(controls, { 0, d / n }) end
+                if roughlyClear(p, kind, obstacles, integrate({ x = s.x, z = s.z, yaw = s.yaw + math.pi }, controls)) then
+                    -- backwards the vehicle's curvature is the other way round to the one of its way
+                    for _, c in ipairs(controls) do c[1] = -c[1] end
+                    piece = { reverse = true, controls = controls }
+                end
+            end
+        else
+            local back = v0.hitchOffset + v0.drawbarLength
+            local tg = { x = q.x - fx * back, z = q.z - fz * back }
+            local tr = v0:trailerPose()
+            local from = { x = tr.x, z = tr.z, yaw = tr.yaw + math.pi }
+            local pre = { x = tg.x + fx * d, z = tg.z + fz * d, yaw = q.yaw + math.pi }
+            local controls = dubinsControls(p, p.trailerRadius, from, pre, {})
+            if controls and not shortEnough(p, controls, from, pre) then controls = nil end
+            if controls then
+                -- the trailer's way: the Dubins way, then straight onto where it stands
+                local pts = integrate(from, controls)
+                table.insert(pts, { x = tg.x, z = tg.z })
+                if roughlyClear(p, kind, obstacles, pts) then
+                    local course = Course.new({ { reverse = true, points = pts } })
+                    piece = { reverse = true, trailerPath = course.sections[1] }
+                end
+            end
+        end
+        if piece then
             local e, pts, tractor = drive(p, kind, s, piece, obstacles)
-            if e and (not isGoal or math.abs(e.art) <= p.goalArticulation) then
+            if e and onGoal(p, e, q) then
                 return piece, e, pts, tractor
             end
         end
     end
     return nil
+end
+
+local function straightOn(p, controls, d)
+    local n = math.max(1, math.floor(d / p.substep + 0.5))
+    for _ = 1, n do table.insert(controls, { 0, d / n }) end
+end
+
+--- where a driver stops to back onto the goal q, as a driver does it (forwards past, then a short way back): the
+--- vehicle driven forwards out of the goal, straight on for one of backInStraights m, a quarter turn of its radius
+--- either way, straight on backInSettle m (the trailer straightens), or straight on only. Each way out that keeps
+--- the gap, driven back (the rig: its trailer along the way the trailer came out, as the driver backs it; the
+--- chopper: on the same bends) and still ending on the goal: { pose, piece (the way back in), length }, the shortest
+--- first.
+local function backInPoses(p, kind, q, obstacles)
+    local R = kind == "chopper" and p.chopperRadius or p.rigRadius
+    local outs = {}
+    for _, a in ipairs(p.backInStraights) do
+        for _, side in ipairs({ 1, -1 }) do
+            local c = {}
+            straightOn(p, c, a)
+            local arc = math.pi / 2 * R
+            local n = math.ceil(arc / p.substep)
+            for _ = 1, n do table.insert(c, { side / R, arc / n }) end
+            straightOn(p, c, p.backInSettle)
+            table.insert(outs, c)
+        end
+        local c = {}
+        straightOn(p, c, a + p.backInSettle)
+        table.insert(outs, c)
+    end
+    local poses = {}
+    local from = { x = q.x, z = q.z, yaw = q.yaw, art = 0 }
+    for _, c in ipairs(outs) do
+        local e, _, _, trailer = drive(p, kind, from, { reverse = false, controls = c }, obstacles)
+        if e then
+            local piece
+            if kind == "chopper" then
+                -- backwards on the same bends it retraces its way
+                local back = {}
+                for i = #c, 1, -1 do table.insert(back, { c[i][1], c[i][2] }) end
+                piece = { reverse = true, controls = back }
+            else
+                local pts = {}
+                for i = #trailer, 1, -1 do table.insert(pts, trailer[i]) end
+                piece = { reverse = true, trailerPath = Course.new({ { reverse = true, points = pts } }).sections[1] }
+            end
+            -- it gets there with the trailer straight (approach): from there back in
+            local pose = { x = e.x, z = e.z, yaw = e.yaw, art = 0 }
+            local g = drive(p, kind, pose, piece, obstacles)
+            if g and onGoal(p, g, q) then
+                local length = piece.trailerPath and piece.trailerPath.length or lengthOf(piece.controls)
+                -- what backing in costs: its length backwards and the change of direction
+                table.insert(poses, { pose = pose, piece = piece, length = length,
+                                      cost = length * p.reversePenalty + p.switchPenalty })
+            end
+        end
+    end
+    table.sort(poses, function(a, b) return a.length < b.length end)
+    return poses
 end
 
 ---------------------------------------------------------------------------------------------------------------------
@@ -317,13 +516,60 @@ local function searchLeg(p, kind, start, goal, obstacles, bounds, isWaypoint)
         return d <= p.goalPosition and math.abs(normalise(s.yaw - goal.yaw)) <= p.goalYaw
                 and math.abs(s.art) <= p.goalArticulation
     end
-    local root = { s = start, g = 0, f = p.weight * h(start.x, start.z) }
+    local backIn = not isWaypoint and backInPoses(p, kind, goal, obstacles) or {}
+    -- onto a goal pose at least the shortest way of the vehicle's radius (no obstacles) to where its shortest
+    -- lead-in starts and the lead-in, or to where it backs in and backing in: it tells the search which headings
+    -- lead there, and that it comes in straight
+    local R = kind == "chopper" and p.chopperRadius or p.rigRadius
+    local ends = {}
+    if not isWaypoint then
+        local d = p.leadIns[1]
+        table.insert(ends, { x = goal.x - math.sin(goal.yaw) * d, y = goal.z - math.cos(goal.yaw) * d,
+                             t = math.pi / 2 - goal.yaw, cost = d })
+        for _, b in ipairs(backIn) do
+            table.insert(ends, { x = b.pose.x, y = b.pose.z, t = math.pi / 2 - b.pose.yaw, cost = b.cost })
+        end
+    end
+    local function estimate(s)
+        local e = h(s.x, s.z)
+        local from, way = { x = s.x, y = s.z, t = math.pi / 2 - s.yaw }, math.huge
+        for _, q in ipairs(ends) do
+            local path = Dubins.solve(from, q, R)
+            if path then way = math.min(way, Dubins.length(path) + q.cost) end
+        end
+        return way < math.huge and math.max(e, way) or e
+    end
+    local root = { s = start, g = 0, f = p.weight * estimate(start) }
     local heap = newHeap()
     heap:push(root)
     local closed = {}
     local expansions = 0
+    local candidate                 -- the cheapest way onto the goal found so far
+    local lookUntil                 -- the search looks for a cheaper one until this step
+    --- a way onto the goal from node: pieces { {piece, state after it} }, a candidate at its cost (the search takes
+    --- the cheapest; forwards preferred: backwards costs more, as with the moves)
+    local function offer(node, chain)
+        local parent, g, move = node, node.g, node.move
+        for _, c in ipairs(chain) do
+            local piece = c[1]
+            local length = piece.trailerPath and piece.trailerPath.length or lengthOf(piece.controls)
+            g = g + length * (piece.reverse and p.reversePenalty or 1)
+            if move and move.reverse ~= piece.reverse then
+                g = g + p.switchPenalty
+            end
+            move = { reverse = piece.reverse, steer = 0 }
+            parent = { s = c[2], g = g, f = g, parent = parent, piece = piece, move = move }
+        end
+        if candidate == nil or g < candidate.g then
+            candidate = parent
+        end
+        lookUntil = lookUntil or expansions + p.lookOn
+    end
     while true do
         local node = heap:pop()
+        if candidate and (node == nil or expansions >= lookUntil or node.f >= candidate.g) then
+            return candidate, nil, expansions
+        end
         if node == nil then
             return nil, "no way found", expansions
         end
@@ -334,11 +580,24 @@ local function searchLeg(p, kind, start, goal, obstacles, bounds, isWaypoint)
                 return node, nil, expansions
             end
             expansions = expansions + 1
-            if not isWaypoint and expansions % p.analyticEvery == 1 then
-                local piece, s = approach(p, kind, node.s, goal, obstacles, true)
-                if piece then
-                    return { s = s, g = node.g, f = node.g, parent = node, piece = piece,
-                             move = { reverse = false, steer = 0 } }, nil, expansions
+            if not isWaypoint and expansions % p.analyticEvery == 1 and (candidate == nil
+                    or node.g + math.sqrt((node.s.x - goal.x) ^ 2 + (node.s.z - goal.z) ^ 2) < candidate.g) then
+                -- onto the goal from here: forwards, backwards, forwards to where it backs in and back in
+                for _, try in ipairs({ approach, approachBackwards }) do
+                    local piece, s = try(p, kind, node.s, goal, obstacles, true)
+                    if piece then offer(node, { { piece, s } }) end
+                end
+                for _, b in ipairs(backIn) do
+                    -- at least the straight line there and backing in: tried only if that could be cheaper
+                    local piece, s
+                    if candidate == nil or node.g + math.sqrt((node.s.x - b.pose.x) ^ 2 + (node.s.z - b.pose.z) ^ 2)
+                            + b.cost < candidate.g then
+                        piece, s = approach(p, kind, node.s, b.pose, obstacles, true)
+                    end
+                    if piece then
+                        local e = drive(p, kind, s, b.piece, obstacles)
+                        if e and onGoal(p, e, goal) then offer(node, { { piece, s }, { b.piece, e } }) end
+                    end
                 end
             end
             if expansions > p.maxExpansions then
@@ -356,7 +615,7 @@ local function searchLeg(p, kind, start, goal, obstacles, bounds, isWaypoint)
                         cost = cost + p.steerPenalty * math.abs(m.steer - node.move.steer)
                     end
                     local g = node.g + cost
-                    heap:push({ s = s, g = g, f = g + p.weight * h(s.x, s.z), parent = node, move = m, piece = m.piece })
+                    heap:push({ s = s, g = g, f = g + p.weight * estimate(s), parent = node, move = m, piece = m.piece })
                 end
             end
         end

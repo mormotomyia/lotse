@@ -1,12 +1,39 @@
 --[[
 Every challenge the user saved (drive-lab/challenges/*.json, from the web page) must be passed: within its own limits
 (decided by the user 2026-12-08: "I want to give you challenges, and you have to solve all of them").
+A planned challenge (with "planned", "startPose" and "goal") is planned again with the current planner and the new
+way is driven: a saved plan cannot go stale. A drawn challenge is driven as it was drawn.
 ]]
 local lu = require("luaunit")
 local Json = require("Json")
 local Lab = require("Lab")
+local Planner = require("plan.Planner")
 
 TestChallenges = {}
+
+local function isPlanned(c)
+    return c.planned ~= nil and c.startPose ~= nil and c.goal ~= nil
+end
+
+--- the run of a challenge, or nil and why the planner found no way; a planned challenge is planned again
+local function judge(c)
+    if not isPlanned(c) then
+        return Lab.run(c)
+    end
+    local plan = Planner.plan({ vehicle = c.vehicle, start = c.startPose, goal = c.goal, waypoints = c.waypoints or {},
+                                obstacles = c.obstacles or {}, gap = c.gap })
+    if not plan.sections then
+        return nil, "the planner found no way: " .. tostring(plan.reason)
+    end
+    return Lab.run({ vehicle = c.vehicle, sections = plan.sections, start = c.startPose, goal = c.goal,
+                     obstacles = c.obstacles, limits = c.limits, speed = c.speed, reverseSpeed = c.reverseSpeed,
+                     maxTime = c.maxTime })
+end
+
+local function assertPassed(name, r, why)
+    lu.assertNotNil(r, name .. ": " .. tostring(why))
+    lu.assertTrue(r.passed, name .. ": " .. table.concat(r.failures, "; "))
+end
 
 local function challengeFiles()
     local dir = LAB .. "/challenges"
@@ -23,13 +50,24 @@ local function challengeFiles()
     return names, dir
 end
 
+--- a tiny planned challenge whose saved plan is wrong (it leads off sideways): planned again, it still passes
+function TestChallenges:testAPlannedChallengeIsPlannedAgain()
+    local wrong = { { reverse = false, points = { { x = 0, z = 0 }, { x = 20, z = 5 }, { x = 40, z = 5 } } } }
+    local r, why = judge({
+        vehicle = "rig", drawn = {}, sections = wrong, planned = wrong,
+        startPose = { x = 0, z = 0, yaw = 0 }, start = { x = 0, z = 0, yaw = 0 }, goal = { x = 0, z = 30, yaw = 0 },
+        obstacles = {}, waypoints = {}, gap = 1,
+        limits = { endPosition = 0.3, endHeading = 3, lateral = 0.5, trailerLateral = 0.5, maxTime = 120 },
+    })
+    assertPassed("planned fixture", r, why)
+end
+
 local names, dir = challengeFiles()
 for _, name in ipairs(names) do
     TestChallenges["test_" .. name:gsub("%-", "_")] = function()
         local f = assert(io.open(dir .. "/" .. name .. ".json", "rb"))
         local challenge = Json.decode(f:read("*a"))
         f:close()
-        local r = Lab.run(challenge)
-        lu.assertTrue(r.passed, name .. ": " .. table.concat(r.failures, "; "))
+        assertPassed(name, judge(challenge))
     end
 end

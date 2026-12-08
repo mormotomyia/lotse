@@ -72,6 +72,32 @@ local function assertOnTheGoal(run)
     lu.assertTrue(g.trailerHeading <= 3, string.format("trailer %.1f deg off the goal's heading", g.trailerHeading))
 end
 
+--- the way goes forwards only
+local function assertForwards(r)
+    for i, s in ipairs(r.sections) do lu.assertFalse(s.reverse, "section " .. i .. " backwards") end
+end
+
+--- the search stopped soon (a planner that takes minutes is of no use in the game)
+local function assertQuick(r, most)
+    lu.assertTrue(r.expansions <= most, string.format("%d steps of the search > %d", r.expansions, most))
+end
+
+--- reverse parking as a driver does it: forwards past the bay, then a short way back into it (asked for 2026-12-08:
+--- reversing only as far as needed)
+local function assertParksLikeADriver(r)
+    lu.assertTrue(r.sections[#r.sections].reverse, "it ends backwards")
+    lu.assertTrue(#r.sections >= 2 and not r.sections[#r.sections - 1].reverse, "forwards before it backs in")
+    local back = 0
+    for _, s in ipairs(r.sections) do
+        if s.reverse then
+            for i = 2, #s.points do
+                back = back + math.sqrt((s.points[i].x - s.points[i - 1].x) ^ 2 + (s.points[i].z - s.points[i - 1].z) ^ 2)
+            end
+        end
+    end
+    lu.assertTrue(back <= 40, string.format("%.1f m backwards", back))
+end
+
 TestPlanner = {}
 
 function TestPlanner:testInTheOpenStraightOn()
@@ -88,6 +114,8 @@ function TestPlanner:testRoundAWallAndTheRigDrivesIt()
                 obstacles = { rect(-12, 30, 12, 36) } }
     local r = plan(t)
     lu.assertNotNil(r.sections, r.reason)
+    assertForwards(r)
+    assertQuick(r, 500)
     local run = drive(t, r.sections)
     lu.assertTrue(run.finished)
     lu.assertTrue(run.metrics.minClearance > 0, string.format("clearance %.2f m", run.metrics.minClearance))
@@ -100,6 +128,8 @@ function TestPlanner:testInALane26mWideItTurnsRoundForwards()
                 obstacles = { rect(-38, -60, -13, 60), rect(13, -60, 38, 60) } }
     local r = plan(t)
     lu.assertNotNil(r.sections, r.reason)
+    assertForwards(r)
+    assertQuick(r, 1000)
     local run = driveToGoal(t, r.sections)
     lu.assertTrue(run.finished)
     lu.assertTrue(run.metrics.minClearance > 0, string.format("clearance %.2f m", run.metrics.minClearance))
@@ -115,6 +145,7 @@ function TestPlanner:testFacingAWallItBacksUpFirst()
     local backs = false
     for _, s in ipairs(r.sections) do if s.reverse then backs = true end end
     lu.assertTrue(backs, "a reversing move")
+    assertQuick(r, 1000)
     local run = driveToGoal(t, r.sections)
     lu.assertTrue(run.finished)
     lu.assertFalse(run.metrics.jackknifed)
@@ -127,6 +158,7 @@ function TestPlanner:testThroughTheWaypointsInTheirOrder()
                 waypoints = { { x = 20, z = 40 } } }
     local r = plan(t)
     lu.assertNotNil(r.sections, r.reason)
+    assertQuick(r, 500)
     local near = math.huge
     for _, s in ipairs(r.sections) do
         for _, p in ipairs(s.points) do near = math.min(near, math.sqrt((p.x - 20) ^ 2 + (p.z - 40) ^ 2)) end
@@ -188,4 +220,37 @@ function TestPlanner:testNoDetoursInTheOpen()
     local n = bendChanges(r.sections)
     lu.assertTrue(n <= 2, string.format("%d changes of bend", n))
     lu.assertTrue(r.length <= 1.1 * 100 + 10, string.format("%.1f m", r.length))
+end
+
+-- reverse parking (stage 1 of the user's scenarios, 2026-12-08): a bay 5 m wide off a road, the goal facing out of it
+-- (the chopper backs in only with its body: its header, 7.5 m wide, stays out on the road)
+local function bay()
+    return { rect(-25, -32, -2.5, -6), rect(2.5, -32, 25, -6), rect(-2.5, -34, 2.5, -32) }
+end
+
+function TestPlanner:testTheRigBacksIntoABay()
+    local t = { start = { x = -40, z = 0, yaw = math.pi / 2 }, goal = { x = 0, z = -10, yaw = 0 }, gap = 0.5,
+                obstacles = bay() }
+    local r = plan(t)
+    lu.assertNotNil(r.sections, r.reason)
+    assertParksLikeADriver(r)
+    assertQuick(r, 1000)
+    local run = driveToGoal(t, r.sections)
+    lu.assertTrue(run.finished)
+    lu.assertFalse(run.metrics.jackknifed)
+    lu.assertTrue(run.metrics.minClearance > 0, string.format("clearance %.2f m", run.metrics.minClearance))
+    assertOnTheGoal(run)
+end
+
+function TestPlanner:testTheChopperBacksIntoABay()
+    local t = { vehicle = "chopper", start = { x = -40, z = 0, yaw = math.pi / 2 }, goal = { x = 0, z = -4, yaw = 0 },
+                gap = 0.5, obstacles = bay() }
+    local r = plan(t)
+    lu.assertNotNil(r.sections, r.reason)
+    assertParksLikeADriver(r)
+    assertQuick(r, 1000)
+    local run = driveToGoal(t, r.sections)
+    lu.assertTrue(run.finished)
+    lu.assertTrue(run.metrics.minClearance > 0, string.format("clearance %.2f m", run.metrics.minClearance))
+    assertOnTheGoal(run)
 end
