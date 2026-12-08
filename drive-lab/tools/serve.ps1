@@ -7,14 +7,19 @@
 #   GET  /challenges            the names of the saved challenges (JSON array)
 #   GET  /challenges/<name>     one challenge
 #   POST /challenges/<name>     save one (name: letters, digits, - and _)
+#   GET  /networks              the AutoDrive road networks: every savegame's AutoDrive_config.xml (in -Games) and
+#                               drive-lab/networks/*.xml, as a JSON array of { id, label, source }
+#   GET  /network/<id>          one of them, read by drive-lab/network.lua (JSON). Only ids of that list; nothing is
+#                               ever written to a savegame folder
 # Only http://localhost: nothing outside this computer can reach it.
-param([int]$Port = 8770)
+param([int]$Port = 8770, [string]$Games = (Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'My Games\FarmingSimulator2025'))
 if ($env:PORT) { $Port = [int]$env:PORT }      # the port the preview assigned
 $ErrorActionPreference = 'Stop'
 
 $lab = Split-Path -Parent $PSScriptRoot
 $web = Join-Path $lab 'web'
 $challenges = Join-Path $lab 'challenges'
+$labNetworks = Join-Path $lab 'networks'       # the lab's own AutoDrive networks (only read)
 New-Item -ItemType Directory -Force $challenges | Out-Null
 
 . (Join-Path $PSScriptRoot 'serve-lib.ps1')
@@ -57,6 +62,12 @@ while ($listener.IsListening) {
         } elseif ($req.HttpMethod -eq 'GET' -and $path -eq '/challenges') {
             $names = @(Get-ChildItem $challenges -Filter '*.json' | ForEach-Object { '"' + $_.BaseName + '"' })
             SendText $ctx 200 'application/json' ('[' + ($names -join ',') + ']')
+        } elseif ($req.HttpMethod -eq 'GET' -and $path -eq '/networks') {
+            SendText $ctx 200 'application/json' (ConvertTo-NetworkListJson (Get-NetworkList $Games $labNetworks))
+        } elseif ($req.HttpMethod -eq 'GET' -and $path -match '^/network/(.+)$') {
+            $file = Resolve-NetworkFile (Get-NetworkList $Games $labNetworks) $Matches[1]
+            if (-not $file) { SendText $ctx 404 'text/plain' 'unknown network'; continue }
+            SendText $ctx 200 'application/json' (Invoke-LabFile $lua $lab 'network.lua' $file)
         } elseif ($path -match '^/challenges/(.+)$') {
             $name = $Matches[1]
             if (-not (Test-ChallengeName $name)) { SendText $ctx 400 'text/plain' 'bad name'; continue }

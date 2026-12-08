@@ -53,6 +53,18 @@
   .ok { color: var(--ok); font-weight: 600; } .bad { color: var(--bad); font-weight: 600; }
   #result tr.vh td { padding-top: 8px; font-weight: 600; border-bottom: 1px solid var(--line); }
   #result .breach { cursor: pointer; } #result .breach:hover { text-decoration: underline; }
+  #netSel { width: 100%; }
+  #legend .net { display: none; }
+  .sym { display: inline-block; width: 12px; height: 10px; vertical-align: middle; margin-right: 4px; position: relative; }
+  .sym.dot::after { content: ''; position: absolute; left: 3px; top: 2px; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+  .sym.dia::after { content: ''; position: absolute; left: 3px; top: 2px; width: 6px; height: 6px; transform: rotate(45deg); background: currentColor; }
+  .sym.bar::after { content: ''; position: absolute; left: 5px; top: 0; width: 3px; height: 10px; background: currentColor; }
+  .sym.line::after { content: ''; position: absolute; left: 0; top: 4px; width: 12px; height: 2px; background: currentColor; }
+  .sym.dash::after { content: ''; position: absolute; left: 0; top: 4px; width: 12px; height: 2px;
+                     background: repeating-linear-gradient(90deg, currentColor 0 4px, transparent 4px 7px); }
+  .sym.arrow::after { content: ''; position: absolute; left: 0; top: 4px; width: 12px; height: 2px; background: currentColor; }
+  .sym.arrow::before { content: ''; position: absolute; left: 5px; top: 1px; border-left: 7px solid currentColor;
+                       border-top: 4px solid transparent; border-bottom: 4px solid transparent; }
 </style>
 </head>
 <body>
@@ -64,6 +76,11 @@
   <div class="hint">Ein Klick lädt ein Szenario, fährt es und spielt es ab.</div>
   <div id="scenarios"></div>
   <div id="scenarioInfo" class="hint"></div>
+
+  <h2>Straßennetz (AutoDrive)</h2>
+  <div class="row"><select id="netSel"></select></div>
+  <div class="row"><button id="netShow">Anzeigen</button><button id="netHide">Ausblenden</button><button id="netFit">Anpassen</button></div>
+  <div id="netInfo" class="hint"></div>
 
   <h2>Fahrzeuge</h2>
   <div id="fleet"></div>
@@ -148,6 +165,16 @@
     <div class="multi"><span class="sw" style="background:repeating-linear-gradient(90deg,#555 0 4px,transparent 4px 7px)"></span>Kurs rückwärts (gestrichelt)</div>
     <div class="multi"><span class="sw" style="background:var(--ok)"></span>Abstand zum Vordermann reicht (Regel A)</div>
     <div class="multi"><span class="sw" style="background:var(--bad)"></span>Abstand zu klein</div>
+    <div class="net" style="margin-top:4px"><b>Straßennetz (AutoDrive)</b></div>
+    <div class="net"><span class="sym arrow" style="color:#6f6c64"></span>Einbahn (Pfeile beim Hineinzoomen)</div>
+    <div class="net"><span class="sym line" style="color:#6f6c64"></span>beide Richtungen</div>
+    <div class="net"><span class="sym dash" style="color:#6f6c64"></span>rückwärts zu fahren</div>
+    <div class="net"><span class="sym line" style="color:#d08a2c"></span>Nebenstrecke (subprio)</div>
+    <div class="net"><span class="sym dot" style="color:#00796b"></span>Ziel (Map-Marker)</div>
+    <div class="net"><span class="sym dia" style="color:#1565c0"></span>Abzweig (split)</div>
+    <div class="net"><span class="sym dot" style="color:#c2185b"></span>Einmündung (merge)</div>
+    <div class="net"><span class="sym bar" style="color:#c62828"></span>Haltelinie</div>
+    <div class="net hint">Abzweige, Einmündungen, Haltelinien: erst beim Hineinzoomen</div>
     <div class="hint">rechts ziehen: verschieben · Mausrad: zoomen</div>
   </div>
   <div id="player">
@@ -166,6 +193,14 @@ const S = { sections: [{ reverse: false, anchors: [] }], mode: false, run: null,
             tool: 'course', obstacles: [], poly: null, start: null, goal: null, waypoints: [], planned: null,
             selObs: null, selWp: null };
 const cam = { x: 0, z: 0, scale: 6 };      // world point at the canvas centre, pixels per m
+const MIN_SCALE = 0.02;                    // zoomed out as far as a whole map (a 4x map is 4 km across)
+//--- panning and zooming: at most one drawing per frame however many mouse events come
+let drawPending = false;
+function drawSoon() {
+  if (drawPending) return;
+  drawPending = true;
+  requestAnimationFrame(() => { drawPending = false; draw(); });
+}
 const view = document.getElementById('view'), ctx = view.getContext('2d');
 const $ = id => document.getElementById(id);
 
@@ -475,7 +510,7 @@ view.addEventListener('mousedown', e => {
 window.addEventListener('mousemove', e => {
   if (!drag) return;
   if (drag.kind === 'pan') {
-    cam.x = drag.cx - (e.clientX - drag.x) / cam.scale; cam.z = drag.cz - (e.clientY - drag.z) / cam.scale; draw(); return;
+    cam.x = drag.cx - (e.clientX - drag.x) / cam.scale; cam.z = drag.cz - (e.clientY - drag.z) / cam.scale; drawSoon(); return;
   }
   const r = view.getBoundingClientRect();
   const w = toWorld(e.clientX - r.left, e.clientY - r.top);
@@ -613,9 +648,9 @@ view.addEventListener('wheel', e => {
   e.preventDefault();
   const r = view.getBoundingClientRect();
   const before = toWorld(e.clientX - r.left, e.clientY - r.top);
-  cam.scale = Math.max(1, Math.min(60, cam.scale * (e.deltaY < 0 ? 1.15 : 1 / 1.15)));
+  cam.scale = Math.max(MIN_SCALE, Math.min(60, cam.scale * (e.deltaY < 0 ? 1.15 : 1 / 1.15)));
   const after = toWorld(e.clientX - r.left, e.clientY - r.top);
-  cam.x += before.x - after.x; cam.z += before.z - after.z; draw();
+  cam.x += before.x - after.x; cam.z += before.z - after.z; drawSoon();
 }, { passive: false });
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -812,11 +847,13 @@ function polyline(pts, color, width, dash) {
   ctx.strokeStyle = color; ctx.lineWidth = width * devicePixelRatio; ctx.setLineDash(dash || []); ctx.stroke(); ctx.setLineDash([]);
 }
 function grid() {
-  const step = cam.scale > 12 ? 1 : cam.scale > 4 ? 5 : 10;
+  // zoomed out (a whole map): coarser steps, about 10 px apart at least; all lines in one path
+  const step = cam.scale > 12 ? 1 : cam.scale > 4 ? 5 : cam.scale >= 1 ? 10 : cam.scale >= 0.2 ? 50 : cam.scale >= 0.05 ? 200 : 1000;
   const tl = toWorld(0, 0), br = toWorld(view.width / devicePixelRatio, view.height / devicePixelRatio);
-  ctx.lineWidth = 1; ctx.strokeStyle = '#e6e3da';
-  for (let x = Math.floor(tl.x / step) * step; x <= br.x; x += step) { ctx.beginPath(); ctx.moveTo(X(x), 0); ctx.lineTo(X(x), view.height); ctx.stroke(); }
-  for (let z = Math.floor(br.z / step) * step; z <= tl.z; z += step) { ctx.beginPath(); ctx.moveTo(0, Y(z)); ctx.lineTo(view.width, Y(z)); ctx.stroke(); }
+  ctx.lineWidth = 1; ctx.strokeStyle = '#e6e3da'; ctx.beginPath();
+  for (let x = Math.floor(tl.x / step) * step; x <= br.x; x += step) { ctx.moveTo(X(x), 0); ctx.lineTo(X(x), view.height); }
+  for (let z = Math.floor(tl.z / step) * step; z <= br.z; z += step) { ctx.moveTo(0, Y(z)); ctx.lineTo(view.width, Y(z)); }
+  ctx.stroke();
   ctx.strokeStyle = '#cfcabd'; ctx.beginPath(); ctx.moveTo(X(0), 0); ctx.lineTo(X(0), view.height); ctx.moveTo(0, Y(0)); ctx.lineTo(view.width, Y(0)); ctx.stroke();
 }
 function sweep(steps, color) {
@@ -853,6 +890,7 @@ function draw() {
   if (!view.width) return;
   ctx.clearRect(0, 0, view.width, view.height);
   grid();
+  drawNetwork();      // the AutoDrive road network: under everything else
   // obstacles, the one being drawn
   S.obstacles.forEach((o, i) => {
     ctx.beginPath(); o.forEach((p, k) => k ? ctx.lineTo(X(p.x), Y(p.z)) : ctx.moveTo(X(p.x), Y(p.z))); ctx.closePath();
@@ -1132,6 +1170,215 @@ function fit() {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+// the AutoDrive road network (decided by the user 2026-12-08: we use the road network of the mod AutoDrive). The
+// server reads it with drive-lab/network.lua: { mapName, nodes [{id, x, z, flags}], edges [{a, b, kind: one | dual |
+// reverse}], markers [{id, name, group, x, z}], junctions [{node, kind: split | merge, x, z}], stopLines [{node, x, z,
+// dist}], bounds {minX, maxX, minZ, maxZ} }. It is drawn under everything else. A map has some 10 000 nodes: the
+// edges are kept as flat arrays, one per look, culled to the view and drawn as one path per look; arrowheads,
+// junctions and stop lines only when zoomed in far enough to see them.
+// AutoDrive's node flags (scripts/AutoDrive.lua): 1 subprio, 2 traffic system, 4 traffic system connection, 8 field point
+const AD_FLAGS = { 1: 'subprio', 2: 'Verkehrssystem', 4: 'Verkehrssystem-Anschluss', 8: 'Feldpunkt' };
+const AD_SUBPRIO = 1;
+const NET_LOOK = { main: '#6f6c64', sub: '#d08a2c', marker: '#00796b', split: '#1565c0', merge: '#c2185b', stop: '#c62828' };
+const NET_ARROWS_FROM = 0.8, NET_JUNCTIONS_FROM = 0.4, NET_STOPS_FROM = 0.8;      // px per m
+const NET = { list: [], id: null, data: null, prep: null, shown: false, ms: 0, msShownAt: 0 };
+
+//--- the network made ready to draw: per look (kind x subprio) the segments as [ax, az, bx, bz, ...] and, for the
+//--- one-way looks, each segment's length along the look's segments before it (where the arrowheads go); the stop
+//--- lines with the lane's direction there
+function prepNetwork(d) {
+  const at = new Map();
+  (d.nodes || []).forEach(n => at.set(n.id, n));
+  const looks = {};
+  const lookOf = (kind, sub) => {
+    const key = kind + (sub ? '-sub' : '');
+    return looks[key] || (looks[key] = { kind, sub, color: sub ? NET_LOOK.sub : NET_LOOK.main, dash: kind === 'reverse',
+                                         arrows: kind !== 'dual', seg: [], len: [] });
+  };
+  const dirIn = new Map(), dirOut = new Map();
+  const counts = { one: 0, dual: 0, reverse: 0 };
+  (d.edges || []).forEach(e => {
+    const a = at.get(e.a), b = at.get(e.b);
+    if (!a || !b) return;
+    const kind = e.kind === 'dual' || e.kind === 'reverse' ? e.kind : 'one';
+    counts[kind]++;
+    // its look: subprio when the node it leads to is (both ends when it goes both ways)
+    const sub = kind === 'dual' ? ((a.flags | b.flags) & AD_SUBPRIO) !== 0 : ((b.flags || 0) & AD_SUBPRIO) !== 0;
+    const L = lookOf(kind, sub);
+    L.seg.push(a.x, a.z, b.x, b.z);
+    L.len.push(Math.hypot(b.x - a.x, b.z - a.z));
+    if (!dirIn.has(e.b)) dirIn.set(e.b, [b.x - a.x, b.z - a.z]);
+    if (!dirOut.has(e.a)) dirOut.set(e.a, [b.x - a.x, b.z - a.z]);
+  });
+  const groups = Object.values(looks).map(L => {
+    const cum = new Float64Array(L.len.length);
+    for (let i = 1; i < L.len.length; i++) cum[i] = cum[i - 1] + L.len[i - 1];
+    return { ...L, seg: Float64Array.from(L.seg), len: Float64Array.from(L.len), cum };
+  });
+  // dual under one-way, subprio under main
+  const order = g => (g.kind === 'dual' ? 0 : g.kind === 'reverse' ? 1 : 2) + (g.sub ? 0 : 3);
+  groups.sort((p, q) => order(p) - order(q));
+  // a stop line lies `dist` m before its merge (node) on its branch: the lane's direction there is the segment it lies
+  // on (the nearest; it keeps clear of the other branches), else the direction into its branch's first node
+  const stops = (d.stopLines || []).map(s => {
+    let best = Infinity, v = null;
+    for (const g of groups) {
+      const q = g.seg;
+      for (let i = 0; i < q.length; i += 4) {
+        const dx = q[i + 2] - q[i], dz = q[i + 3] - q[i + 1], l2 = dx * dx + dz * dz;
+        if (!l2) continue;
+        const u = Math.max(0, Math.min(1, ((s.x - q[i]) * dx + (s.z - q[i + 1]) * dz) / l2));
+        const ex = q[i] + dx * u - s.x, ez = q[i + 1] + dz * u - s.z, e2 = ex * ex + ez * ez;
+        if (e2 < best) { best = e2; v = [dx, dz]; }
+      }
+    }
+    v = v || dirIn.get(s.branch) || dirIn.get(s.node) || dirOut.get(s.node) || [1, 0];
+    const l = Math.hypot(v[0], v[1]) || 1;
+    return { x: s.x, z: s.z, ux: v[0] / l, uz: v[1] / l };
+  });
+  let b = d.bounds;
+  if (!b || !isFinite(b.minX)) {
+    b = { minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity };
+    (d.nodes || []).forEach(n => { b.minX = Math.min(b.minX, n.x); b.maxX = Math.max(b.maxX, n.x);
+                                   b.minZ = Math.min(b.minZ, n.z); b.maxZ = Math.max(b.maxZ, n.z); });
+  }
+  const flags = {};
+  (d.nodes || []).forEach(n => { flags[n.flags || 0] = (flags[n.flags || 0] || 0) + 1; });
+  return { groups, stops, markers: d.markers || [], junctions: d.junctions || [], bounds: b, counts, flags,
+           nodes: (d.nodes || []).length };
+}
+
+function drawNetwork() {
+  const P = NET.prep;
+  if (!NET.shown || !P) return;
+  const t0 = performance.now(), dpr = devicePixelRatio, k = cam.scale * dpr;
+  // the view in world m, a little larger (a segment's end may lie outside while it crosses the view)
+  const ox = view.width / 2 - cam.x * k, oz = view.height / 2 - cam.z * k;      // X(x) = ox + x * k
+  const pad = 20 / k;
+  const x0 = (0 - ox) / k - pad, x1 = (view.width - ox) / k + pad, z0 = (0 - oz) / k - pad, z1 = (view.height - oz) / k + pad;
+  const inView = (x, z) => x >= x0 && x <= x1 && z >= z0 && z <= z1;
+  // the edges: one path per look
+  ctx.lineWidth = Math.max(1 * dpr, Math.min(2.5 * dpr, 0.35 * k));
+  ctx.lineCap = 'butt';
+  const arrows = cam.scale >= NET_ARROWS_FROM;
+  // an arrowhead every ~70 px along the way (the spacing in m a power of 2: they stay put while zooming)
+  const spacing = Math.pow(2, Math.ceil(Math.log2(70 / cam.scale))), head = 5 * dpr;
+  for (const g of P.groups) {
+    const s = g.seg, n = g.len.length;
+    ctx.beginPath();
+    for (let i = 0; i < n; i++) {
+      const ax = s[4 * i], az = s[4 * i + 1], bx = s[4 * i + 2], bz = s[4 * i + 3];
+      if ((ax < x0 && bx < x0) || (ax > x1 && bx > x1) || (az < z0 && bz < z0) || (az > z1 && bz > z1)) continue;
+      ctx.moveTo(ox + ax * k, oz + az * k); ctx.lineTo(ox + bx * k, oz + bz * k);
+    }
+    ctx.strokeStyle = g.color; ctx.setLineDash(g.dash ? [6 * dpr, 4 * dpr] : []); ctx.stroke();
+    if (!(arrows && g.arrows)) continue;
+    ctx.beginPath();
+    for (let i = 0; i < n; i++) {
+      const ax = s[4 * i], az = s[4 * i + 1], bx = s[4 * i + 2], bz = s[4 * i + 3], l = g.len[i];
+      if (l <= 0 || (ax < x0 && bx < x0) || (ax > x1 && bx > x1) || (az < z0 && bz < z0) || (az > z1 && bz > z1)) continue;
+      const c0 = g.cum[i], ux = (bx - ax) / l, uz = (bz - az) / l;
+      for (let m = Math.ceil(c0 / spacing) * spacing; m < c0 + l; m += spacing) {
+        const t = m - c0, px = ox + (ax + ux * t) * k, pz = oz + (az + uz * t) * k;
+        // a small filled triangle, its tip ahead
+        ctx.moveTo(px + ux * head, pz + uz * head);
+        ctx.lineTo(px - ux * head - uz * head * 0.6, pz - uz * head + ux * head * 0.6);
+        ctx.lineTo(px - ux * head + uz * head * 0.6, pz - uz * head - ux * head * 0.6);
+        ctx.closePath();
+      }
+    }
+    ctx.fillStyle = g.color; ctx.fill();
+  }
+  ctx.setLineDash([]);
+  // stop lines: a bar across the lane (4 m, at least 8 px)
+  if (cam.scale >= NET_STOPS_FROM && P.stops.length) {
+    const half = Math.max(4 * dpr, 2 * k);
+    ctx.beginPath();
+    for (const s of P.stops) {
+      if (!inView(s.x, s.z)) continue;
+      const px = ox + s.x * k, pz = oz + s.z * k;
+      ctx.moveTo(px - s.uz * half, pz + s.ux * half); ctx.lineTo(px + s.uz * half, pz - s.ux * half);
+    }
+    ctx.strokeStyle = NET_LOOK.stop; ctx.lineWidth = 3 * dpr; ctx.stroke();
+  }
+  // junctions: split a diamond, merge a dot
+  if (cam.scale >= NET_JUNCTIONS_FROM && P.junctions.length) {
+    const r = 3.5 * dpr;
+    for (const kind of ['split', 'merge']) {
+      ctx.beginPath();
+      for (const j of P.junctions) {
+        if (j.kind !== kind || !inView(j.x, j.z)) continue;
+        const px = ox + j.x * k, pz = oz + j.z * k;
+        if (kind === 'split') { ctx.moveTo(px, pz - r); ctx.lineTo(px + r, pz); ctx.lineTo(px, pz + r); ctx.lineTo(px - r, pz); ctx.closePath(); }
+        else { ctx.moveTo(px + r, pz); ctx.arc(px, pz, r, 0, 2 * Math.PI); }
+      }
+      ctx.fillStyle = NET_LOOK[kind]; ctx.fill();
+    }
+  }
+  // map markers: a dot with its name
+  if (P.markers.length) {
+    ctx.font = `${11 * dpr}px system-ui`; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
+    for (const m of P.markers) {
+      if (!inView(m.x, m.z)) continue;
+      const px = ox + m.x * k, pz = oz + m.z * k;
+      ctx.fillStyle = NET_LOOK.marker; ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5 * dpr;
+      ctx.beginPath(); ctx.arc(px, pz, 4.5 * dpr, 0, 2 * Math.PI); ctx.fill(); ctx.stroke();
+      ctx.lineWidth = 3 * dpr; ctx.strokeText(m.name, px + 7 * dpr, pz); ctx.fillText(m.name, px + 7 * dpr, pz);
+    }
+    ctx.textBaseline = 'alphabetic'; ctx.lineJoin = 'miter';
+  }
+  // how long it took (shown under the network's facts, at most a few times a second)
+  NET.ms = performance.now() - t0;
+  if (t0 - NET.msShownAt > 300) { NET.msShownAt = t0; const el = $('netMs'); if (el) el.textContent = `gezeichnet in ${de(NET.ms)} ms`; }
+}
+
+//--- the view onto the whole network
+function fitNetwork() {
+  const P = NET.prep;
+  if (!P || !isFinite(P.bounds.minX)) return;
+  const b = P.bounds, r = view.getBoundingClientRect();
+  cam.x = (b.minX + b.maxX) / 2; cam.z = (b.minZ + b.maxZ) / 2;
+  const w = Math.max(20, b.maxX - b.minX + 40), h = Math.max(20, b.maxZ - b.minZ + 40);
+  cam.scale = Math.max(MIN_SCALE, Math.min(30, Math.min(r.width / w, r.height / h)));
+}
+function showNetworkLegend(on) { document.querySelectorAll('#legend .net').forEach(el => el.style.display = on ? 'block' : 'none'); }
+function describeNetwork(d, P) {
+  const c = P.counts, flags = Object.keys(P.flags).sort((p, q) => P.flags[q] - P.flags[p])
+    .map(f => `${f}${AD_FLAGS[f] ? ' (' + AD_FLAGS[f] + ')' : ''} ×${P.flags[f]}`).join(', ');
+  const split = P.junctions.filter(j => j.kind === 'split').length, merge = P.junctions.length - split;
+  return `<b>${esc(d.mapName || '')}</b><br>${P.nodes} Knoten · ${c.one + c.dual + c.reverse} Verbindungen ` +
+    `(${c.one} Einbahn, ${c.dual} beide Richtungen, ${c.reverse} rückwärts)<br>${P.markers.length} Ziele · ` +
+    `${split} Abzweige · ${merge} Einmündungen · ${P.stops.length} Haltelinien<br>Flags: ${flags}<br><span id="netMs"></span>`;
+}
+//--- a network as the server gives it (or one made by hand): shown, the view onto it
+//--- (the same one again, read anew: the view stays)
+function setNetwork(d, id) {
+  const again = NET.prep && NET.id === id;
+  NET.data = d; NET.prep = prepNetwork(d); NET.id = id; NET.shown = true;
+  $('netInfo').innerHTML = describeNetwork(d, NET.prep);
+  showNetworkLegend(true);
+  if (!again) fitNetwork();
+  draw();
+}
+async function listNetworks() {
+  NET.list = await fetch('/networks').then(r => r.json()).catch(() => []);
+  $('netSel').innerHTML = NET.list.length ? NET.list.map(n => `<option value="${esc(n.id)}">${esc(n.label)}</option>`).join('')
+                                          : '<option value="">(kein Netz gefunden)</option>';
+}
+$('netShow').onclick = async () => {
+  const id = $('netSel').value;
+  if (!id) return;
+  $('netInfo').textContent = 'lädt …';
+  const d = await fetch('/network/' + encodeURIComponent(id))
+    .then(r => (r.ok ? r.json() : r.text().then(t => ({ error: t }))))
+    .catch(e => ({ error: String(e) }));
+  if (d.error || !d.nodes) { $('netInfo').innerHTML = '<span class="fail">Fehler: ' + esc(d.error || 'keine Knoten') + '</span>'; return; }
+  setNetwork(d, id);
+};
+$('netHide').onclick = () => { NET.shown = false; showNetworkLegend(false); draw(); };
+$('netFit').onclick = () => { if (NET.prep) { NET.shown = true; showNetworkLegend(true); fitNetwork(); draw(); } };
+
+// ---------------------------------------------------------------------------------------------------------------
 // playing the run
 $('time').oninput = () => { S.idx = +$('time').value; draw(); };
 $('showPreview').onchange = draw;
@@ -1234,7 +1481,7 @@ $('tractor').onchange = $('trailer').onchange = () => { dropPlan(); draw(); };
 
 window.addEventListener('resize', resize);
 F.list = [newVehicle('A', PALETTE[0])]; F.sel = 0; syncIn(); renderFleet();
-resize(); listSaved(); setTool('course');
+resize(); listSaved(); listNetworks(); setTool('course');
 </script>
 </body>
 </html>
