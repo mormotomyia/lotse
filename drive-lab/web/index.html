@@ -665,6 +665,7 @@ function vehicleChallenge(v, limits) {
   const c = { vehicle: v.vehicle, speed: v.speed, reverseSpeed: v.reverseSpeed, roundCorners: num('round'),
               drawn, sections: v.planned || drawn, limits, waypoints: v.waypoints, planned: v.planned };
   if (c.vehicle === 'rig') { c.tractor = v.tractor; c.trailer = v.trailer; }
+  if (v.route) c.route = v.route;
   if (leaderOf(v)) {
     // the same way as another: that way, lengthened backwards; nothing of its own
     Object.assign(c, { follows: v.follows, drawn: [], sections: wayOf(v), planned: null, waypoints: [] });
@@ -693,6 +694,7 @@ function challenge() {
   }
   if ($('description').textContent) c.description = $('description').textContent;
   if (S.open) c.open = S.open;      // a scenario kept to show a known problem (not judged by the tests)
+  if (S.network) c.network = S.network;   // the road network it drives on
   return c;
 }
 //--- a vehicle's entry from a single challenge or from one entry of a challenge's vehicles
@@ -705,6 +707,7 @@ function vehicleFrom(c, i) {
   if (c.reverseSpeed !== undefined) v.reverseSpeed = c.reverseSpeed;
   v.startDelay = c.startDelay || 0;
   v.follows = c.follows || null;
+  v.route = c.route || null;        // on a road network: its route (from, to), passed on unchanged
   v.sections = (c.follows ? [] : (c.drawn || c.sections || [])).filter(s => s.anchors || !c.planned).map(s => ({ reverse: !!s.reverse,
     anchors: s.anchors ? s.anchors.map(a => ({ ...a })) : s.points.map(p => anchor(p.x, p.z)) }));
   if (v.sections.length === 0) v.sections = [{ reverse: false, anchors: [] }];
@@ -716,6 +719,7 @@ function vehicleFrom(c, i) {
 }
 function setChallenge(c) {
   S.open = c.open || null;
+  S.network = c.network || null;
   const list = c.vehicles && c.vehicles.length ? c.vehicles : [c];
   F.list = list.map(vehicleFrom); F.sel = 0;
   const first = list[0];
@@ -1376,6 +1380,15 @@ $('netShow').onclick = async () => {
   setNetwork(d, id);
 };
 $('netHide').onclick = () => { NET.shown = false; showNetworkLegend(false); draw(); };
+//--- a challenge on a road network ("network": "networks/<name>.xml"): show that network under it
+async function showNetworkOf(c) {
+  if (!c || !c.network) return;
+  const m = String(c.network).match(/([A-Za-z0-9_-]+)\.xml$/);
+  const id = m && 'lab-' + m[1];
+  if (!id || !NET.list || !NET.list.some(n => n.id === id)) return;
+  $('netSel').value = id;
+  await $('netShow').onclick();
+}
 $('netFit').onclick = () => { if (NET.prep) { NET.shown = true; showNetworkLegend(true); fitNetwork(); draw(); } };
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1413,6 +1426,7 @@ async function listSaved() {
 const LESSONS = [
   { prefix: 's1-', title: 'Lektion 1 – Fahren (vorwärts, rückwärts, Hindernisse)' },
   { prefix: 'l2-', title: 'Lektion 2 – Hintereinander fahren (Regel A: Abstand)' },
+  { prefix: 'l3-', title: 'Lektion 3 – Vorfahrt auf dem Straßennetz (Regel D)' },
 ];
 const SCENE_WORDS = { 'waves': 'Wellen', 'tight-waves': 'Enge Wellen', 'wavy-lane': 'Wellengasse',
   'waves-backwards': 'Wellen rückwärts', 'slalom': 'Slalom', 'reverse-park': 'Rückwärts einparken' };
@@ -1451,6 +1465,7 @@ async function openScenario(name) {
   setChallenge(c);
   $('name').value = name; $('saved').value = name;
   $('description').textContent = c.description || '';
+  await showNetworkOf(c);
   // a planned challenge: plan it again (as the tests do), then drive
   const v = F.list[F.sel];
   if (F.list.length === 1 && v.planned && v.start && v.goal) await $('plan').onclick();
@@ -1473,6 +1488,7 @@ $('load').onclick = async () => {
   setChallenge(c);
   $('name').value = name;
   $('description').textContent = c.description || '';
+  await showNetworkOf(c);
 };
 //--- tractor and trailer: only for the rig; another rig needs another plan
 function showRigParts() { $('rigParts').style.display = $('vehicle').value === 'rig' ? '' : 'none'; }
