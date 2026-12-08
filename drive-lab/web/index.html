@@ -46,6 +46,14 @@
   <div class="row">
     <select id="vehicle"><option value="rig">Traktor mit Abladewagen</option><option value="chopper">Häcksler</option></select>
   </div>
+  <div id="rigParts">
+    <div class="row"><label>Traktor</label><select id="tractor">
+      <option value="simple">Einfach</option><option value="fendt1050" selected>Fendt 1050 Vario</option>
+      <option value="fendt930">Fendt 930 Vario</option><option value="axion960">Claas Axion 960</option></select></div>
+    <div class="row"><label>Anhänger</label><select id="trailer">
+      <option value="simple">Einfach</option><option value="cargos750" selected>Claas Cargos 750</option>
+      <option value="cargos760">Claas Cargos 760</option></select></div>
+  </div>
   <div class="row"><label>vorwärts</label><input id="speed" type="number" step="0.5" value="3"><label>m/s</label></div>
   <div class="row"><label>rückwärts</label><input id="reverseSpeed" type="number" step="0.1" value="1.5"><label>m/s</label></div>
 
@@ -140,6 +148,30 @@ const toWorld = (px, py) => ({ x: cam.x + (px * devicePixelRatio - view.width / 
 // Drag an anchor or a handle to change it; Alt while dragging a handle: only that handle (a corner).
 // Keys: R backwards from here, F forwards from here, Backspace the last anchor, Delete the selected one,
 // Escape: nothing selected, Enter: drive.
+// ---------------------------------------------------------------------------------------------------------------
+// the selectable rig's sizes, for the outlines at start and goal and the cusp of a drawn course (before a run
+// brings the real dims). These mirror lua/sim/Vehicles.lua (TRACTORS, TRAILERS); keep them in step.
+// Tractor: m round the rear axle's middle, hitch m behind it. Trailer: its axles in m behind the hitch.
+const TRACTOR_SIZES = {
+  simple:    { front: 4,    rear: 2,    width: 3,    hitch: 1.5 },
+  fendt1050: { front: 4.32, rear: 1.28, width: 2.9,  hitch: 0.849 },
+  fendt930:  { front: 4.06, rear: 1.14, width: 2.75, hitch: 0.814 },
+  axion960:  { front: 4.28, rear: 1.22, width: 2.8,  hitch: 0.745 },
+};
+const TRAILER_SIZES = {
+  simple:    { axles: [6.0], front: 4.5, rear: 5.5, width: 3 },
+  cargos750: { axles: [6.206, 7.734], length: 10.205, width: 2.75 },
+  cargos760: { axles: [5.805, 7.352, 8.880], length: 11.401, width: 2.75 },
+};
+//--- the selected rig: { tractor {front, rear, width, hitch}, trailer {drawbar, front, rear, width} }; the trailer's
+//--- pivot (where its box is measured from) is sum(d^2) / sum(d) behind the hitch, as Vehicles.trailer()
+function rigSizes() {
+  const tractor = TRACTOR_SIZES[$('tractor').value] || TRACTOR_SIZES.simple;
+  const t = TRAILER_SIZES[$('trailer').value] || TRAILER_SIZES.simple;
+  const drawbar = t.axles.reduce((a, d) => a + d * d, 0) / t.axles.reduce((a, d) => a + d, 0);
+  return { tractor, trailer: { drawbar, front: t.front ?? drawbar, rear: t.rear ?? t.length - drawbar, width: t.width } };
+}
+
 function current() { return S.sections[S.sections.length - 1]; }
 function anchor(x, z) { return { x, z, ix: x, iz: z, ox: x, oz: z }; }
 const rnd = v => Math.round(v * 10) / 10;
@@ -180,7 +212,7 @@ function setMode(reverse) {
   let start = anchor(last.x, last.z);
   const t = endDirection(cur);
   if ($('vehicle').value === 'rig' && t) {
-    const back = 7.5;
+    const rs = rigSizes(), back = rs.tractor.hitch + rs.trailer.drawbar;
     start = anchor(rnd(last.x - t.x * back), rnd(last.z - t.z * back));
   }
   S.sections.push({ reverse, anchors: [start] });
@@ -364,6 +396,7 @@ $('plan').onclick = async () => {
   $('planInfo').textContent = 'plant …';
   const task = { vehicle: $('vehicle').value, start: S.start, goal: S.goal, waypoints: S.waypoints,
                  obstacles: S.obstacles, gap: num('gap') ?? 1 };
+  if (task.vehicle === 'rig') { task.tractor = $('tractor').value; task.trailer = $('trailer').value; }
   const res = await fetch('/plan', { method: 'POST', body: JSON.stringify(task) }).then(r => r.json());
   if (res.error || !res.sections) {
     S.planned = null;
@@ -402,6 +435,7 @@ function challenge() {
   const c = { vehicle: $('vehicle').value, speed: num('speed'), reverseSpeed: num('reverseSpeed'), roundCorners: num('round'),
               drawn, sections: S.planned || drawn, limits, obstacles: S.obstacles, waypoints: S.waypoints,
               gap: num('gap') ?? 1, planned: S.planned };
+  if (c.vehicle === 'rig') { c.tractor = $('tractor').value; c.trailer = $('trailer').value; }
   if (S.start) c.startPose = S.start;
   if (S.goal) c.goal = S.goal;
   if (S.planned && S.start) c.start = S.start;
@@ -410,6 +444,9 @@ function challenge() {
 }
 function setChallenge(c) {
   $('vehicle').value = c.vehicle || 'rig';
+  // (a challenge saved before the rig had a choice: the simple tractor and trailer it was made with)
+  $('tractor').value = c.tractor || 'simple'; $('trailer').value = c.trailer || 'simple';
+  showRigParts();
   if (c.speed !== undefined) $('speed').value = c.speed;
   if (c.reverseSpeed !== undefined) $('reverseSpeed').value = c.reverseSpeed;
   if (c.roundCorners !== undefined) $('round').value = c.roundCorners;
@@ -535,8 +572,10 @@ function draw() {
     const fx = Math.sin(p.yaw), fz = Math.cos(p.yaw);
     ctx.setLineDash(dash || []);
     if ($('vehicle').value === 'rig') {
-      outlineBox(p.x, p.z, p.yaw, 3, 4, 2, color);
-      outlineBox(p.x - fx * 7.5, p.z - fz * 7.5, p.yaw, 3, 4.5, 5.5, color);
+      // the selected tractor, its trailer straight behind (its pivot: hitch + drawbar behind the rear axle)
+      const { tractor: tr, trailer: tl } = rigSizes(), back = tr.hitch + tl.drawbar;
+      outlineBox(p.x, p.z, p.yaw, tr.width, tr.front, tr.rear, color);
+      outlineBox(p.x - fx * back, p.z - fz * back, p.yaw, tl.width, tl.front, tl.rear, color);
     } else {
       outlineBox(p.x, p.z, p.yaw, 3.3, 1.5, 6.5, color);
       outlineBox(p.x + fx * 2.5, p.z + fz * 2.5, p.yaw, 7.5, 1.5, 0, color);
@@ -599,12 +638,17 @@ function draw() {
     polyline([{ x: hx, z: hz }, { x: s.tx, z: s.tz }], '#333', 1.5);
     box(s.tx, s.tz, s.tyaw, d.trailerWidth, d.trailerFront, d.trailerRear, '#e2b84a', '#7a5d10');
     box(s.x, s.z, s.yaw, d.tractorWidth, d.tractorFront, d.tractorRear, '#2e7d32', '#14451a');
-    // the wheels (asked for by the user: which way they point): trailer, tractor rear, tractor front steered
+    // the wheels (asked for by the user: which way they point) where they are and as big as they are: the trailer's
+    // axles turned by the forced steering, the tractor's rear axle, its front axle steered (defaults: the old rig)
     const t = { x: s.tx, z: s.tz };
+    const dim = (k, def) => (typeof d[k] === 'number' ? d[k] : def);
+    const axles = d.trailerAxles && d.trailerAxles.length ? d.trailerAxles : [{ ahead: 0 }];
     [-1, 1].forEach(side => {
-      wheel(t, s.tyaw, 0, side * 1.2, 0, 1.2, 0.5);
-      wheel(s, s.yaw, 0, side * 1.05, 0, 1.8, 0.6);
-      wheel(s, s.yaw, d.wheelbase, side * 0.95, s.steering || 0, 1.2, 0.45);
+      axles.forEach((a, i) => wheel(t, s.tyaw, a.ahead || 0, side * dim('trailerTrack', 2.4) / 2,
+        (s.axles && s.axles[i]) || 0, 2 * dim('trailerTyreRadius', 0.6), dim('trailerTyreWidth', 0.5)));
+      wheel(s, s.yaw, 0, side * dim('rearTrack', 2.0) / 2, 0, 2 * dim('rearTyreRadius', 0.9), dim('rearTyreWidth', 0.6));
+      wheel(s, s.yaw, dim('wheelbase', 3), side * dim('frontTrack', 1.8) / 2, s.steering || 0,
+        2 * dim('frontTyreRadius', 0.6), dim('frontTyreWidth', 0.45));
     });
   } else {
     box(s.x, s.z, s.yaw, d.bodyWidth, d.bodyFront, d.bodyRear, '#7cb342', '#2f4f12');
@@ -616,9 +660,13 @@ function draw() {
       wheel(s, s.yaw, -d.wheelbase, side * 1.1, -(s.steering || 0), 1.2, 0.5);
     });
   }
-  const st = (s.steering || 0) * 180 / Math.PI;
+  // an angle (rad, > 0 left) as "9° rechts"
+  const turned = rad => { const g = rad * 180 / Math.PI; return `${Math.abs(g).toFixed(0)}°${Math.abs(g) < 0.5 ? '' : g > 0 ? ' links' : ' rechts'}`; };
+  // the trailer's axles, front to rear, when one of them is steered (the forced steering)
+  const steered = r.vehicle === 'rig' && s.axles && s.axles.length && (d.trailerAxles || []).some(a => a.steerScale);
   $('clock').textContent = s.t.toFixed(1) + ' s' + (s.articulation !== undefined ? ` · Knick ${s.articulation.toFixed(0)}°` : '')
-    + ` · Lenkung ${Math.abs(st).toFixed(0)}°${Math.abs(st) < 0.5 ? '' : st > 0 ? ' links' : ' rechts'}`
+    + ` · Lenkung ${turned(s.steering || 0)}`
+    + (steered ? ` · Achsen ${s.axles.map(turned).join(' / ')}` : '')
     + ` · ${(Math.abs(s.speed) * 3.6).toFixed(1)} km/h${s.speed < -0.05 ? ' rückwärts' : ''}`;
 }
 function fit() {
@@ -671,7 +719,10 @@ $('load').onclick = async () => {
   $('name').value = name;
   $('description').textContent = c.description || '';
 };
-$('vehicle').onchange = draw;
+//--- tractor and trailer: only for the rig; another rig needs another plan
+function showRigParts() { $('rigParts').style.display = $('vehicle').value === 'rig' ? '' : 'none'; }
+$('vehicle').onchange = () => { showRigParts(); draw(); };
+$('tractor').onchange = $('trailer').onchange = () => { dropPlan(); draw(); };
 
 window.addEventListener('resize', resize);
 resize(); listSaved(); setTool('course');
