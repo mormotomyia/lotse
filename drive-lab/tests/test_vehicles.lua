@@ -79,3 +79,108 @@ function TestVehicles:testOutlinesForCollisionsAndTheDrawing()
     lu.assertEquals(#h:outline(), 2, "body and header")
     lu.assertAlmostEquals(h:outline()[2].width, h.headerWidth, 1e-9)
 end
+
+---------------------------------------------------------------------------------------------------------------------
+-- features/trailers.feature: trailers with several axles and forced steering, as the game computes them
+
+local KMH = 1 / 3.6
+
+local function settled(trailer, curvature, speed, seconds)
+    local rig = Vehicles.rig({ x = 0, z = 0, yaw = 0 }, { trailer = trailer })
+    drive(rig, { curvature = curvature, speed = speed }, seconds or 120)
+    return rig
+end
+
+--- the steady articulation of a one-axle trailer L m behind the hitch on a circle of radius R
+local function steadyArticulation(R, h, L)
+    return math.atan(h / R) + math.asin(L / math.sqrt(R * R + h * h))
+end
+
+--- how far the trailer's pivot is from the centre of the tractor's circle (radius R, turning left)
+local function trailerRadius(rig, R)
+    local cx, cz = rig.x + math.cos(rig.yaw) * R, rig.z - math.sin(rig.yaw) * R   -- the centre: R to the left
+    local t = rig:trailerPose()
+    return math.sqrt((t.x - cx) ^ 2 + (t.z - cz) ^ 2)
+end
+
+function TestVehicles:testTwoFixedAxlesActAsOneInBetween()
+    local rig = settled({ axles = { { distance = 6 }, { distance = 8 } } }, 1 / 15, 2)
+    local L = (36 + 64) / (6 + 8)
+    lu.assertAlmostEquals(rig.drawbarLength, L, 1e-9, "its pivot")
+    lu.assertAlmostEquals(rig:articulation(), steadyArticulation(15, rig.hitchOffset, L), math.rad(1))
+end
+
+function TestVehicles:testTheCargos750SteersItsRearAxleAgainstTheTurn()
+    local R = 15
+    local rig = settled("cargos750", 1 / R, 10 * KMH)
+    local theta = rig:articulation()
+    lu.assertTrue(theta > 0, "turning left: the tractor turned left of the trailer")
+    local angles = rig:axleAngles()
+    lu.assertEquals(#angles, 2)
+    lu.assertAlmostEquals(angles[1], 0, 1e-12, "the front axle is fixed")
+    local expected = math.max(-math.rad(15), math.min(math.rad(15), -0.7 * theta * (1 - 10 / 90)))
+    lu.assertAlmostEquals(angles[2], expected, math.rad(0.3))
+    -- with its rear axle fixed it would cut in further
+    local fixed = settled({ axles = { { distance = 6.206 }, { distance = 7.734 } } }, 1 / R, 10 * KMH)
+    lu.assertTrue(trailerRadius(rig, R) > trailerRadius(fixed, R) + 0.1,
+        string.format("steered %.2f m, fixed %.2f m from the centre", trailerRadius(rig, R), trailerRadius(fixed, R)))
+end
+
+function TestVehicles:testTheSteeringFadesWithSpeed()
+    local rig = settled("cargos750", 1 / 100, 36 * KMH, 60)
+    local theta = rig:articulation()
+    lu.assertAlmostEquals(rig.speed, 10, 1e-6)
+    lu.assertAlmostEquals(rig:axleAngles()[2], -0.7 * theta * (1 - 36 / 90), math.rad(0.05))
+end
+
+function TestVehicles:testBackingUpTheCargosStraightensItsAxle()
+    local rig = settled("cargos750", 1 / 15, 10 * KMH)
+    lu.assertTrue(math.abs(rig:axleAngles()[2]) > math.rad(5))
+    drive(rig, { curvature = 1 / 15, speed = -1 }, 3)
+    lu.assertAlmostEquals(rig:axleAngles()[2], 0, 1e-12, "straight while reversing")
+    -- straight, it backs like a wagon with two fixed axles
+    local a = Vehicles.rig({ x = 0, z = 0, yaw = 0, articulation = math.rad(5) }, { trailer = "cargos750" })
+    local b = Vehicles.rig({ x = 0, z = 0, yaw = 0, articulation = math.rad(5) },
+        { trailer = { axles = { { distance = 6.206 }, { distance = 7.734 } } } })
+    drive(a, { curvature = 0, speed = -1 }, 5)
+    drive(b, { curvature = 0, speed = -1 }, 5)
+    lu.assertAlmostEquals(a:articulation(), b:articulation(), 1e-9)
+end
+
+function TestVehicles:testTheCargos760SteersFrontWithRearAgainst()
+    local rig = settled("cargos760", 1 / 20, 10 * KMH)
+    local angles = rig:axleAngles()
+    lu.assertEquals(#angles, 3)
+    local A = rig.axleAngle
+    lu.assertTrue(A > 0)
+    lu.assertAlmostEquals(angles[1], math.min(math.rad(20), 0.2 * A), 1e-9, "front: with the turn")
+    lu.assertAlmostEquals(angles[2], 0, 1e-12, "middle: fixed")
+    lu.assertAlmostEquals(angles[3], math.max(-math.rad(15), -0.7 * A), 1e-9, "rear: against it")
+    lu.assertAlmostEquals(A, rig:articulation() * (1 - 10 / 90), math.rad(0.3))
+end
+
+function TestVehicles:testAWagonThatSteersBackwardsKeepsSteering()
+    local trailer = { axles = { { distance = 6 }, { distance = 7.5, steerScale = -1, rotMax = math.rad(15) } },
+                      steering = { startSpeed = 0, endSpeed = 90, backwards = true } }
+    local rig = Vehicles.rig({ x = 0, z = 0, yaw = 0, articulation = math.rad(8) }, { trailer = trailer })
+    drive(rig, { curvature = 0, speed = -1 }, 1)
+    local theta = rig:articulation()
+    lu.assertAlmostEquals(rig:axleAngles()[2], -theta * (1 - 3.6 / 90), math.rad(0.5))
+end
+
+function TestVehicles:testTheUsersTractors()
+    local expect = {
+        fendt1050 = { wheelbase = 3.310, radius = 6.10, hitch = 0.849, limit = 50 },
+        fendt930 = { wheelbase = 3.162, radius = 5.03, hitch = 0.814, limit = 50 },
+        axion960 = { wheelbase = 3.164, radius = 4.57, hitch = 0.745, limit = 45 },
+    }
+    for name, e in pairs(expect) do
+        local rig = Vehicles.rig({ x = 0, z = 0, yaw = 0 }, { tractor = name, trailer = "cargos750" })
+        lu.assertAlmostEquals(rig.wheelbase, e.wheelbase, 1e-3, name)
+        lu.assertAlmostEquals(rig.minTurningRadius, e.radius, 0.01, name)
+        lu.assertAlmostEquals(rig.hitchOffset, e.hitch, 1e-3, name)
+        lu.assertAlmostEquals(rig.maxArticulation, math.rad(e.limit), 1e-9, name)
+        drive(rig, { curvature = 1, speed = 1 }, 5)
+        lu.assertAlmostEquals(rig:curvature(), 1 / e.radius, 1e-6, name .. ": full lock")
+    end
+end

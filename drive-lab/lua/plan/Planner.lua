@@ -190,16 +190,19 @@ end
 --                                                 as drive.Driver does it (articulation, its feedback, its gains)
 
 --- a vehicle in a planning state, steering set at once (no lag: planning)
+--- (a state carries the rig's trailer and its forced steering's angle along)
 local function vehicleAt(kind, s)
     local v = kind == "chopper" and Vehicles.chopper({ x = s.x, z = s.z, yaw = s.yaw })
-            or Vehicles.rig({ x = s.x, z = s.z, yaw = s.yaw, articulation = s.art or 0 })
+            or Vehicles.rig({ x = s.x, z = s.z, yaw = s.yaw, articulation = s.art or 0, axleAngle = s.axle },
+                            { trailer = s.trailer, tractor = s.tractor })
     v.steeringRate, v.acceleration, v.deceleration, v.maxReverseSpeed = 1e9, 1e9, 1e9, 1e9
     v.maxSteering = math.pi / 2 - 0.01
     return v
 end
 
 local function stateOf(v)
-    return { x = v.x, z = v.z, yaw = v.yaw, art = v.articulation and v:articulation() or 0 }
+    return { x = v.x, z = v.z, yaw = v.yaw, art = v.articulation and v:articulation() or 0,
+             axle = v.axleAngle, trailer = v.trailer, tractor = v.tractor }
 end
 
 local function arcPiece(p, reverse, k, length)
@@ -216,6 +219,8 @@ local function drive(p, kind, s, piece, obstacles)
     local v = vehicleAt(kind, s)
     local h, L = v.hitchOffset, v.drawbarLength
     local trailerWay = piece.reverse and kind == "rig"
+    -- the forced steering fades with speed: as fast as the driver will drive it
+    v.assumedSpeed = (piece.reverse and Driver.DEFAULTS.reverseSpeed or Driver.DEFAULTS.speed) * 3.6
     local function ref()
         if trailerWay then
             local t = v:trailerPose()
@@ -712,7 +717,8 @@ function Planner.plan(t)
     for _, poly in ipairs(t.obstacles or {}) do for _, q in ipairs(poly) do grow(q) end end
     local bounds = { minX = minX - p.margin, maxX = maxX + p.margin, minZ = minZ - p.margin, maxZ = maxZ + p.margin }
 
-    local start = { x = t.start.x, z = t.start.z, yaw = t.start.yaw or 0, art = t.start.articulation or 0 }
+    local start = { x = t.start.x, z = t.start.z, yaw = t.start.yaw or 0, art = t.start.articulation or 0,
+                    trailer = t.trailer, tractor = t.tractor }
     if not obstacles:outlineClear(vehicleAt(kind, start):outline(), 0) then
         return { reason = "the start touches an obstacle" }
     end

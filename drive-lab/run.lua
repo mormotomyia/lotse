@@ -31,7 +31,7 @@ local ok, result = pcall(function()
     end
     return { finished = r.finished, passed = r.passed, failures = r.failures, metrics = r.metrics,
              samples = r.samples, course = { sections = sections }, vehicle = r.vehicle,
-             dims = r.vehicle == "chopper" and Vehicles.CHOPPER or Vehicles.RIG }
+             dims = r.dims }
 end)
 if ok then
     io.write(Json.encode(result))

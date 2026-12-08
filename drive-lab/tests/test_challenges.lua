@@ -20,12 +20,13 @@ local function judge(c)
     if not isPlanned(c) then
         return Lab.run(c)
     end
-    local plan = Planner.plan({ vehicle = c.vehicle, start = c.startPose, goal = c.goal, waypoints = c.waypoints or {},
-                                obstacles = c.obstacles or {}, gap = c.gap })
+    local plan = Planner.plan({ vehicle = c.vehicle, tractor = c.tractor, trailer = c.trailer, start = c.startPose,
+                                goal = c.goal, waypoints = c.waypoints or {}, obstacles = c.obstacles or {}, gap = c.gap })
     if not plan.sections then
         return nil, "the planner found no way: " .. tostring(plan.reason)
     end
-    return Lab.run({ vehicle = c.vehicle, sections = plan.sections, start = c.startPose, goal = c.goal,
+    return Lab.run({ vehicle = c.vehicle, tractor = c.tractor, trailer = c.trailer, sections = plan.sections,
+                     start = c.startPose, goal = c.goal,
                      obstacles = c.obstacles, limits = c.limits, speed = c.speed, reverseSpeed = c.reverseSpeed,
                      maxTime = c.maxTime })
 end

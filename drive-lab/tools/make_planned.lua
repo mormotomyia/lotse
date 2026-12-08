@@ -85,7 +85,8 @@ for _, spec in ipairs(CHALLENGES) do
     if next(wanted) == nil or wanted[spec.name] then
         local path = labDir .. "/challenges/" .. spec.name .. ".json"
         local t0 = os.clock()
-        local plan = Planner.plan({ vehicle = spec.vehicle, start = spec.startPose, goal = spec.goal,
+        local plan = Planner.plan({ vehicle = spec.vehicle, tractor = spec.tractor, trailer = spec.trailer,
+                                    start = spec.startPose, goal = spec.goal,
                                     waypoints = spec.waypoints, obstacles = spec.obstacles, gap = spec.gap })
         local seconds = os.clock() - t0
         local planned = plan.sections
@@ -109,7 +110,8 @@ for _, spec in ipairs(CHALLENGES) do
         f:write(Json.encode(c), "\n")
         f:close()
         if planned then
-            local r = Lab.run({ vehicle = c.vehicle, sections = planned, start = c.startPose, goal = c.goal,
+            local r = Lab.run({ vehicle = c.vehicle, tractor = c.tractor, trailer = c.trailer, sections = planned,
+                                start = c.startPose, goal = c.goal,
                                 obstacles = c.obstacles, limits = c.limits })
             local worst = 0
             for _, m in ipairs(r.metrics.sections) do worst = math.max(worst, m.worstLateral) end

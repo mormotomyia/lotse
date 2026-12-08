@@ -8,6 +8,8 @@ limits. tests/test_lab.lua describes it.
 
 Challenge (what the web page sends):
   vehicle      "rig" (tractor with trailer) or "chopper"
+  trailer      the rig's trailer: a name of Vehicles.TRAILERS (default "simple") or its data
+  tractor      the rig's tractor: a name of Vehicles.TRACTORS (default "simple")
   sections     { { reverse = bool, points = { {x, z}, ... } }, ... } (drive.Course)
   roundCorners m (optional): sharp corners rounded with this radius
   start        optional { x, z, yaw, articulation }; default: where the course starts (backwards with a trailer: the
@@ -60,17 +62,34 @@ local function corners(b)
     return out
 end
 
-local function makeVehicle(kind, pose)
+local function makeVehicle(kind, pose, trailer, tractor)
     if kind == "chopper" then
         return Vehicles.chopper(pose)
     end
-    return Vehicles.rig(pose)
+    return Vehicles.rig(pose, { trailer = trailer, tractor = tractor })
 end
 
---- the swept path of a vehicle whose steering stays as it is: { pose = {x, z, yaw, articulation}, curvature,
---- vehicle = kind }, driven `direction` (1 forwards, -1 backwards) for `distance` m: every `step` m its outline
+--- the vehicle's size and geometry, to draw it
+local function dimsOf(v)
+    local d = {}
+    for k, val in pairs(v) do
+        if type(val) == "number" then d[k] = val end
+    end
+    if v.trailerSpec then
+        -- each axle: m ahead of the trailer's pivot (trailerPose), its wheels' steering scale
+        d.trailerAxles = {}
+        for i, a in ipairs(v.trailerSpec.axles) do
+            d.trailerAxles[i] = { ahead = v.trailerSpec.pivot - a.distance, steerScale = a.steerScale }
+        end
+        d.trailer = v.trailerSpec.name
+    end
+    return d
+end
+
+--- the swept path of a vehicle whose steering stays as it is: { pose = {x, z, yaw, articulation, axleAngle},
+--- curvature, vehicle = kind, trailer }, driven `direction` (1 forwards, -1 backwards) for `distance` m: every `step` m its outline
 function Lab.sweptPath(state, direction, distance, step)
-    local v = makeVehicle(state.vehicle, state.pose)
+    local v = makeVehicle(state.vehicle, state.pose, state.trailer, state.tractor)
     v.steeringRate, v.acceleration, v.deceleration = 1e9, 1e9, 1e9
     v.maxReverseSpeed = 1e9
     local cmd = { curvature = state.curvature or 0, speed = direction * step }
@@ -100,7 +119,8 @@ local function startPose(challenge, course)
     local p = sec.points[1]
     local yaw = sec.reverse and normalise(p.yaw + math.pi) or p.yaw
     if sec.reverse and challenge.vehicle ~= "chopper" then
-        local back = Vehicles.RIG.hitchOffset + Vehicles.RIG.drawbarLength
+        local probe = Vehicles.rig({ x = 0, z = 0, yaw = 0 }, { trailer = challenge.trailer, tractor = challenge.tractor })
+        local back = probe.hitchOffset + probe.drawbarLength
         return { x = p.x + math.sin(yaw) * back, z = p.z + math.cos(yaw) * back, yaw = yaw }
     end
     return { x = p.x, z = p.z, yaw = yaw }
@@ -120,7 +140,7 @@ function Lab.run(challenge, opts)
     for k, val in pairs(opts or {}) do o[k] = val end
     local kind = challenge.vehicle or "rig"
     local course = Course.new(challenge.sections, { roundCorners = challenge.roundCorners })
-    local v = makeVehicle(kind, startPose(challenge, course))
+    local v = makeVehicle(kind, startPose(challenge, course), challenge.trailer, challenge.tractor)
     local driver = Driver.new(v, course, { speed = challenge.speed, reverseSpeed = challenge.reverseSpeed,
                                            lateralAcceleration = challenge.lateralAcceleration })
     local maxTime = challenge.maxTime or o.maxTime
@@ -153,11 +173,13 @@ function Lab.run(challenge, opts)
             if v.trailerPose then
                 local tr = v:trailerPose()
                 s.tx, s.tz, s.tyaw, s.articulation = tr.x, tr.z, tr.yaw, math.deg(v:articulation())
+                s.axles = v:axleAngles()
             end
             if t >= nextPreview - 1e-9 then
                 nextPreview = nextPreview + o.previewEvery
-                local state = { vehicle = kind, curvature = v:curvature(),
-                                pose = { x = v.x, z = v.z, yaw = v.yaw,
+                local state = { vehicle = kind, curvature = v:curvature(), trailer = challenge.trailer,
+                                tractor = challenge.tractor,
+                                pose = { x = v.x, z = v.z, yaw = v.yaw, axleAngle = v.axleAngle,
                                          articulation = v.articulation and v:articulation() or 0 } }
                 local back = Lab.sweptPath(state, -1, o.previewDistance, o.previewStep)
                 s.preview = { forward = Lab.sweptPath(state, 1, o.previewDistance, o.previewStep),
@@ -233,7 +255,7 @@ function Lab.run(challenge, opts)
         table.insert(failures, string.format("end heading %.1f deg off > %.1f deg", endHeading, L.endHeading))
     end
     return { finished = finished, passed = #failures == 0, failures = failures, metrics = metrics, samples = samples,
-             course = course, vehicle = kind }
+             course = course, vehicle = kind, dims = dimsOf(v) }
 end
 
 return Lab

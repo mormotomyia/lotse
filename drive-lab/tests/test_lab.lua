@@ -114,6 +114,29 @@ function TestLab:testEveryMomentShowsTheSteeringAngle()
     lu.assertNotNil(ch.samples[math.floor(#ch.samples / 2)].steering, "the chopper's rear wheels")
 end
 
+function TestLab:testAChallengeNamesItsTrailer()
+    -- the user's Claas Cargos 750 (2026-12-08): its axles and their angles go to the page
+    local c = straight(false)
+    c.trailer = "cargos750"
+    c.sections[1].points = { { x = 0, z = 0 }, { x = 0, z = 10 }, { x = 20, z = 30 } }
+    c.roundCorners = 12
+    local r = Lab.run(c)
+    lu.assertTrue(r.finished)
+    lu.assertEquals(#r.dims.trailerAxles, 2, "where its axles are")
+    lu.assertAlmostEquals(r.dims.drawbarLength, (6.206 ^ 2 + 7.734 ^ 2) / (6.206 + 7.734), 1e-9)
+    local turned = false
+    for _, smp in ipairs(r.samples) do
+        lu.assertEquals(#smp.axles, 2)
+        if math.abs(smp.axles[2]) > math.rad(2) then turned = true end
+    end
+    lu.assertTrue(turned, "its rear axle steers in the bend")
+    -- backwards first: the tractor ahead of the trailer's pivot
+    local b = straight(true)
+    b.trailer = "cargos760"
+    local rb = Lab.run(b)
+    lu.assertAlmostEquals(rb.samples[1].z - rb.samples[1].tz, 1.5 + rb.dims.drawbarLength, 0.01)
+end
+
 function TestLab:testTheChopperToo()
     local c = { vehicle = "chopper", sections = { { points = { { x = 0, z = 0 }, { x = 0, z = 40 } } } } }
     local r = Lab.run(c)
