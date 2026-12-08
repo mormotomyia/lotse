@@ -22,8 +22,8 @@ end
 
 --- drives the planned way and checks it (Lab with the same obstacles)
 local function drive(t, sections)
-    return Lab.run({ vehicle = t.vehicle or "rig", sections = sections, obstacles = t.obstacles,
-                     start = { x = t.start.x, z = t.start.z, yaw = t.start.yaw } })
+    return Lab.run({ vehicle = t.vehicle or "rig", tractor = t.tractor, trailer = t.trailer, sections = sections,
+                     obstacles = t.obstacles, start = { x = t.start.x, z = t.start.z, yaw = t.start.yaw } })
 end
 
 ---------------------------------------------------------------------------------------------------------------------
@@ -60,8 +60,8 @@ local function bendChanges(sections)
 end
 
 local function driveToGoal(t, sections)
-    return Lab.run({ vehicle = t.vehicle or "rig", sections = sections, obstacles = t.obstacles, goal = t.goal,
-                     start = { x = t.start.x, z = t.start.z, yaw = t.start.yaw } })
+    return Lab.run({ vehicle = t.vehicle or "rig", tractor = t.tractor, trailer = t.trailer, sections = sections,
+                     obstacles = t.obstacles, goal = t.goal, start = { x = t.start.x, z = t.start.z, yaw = t.start.yaw } })
 end
 
 local function assertOnTheGoal(run)
@@ -253,4 +253,80 @@ function TestPlanner:testTheChopperBacksIntoABay()
     lu.assertTrue(run.finished)
     lu.assertTrue(run.metrics.minClearance > 0, string.format("clearance %.2f m", run.metrics.minClearance))
     assertOnTheGoal(run)
+end
+
+---------------------------------------------------------------------------------------------------------------------
+-- features/trailers.feature: the user's tractors with his Cargos (the extreme case, the user 2026-12-08: a poor
+-- articulation limit and strong self-steering; what it handles, any easier wagon is). The planner and the driver
+-- take their limits from the vehicle: the planned way, driven, keeps clear of its joint's limit.
+
+local RIGS = {
+    { tractor = "fendt1050", trailer = "cargos750" },
+    { tractor = "fendt1050", trailer = "cargos760" },
+    { tractor = "axion960", trailer = "cargos760" },
+}
+
+local SCENARIOS = {
+    Wall = function()
+        return { start = { x = 0, z = 0, yaw = 0 }, goal = { x = 0, z = 70, yaw = 0 }, gap = 1,
+                 obstacles = { rect(-12, 30, 12, 36) } }
+    end,
+    Lane26m = function()
+        -- turning round in a lane 26 m wide: forwards if its radius allows, else backing up on the way
+        return { start = { x = 0, z = 0, yaw = 0 }, goal = { x = 0, z = -15, yaw = math.pi }, gap = 0.5,
+                 obstacles = { rect(-38, -60, -13, 60), rect(13, -60, 38, 60) } }
+    end,
+    Bay = function()
+        return { start = { x = -40, z = 0, yaw = math.pi / 2 }, goal = { x = 0, z = -10, yaw = 0 }, gap = 0.5,
+                 obstacles = bay() }
+    end,
+    UsersRun = function()
+        return { start = { x = -35.5, z = -49.4, yaw = -math.rad(15) }, goal = { x = 19, z = 29.9, yaw = 0 }, gap = 1,
+                 waypoints = { { x = 13.5, z = -18.9 } }, obstacles = { rect(-16.2, -17.6, -3.8, 21.1) } }
+    end,
+}
+
+TestPlannerRealRigs = {}
+
+for name, scenario in pairs(SCENARIOS) do
+    for _, rig in ipairs(RIGS) do
+        TestPlannerRealRigs["test" .. name .. "_" .. rig.tractor .. "_" .. rig.trailer] = function()
+            local t = scenario()
+            t.tractor, t.trailer = rig.tractor, rig.trailer
+            local r = plan(t)
+            lu.assertNotNil(r.sections, r.reason)
+            assertQuick(r, 1500)
+            if name == "Bay" then assertParksLikeADriver(r) end
+            local run = driveToGoal(t, r.sections)
+            lu.assertFalse(run.metrics.jackknifed, "jackknifed")
+            lu.assertTrue(run.finished)
+            lu.assertTrue(run.metrics.minClearance > 0, string.format("clearance %.2f m", run.metrics.minClearance))
+            assertOnTheGoal(run)
+        end
+    end
+end
+
+function TestPlannerRealRigs:testItsLimitsComeFromTheVehicle()
+    local Vehicles = require("sim.Vehicles")
+    local Driver = require("drive.Driver")
+    for _, rig in ipairs({ { tractor = "simple", trailer = "simple" }, RIGS[1], RIGS[2], RIGS[3] }) do
+        local name = rig.tractor .. "+" .. rig.trailer
+        local L = Planner.limits(rig)
+        local v = Vehicles.rig({ x = 0, z = 0, yaw = 0 }, rig)
+        -- it plans below the joint's limit, and below what the driver aims at most
+        lu.assertTrue(L.maxArticulation <= v.maxArticulation - math.rad(5) + 1e-9, name)
+        lu.assertTrue(L.maxArticulation <= Driver.aimLimit(v) + 1e-9, name)
+        lu.assertTrue(L.rigRadius >= v.minTurningRadius - 1e-9, name)
+        -- round and round on its forwards radius, as fast as the driver drives, the trailer settles below the limit
+        v.assumedSpeed = Driver.DEFAULTS.speed * 3.6
+        for _ = 1, 2000 do v:step(0.05, { curvature = 1 / L.rigRadius, speed = Driver.DEFAULTS.speed }) end
+        local settled = math.abs(v:articulation())
+        lu.assertTrue(settled <= L.maxArticulation - math.rad(4),
+                string.format("%s: %.1f deg on R %.1f m, plans to %.1f deg", name, math.deg(settled), L.rigRadius,
+                        math.deg(L.maxArticulation)))
+        -- ... and not much below it: the radius is as tight as that allows
+        lu.assertTrue(settled >= L.maxArticulation - math.rad(6), string.format("%s: %.1f deg", name, math.deg(settled)))
+        -- backwards its trailer's radius holds it at most there too
+        lu.assertTrue(L.trailerRadius > v.drawbarLength, name)
+    end
 end

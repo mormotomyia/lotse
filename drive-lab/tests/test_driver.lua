@@ -161,3 +161,63 @@ function TestDriver:testItSlowsDownForCurvesAndForTheEnd()
     local r = run(rig, c, 300, { speed = 8, lateralAcceleration = 1.0 })
     lu.assertTrue(r.maxSpeed <= math.sqrt(1.0 * 10) + 0.3, string.format("%.1f m/s on a 10 m circle", r.maxSpeed))
 end
+
+---------------------------------------------------------------------------------------------------------------------
+-- features/trailers.feature: the user's tractors with his Cargos (the extreme case: a poor articulation limit, long
+-- wagons). Backing up, the driver aims below the vehicle's own joint limit.
+
+local RIGS = {
+    { tractor = "fendt1050", trailer = "cargos750" },
+    { tractor = "fendt1050", trailer = "cargos760" },
+    { tractor = "axion960", trailer = "cargos760" },
+}
+
+--- the rig with its trailer's axle (pivot) at (0, 0), facing +z
+local function realRig(r)
+    local probe = Vehicles.rig({ x = 0, z = 0, yaw = 0 }, r)
+    return Vehicles.rig({ x = 0, z = probe.hitchOffset + probe.drawbarLength, yaw = 0 }, r)
+end
+
+TestDriverRealRigs = {}
+
+for _, r in ipairs(RIGS) do
+    local suffix = "_" .. r.tractor .. "_" .. r.trailer
+
+    TestDriverRealRigs["testBackingUpStraight" .. suffix] = function()
+        local rig = realRig(r)
+        local c = Course.new({ { reverse = true, points = { { x = 0, z = 0 }, { x = 0, z = -30 } } } })
+        local res = run(rig, c)
+        lu.assertTrue(res.finished)
+        lu.assertFalse(rig:isJackknifed())
+        lu.assertTrue(res.worst[1] <= 0.2, string.format("trailer %.2f m off", res.worst[1]))
+        lu.assertTrue(res.art <= 15, string.format("articulation %.0f deg", res.art))
+        lu.assertAlmostEquals(rig:trailerPose().z, -30, 0.5)
+    end
+
+    TestDriverRealRigs["testBackingUpRoundAnR15Bend" .. suffix] = function()
+        local rig = realRig(r)
+        local pts = arc(-15, 0, 15, math.rad(90), math.rad(180))
+        table.insert(pts, { x = -25, z = -15 })
+        local c = Course.new({ { reverse = true, points = pts } })
+        local res = run(rig, c)
+        lu.assertTrue(res.finished)
+        lu.assertFalse(rig:isJackknifed(), string.format("jackknifed at %.0f deg", res.art))
+        lu.assertTrue(math.rad(res.art) < rig.maxArticulation - math.rad(5),
+                string.format("articulation %.0f deg, the joint's limit %.0f deg", res.art, math.deg(rig.maxArticulation)))
+        lu.assertTrue(res.worst[1] <= 0.5, string.format("trailer %.2f m off the bend", res.worst[1]))
+    end
+end
+
+function TestDriverRealRigs:testBackingTooTightABendItStaysBelowTheJointsLimit()
+    -- a wagon whose joint allows only 35 degrees (only other data): round a bend too tight for it the driver folds
+    -- the rig no further than its own limit allows, it does not jackknife
+    for _, limit in ipairs({ 35, 45 }) do
+        local rig = realRig({ tractor = "axion960", trailer = "cargos760", maxArticulation = math.rad(limit) })
+        local pts = arc(-10, 0, 10, math.rad(90), math.rad(180))
+        table.insert(pts, { x = -20, z = -10 })
+        local res = run(rig, Course.new({ { reverse = true, points = pts } }))
+        lu.assertFalse(rig:isJackknifed(), string.format("limit %d deg: jackknifed", limit))
+        lu.assertTrue(res.finished)
+        lu.assertTrue(res.art <= limit - 4, string.format("articulation %.1f deg, the limit %d deg", res.art, limit))
+    end
+end

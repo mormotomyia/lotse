@@ -4,11 +4,15 @@ Copyright (C) 2026 fs25-ai-perf contributors
 License: GNU General Public License v3.0 or later, see LICENSE.
 
 Writes the drawn-course challenges of stage 1 of the user's scenario catalogue (challenges/s1-*.json): waves for the
-rig and the chopper, tighter waves, a wavy lane between walls, and waves backwards.
+rig and the chopper, tighter waves, a wavy lane between walls, and waves backwards. Each rig challenge is written
+once per rig of RIGS: the lab's placeholder rig ("s1-1-waves-rig") and the user's real tractors and trailers
+("s1-1-waves-fendt1050-cargos750"), with the challenge's "tractor" and "trailer".
 
-  cd drive-lab && luajit tools/make_courses.lua            writes the challenges
-  cd drive-lab && luajit tools/make_courses.lua measure    also runs each one (Lab.run) and prints what it achieved,
-                                                           for the lane the swept width left and right of its centre
+  cd drive-lab && luajit tools/make_courses.lua [name ...]           writes the challenges (no name: all of them; a
+                                                                     rig challenge's base, e.g. s1-1-waves: all rigs)
+  cd drive-lab && luajit tools/make_courses.lua measure [name ...]   also runs each one (Lab.run) and prints what it
+                                                                     achieved, for the lane the swept width left and
+                                                                     right of its centre
 
 A wave is x = (A/2)(1 - cos(2 pi u / lambda)) along z (A the swing, lambda the wave length); it starts and ends on
 x = 0 heading +z. Every course starts at (0, 0) heading +z with a 20 m straight and ends with one.
@@ -190,11 +194,26 @@ end
 -- the challenges
 ---------------------------------------------------------------------------------------------------------------------
 
-local function make(c, vehicle, reverse, limits, description, obstacles)
+--- the rigs each rig challenge is made with: the lab's placeholder rig (the files "...-rig", as they were) and the
+--- user's real rigs (decided by the user 2026-12-08: he drives the Cargos 750 and looks at the 760, behind a Fendt 1050
+--- or a Claas Axion 960)
+local RIGS = {
+    { key = "rig", label = "Rig" },
+    { key = "fendt1050-cargos750", tractor = "fendt1050", trailer = "cargos750",
+      label = "Rig (Fendt 1050 Vario + Claas Cargos 750)" },
+    { key = "fendt1050-cargos760", tractor = "fendt1050", trailer = "cargos760",
+      label = "Rig (Fendt 1050 Vario + Claas Cargos 760)" },
+    { key = "axion960-cargos760", tractor = "axion960", trailer = "cargos760",
+      label = "Rig (Claas Axion 960 + Claas Cargos 760)" },
+}
+
+local function make(c, vehicle, reverse, limits, description, obstacles, rig)
     local a = anchors(c)
     local section = { reverse = reverse, anchors = a, points = sample(a) }
     return {
         vehicle = vehicle,
+        tractor = rig and rig.tractor,
+        trailer = rig and rig.trailer,
         drawn = { section },
         sections = { section },
         limits = limits,
@@ -205,22 +224,102 @@ local function make(c, vehicle, reverse, limits, description, obstacles)
     }, c
 end
 
--- the lane: half its width from the centre line to each wall (found with `measure`: the swept width of the rig on
--- this course, the bigger side, plus 0.5 m spare)
-local LANE_HALF_WIDTH = 2.65
+--- the rig's data (its tractor and trailer worked out)
+local function rigData(rig)
+    local Vehicles = require("sim.Vehicles")
+    return Vehicles.rig({ x = 0, z = 0, yaw = 0 }, { tractor = rig and rig.tractor, trailer = rig and rig.trailer })
+end
+
 local WALL_THICKNESS = 1.0
--- the trailer's cut-in on the lane (measured with `measure`), named in its description
-local LANE_CUT_IN = "In the bends the trailer cuts inside by up to 0.64 m (its axle off the centre line), so the rig "
-        .. "(3 m wide) sweeps 2.14 m to each side of the centre line: 4.3 m wide at least, plus 0.5 m spare on each side."
+
+-- the lane, per rig: half its width from the centre line to each wall, found with `measure` (the swept width of the
+-- rig on this course, the bigger side, plus 0.5 m spare; driven without walls, the driver does not see them), and
+-- what the trailer cuts inside (its axle / pivot off the centre line) and the swept width, named in its description
+local LANE = {
+    rig = { halfWidth = 2.65,
+            cutIn = "In the bends the trailer cuts inside by up to 0.64 m (its axle off the centre line), so the rig "
+                    .. "(3 m wide) sweeps 2.14 m to each side of the centre line: 4.3 m wide at least, plus 0.5 m "
+                    .. "spare on each side." },
+    ["fendt1050-cargos750"] = { halfWidth = 2.40, trailerOff = 0.44, left = 1.88, right = 1.87 },
+    ["fendt1050-cargos760"] = { halfWidth = 2.60, trailerOff = 0.66, left = 2.06, right = 2.06 },
+    ["axion960-cargos760"] = { halfWidth = 2.60, trailerOff = 0.67, left = 2.07, right = 2.07 },
+}
+
+--- the lane's width explained, for its description
+local function laneCutIn(rig)
+    local l = LANE[rig.key]
+    if l.cutIn then return l.cutIn end
+    local v = rigData(rig)
+    return string.format("In the bends the trailer cuts inside by up to %.2f m (its pivot between the axles off the "
+            .. "centre line), so the rig (tractor %.2f m, trailer %.2f m wide) sweeps %.2f m left and %.2f m right of "
+            .. "the centre line: the bigger side plus 0.5 m spare to each wall.", l.trailerOff, v.tractorWidth,
+            v.trailerWidth, l.left, l.right)
+end
+
+-- the limits of each rig challenge per rig, set from `measure`: a little above what the rig achieves, not so loose
+-- that they hide bad driving
+local LIMITS = {
+    ["s1-1-waves"] = {
+        -- achieved 2026-12-08: 0.14 m, 24.7 deg, 70 s; real rigs 0.14 m, 20.5 / 22.8 / 22.6 deg, 70 s
+        rig = { lateral = 0.2, articulation = 30, endPosition = 0.3, endHeading = 1, maxTime = 90 },
+        ["fendt1050-cargos750"] = { lateral = 0.2, articulation = 25, endPosition = 0.3,
+                                    endHeading = 1, maxTime = 90 },
+        ["fendt1050-cargos760"] = { lateral = 0.2, articulation = 27, endPosition = 0.3,
+                                    endHeading = 1, maxTime = 90 },
+        ["axion960-cargos760"] = { lateral = 0.2, articulation = 27, endPosition = 0.3,
+                                    endHeading = 1, maxTime = 90 },
+    },
+    ["s1-3-tight-waves"] = {
+        -- achieved: 0.26 m, 31.3 deg, 55 s; real rigs 0.26 m, 26.5 / 29.0 / 28.7 deg (joints 50 / 50 / 45 deg), 55 s
+        rig = { lateral = 0.35, articulation = 35, endPosition = 0.3, endHeading = 1, maxTime = 75 },
+        ["fendt1050-cargos750"] = { lateral = 0.35, articulation = 31, endPosition = 0.3,
+                                    endHeading = 1, maxTime = 75 },
+        ["fendt1050-cargos760"] = { lateral = 0.35, articulation = 34, endPosition = 0.3,
+                                    endHeading = 1, maxTime = 75 },
+        ["axion960-cargos760"] = { lateral = 0.35, articulation = 34, endPosition = 0.3,
+                                    endHeading = 1, maxTime = 75 },
+    },
+    ["s1-4-wavy-lane"] = {
+        -- achieved: 0.09 m, 15.3 deg, 78 s, 0.51 m clearance; real rigs 0.09 m, 12.5 / 14.1 / 13.9 deg, 78 s,
+        -- 0.53 / 0.54 / 0.53 m clearance
+        rig = { lateral = 0.15, articulation = 20, endPosition = 0.3, endHeading = 1, maxTime = 100 },
+        ["fendt1050-cargos750"] = { lateral = 0.15, articulation = 16, endPosition = 0.3,
+                                    endHeading = 1, maxTime = 100 },
+        ["fendt1050-cargos760"] = { lateral = 0.15, articulation = 18, endPosition = 0.3,
+                                    endHeading = 1, maxTime = 100 },
+        ["axion960-cargos760"] = { lateral = 0.15, articulation = 18, endPosition = 0.3,
+                                    endHeading = 1, maxTime = 100 },
+    },
+    ["s1-5-waves-backwards"] = {
+        -- achieved: the trailer 0.06 m off, 13.7 deg, 152 s; real rigs 0.025 / 0.025 / 0.022 m, 14.7 / 15.7 / 15.5 deg,
+        -- 152 s
+        rig = { trailerLateral = 0.15, articulation = 20, endPosition = 0.3, endHeading = 1, maxTime = 180 },
+        ["fendt1050-cargos750"] = { trailerLateral = 0.1, articulation = 20, endPosition = 0.3, endHeading = 1,
+                                    maxTime = 180 },
+        ["fendt1050-cargos760"] = { trailerLateral = 0.1, articulation = 20, endPosition = 0.3, endHeading = 1,
+                                    maxTime = 180 },
+        ["axion960-cargos760"] = { trailerLateral = 0.1, articulation = 20, endPosition = 0.3, endHeading = 1,
+                                   maxTime = 180 },
+    },
+}
+
+local function limitsOf(base, rig)
+    return assert(LIMITS[base][rig.key], "no limits for " .. base .. " with " .. rig.key)
+end
+
+--- m, as short as it reads: 6 or 6.10
+local function metres(v)
+    return v == math.floor(v) and string.format("%d", v) or string.format("%.2f", v)
+end
 
 local lane = waveCourse(8, 60, 3, 20, 8)
 
+-- `base` (a rig challenge): made with each of RIGS, named base .. "-" .. rig key; `name`: one challenge
 local CHALLENGES = {
-    { name = "s1-1-waves-rig", make = function()
-        return make(waveCourse(10, 50, 3, 20, 8), "rig", false,
-                { lateral = 0.2, articulation = 30, endPosition = 0.3, endHeading = 1, maxTime = 90 },
-                "Rig forwards: 20 m straight, three waves (swing 10 m, wave length 50 m, smallest radius 12.7 m), "
-                .. "20 m straight. The tractor's rear axle follows the line.")
+    { base = "s1-1-waves", make = function(rig)
+        return make(waveCourse(10, 50, 3, 20, 8), "rig", false, limitsOf("s1-1-waves", rig),
+                rig.label .. " forwards: 20 m straight, three waves (swing 10 m, wave length 50 m, smallest radius "
+                .. "12.7 m), 20 m straight. The tractor's rear axle follows the line.", nil, rig)
     end },
     { name = "s1-2-waves-chopper", make = function()
         return make(waveCourse(10, 50, 3, 20, 8), "chopper", false,
@@ -228,30 +327,30 @@ local CHALLENGES = {
                 "Chopper forwards on the same waves as s1-1 (swing 10 m, wave length 50 m, smallest radius 12.7 m). "
                 .. "Its front axle follows the line.")
     end },
-    { name = "s1-3-tight-waves-rig", make = function()
-        return make(waveCourse(8, 36, 3, 20, 8), "rig", false,
-                { lateral = 0.35, articulation = 35, endPosition = 0.3, endHeading = 1, maxTime = 75 },
-                "Rig forwards on tighter waves: swing 8 m, wave length 36 m, smallest radius 8.2 m (the tractor "
-                .. "turns 6 m at most). The tractor's rear axle follows the line.")
+    { base = "s1-3-tight-waves", make = function(rig)
+        return make(waveCourse(8, 36, 3, 20, 8), "rig", false, limitsOf("s1-3-tight-waves", rig),
+                rig.label .. " forwards on tighter waves: swing 8 m, wave length 36 m, smallest radius 8.2 m (the "
+                .. "tractor turns " .. metres(rigData(rig).minTurningRadius) .. " m at most). The tractor's rear axle "
+                .. "follows the line.", nil, rig)
     end },
-    { name = "s1-4-wavy-lane-rig", make = function()
+    { base = "s1-4-wavy-lane", make = function(rig)
         local from, to = -15, lane.length + 6
+        local half = LANE[rig.key].halfWidth
         local obstacles = {
-            wall(lane, LANE_HALF_WIDTH, WALL_THICKNESS, from, to, 1),
-            wall(lane, -LANE_HALF_WIDTH, WALL_THICKNESS, from, to, 1),
+            wall(lane, half, WALL_THICKNESS, from, to, 1),
+            wall(lane, -half, WALL_THICKNESS, from, to, 1),
         }
-        return make(lane, "rig", false,
-                { lateral = 0.15, articulation = 20, endPosition = 0.3, endHeading = 1, maxTime = 100 },
-                string.format("Rig forwards along the centre of a lane %.1f m wide whose walls follow gentle waves "
-                .. "(swing 8 m, wave length 60 m, smallest radius 22.8 m). Touching a wall fails. %s", 2 * LANE_HALF_WIDTH,
-                LANE_CUT_IN),
-                obstacles)
+        return make(lane, "rig", false, limitsOf("s1-4-wavy-lane", rig),
+                string.format("%s forwards along the centre of a lane %.1f m wide whose walls follow gentle waves "
+                .. "(swing 8 m, wave length 60 m, smallest radius 22.8 m). Touching a wall fails. %s", rig.label,
+                2 * half, laneCutIn(rig)),
+                obstacles, rig)
     end },
-    { name = "s1-5-waves-backwards-rig", make = function()
-        return make(waveCourse(6, 60, 3, 20, 8), "rig", true,
-                { trailerLateral = 0.15, articulation = 20, endPosition = 0.3, endHeading = 1, maxTime = 180 },
-                "Rig backwards on gentle waves (swing 6 m, wave length 60 m, smallest radius 30 m). The course is "
-                .. "the trailer's way: its axle follows the line.")
+    { base = "s1-5-waves-backwards", make = function(rig)
+        return make(waveCourse(6, 60, 3, 20, 8), "rig", true, limitsOf("s1-5-waves-backwards", rig),
+                rig.label .. " backwards on gentle waves (swing 6 m, wave length 60 m, smallest radius 30 m). The "
+                .. "course is the trailer's way: its " .. (rig.trailer and "pivot (between its axles)" or "axle")
+                .. " follows the line.", nil, rig)
     end },
 }
 
@@ -297,31 +396,37 @@ local function lateralOf(line, x, z)
     return lat
 end
 
-local function measure(name, challenge, c)
+local function measure(name, challenge, c, lane)
     local Lab = require("Lab")
-    local Vehicles = require("sim.Vehicles")
     local r = Lab.run(challenge, { previewEvery = 1e9 })
     local m = r.metrics
+    local R = rigData(challenge)
     local lats = {}
     for i, s in ipairs(m.sections) do
         table.insert(lats, string.format("section %d %s %.3f m", i, s.reverse and "backwards" or "forwards", s.worstLateral))
     end
-    print(string.format("%s: passed=%s time=%.1f s, %s, articulation %.1f deg, end %.3f m %.2f deg, clearance %s%s",
-            name, tostring(r.passed), m.time, table.concat(lats, ", "), m.worstArticulation, m.endPosition,
-            m.endHeading, m.minClearance and string.format("%.3f m", m.minClearance) or "-",
+    print(string.format("%s: passed=%s time=%.1f s, %s, articulation %.1f deg%s, end %.3f m %.2f deg, clearance %s%s",
+            name, tostring(r.passed), m.time, table.concat(lats, ", "), m.worstArticulation,
+            challenge.vehicle == "rig" and string.format(" (joint %.0f deg)", math.deg(R.maxArticulation)) or "",
+            m.endPosition, m.endHeading, m.minClearance and string.format("%.3f m", m.minClearance) or "-",
             #r.failures > 0 and ("; FAILURES: " .. table.concat(r.failures, "; ")) or ""))
     print(string.format("  Bezier vs true curve: %.4f m", bezierError(c, challenge.drawn[1].points)))
-    if challenge.vehicle == "rig" and #challenge.obstacles > 0 then
-        -- the swept width left and right of the centre line, and how far the trailer's axle is off it
+    if lane then
+        -- the swept width left and right of the centre line, and how far the trailer's axle (pivot) is off it
         local line = {}
         for u = -15, c.length + 6, 0.25 do table.insert(line, { c.x(u), u }) end
-        local R = Vehicles.RIG
         local maxL, maxR, trailerOff = 0, 0, 0
         for _, s in ipairs(r.samples) do
             if s.tx then
-                local pts = boxPoints(s.x, s.z, s.yaw, R.tractorFront, R.tractorRear, R.tractorWidth, 0.25)
-                for _, p in ipairs(boxPoints(s.tx, s.tz, s.tyaw, R.trailerFront, R.trailerRear, R.trailerWidth, 0.25)) do
-                    table.insert(pts, p)
+                -- the rig's outline as the Lab checks it against obstacles (tractor, trailer, drawbar ...)
+                local Vehicles = require("sim.Vehicles")
+                local at = Vehicles.rig({ x = s.x, z = s.z, yaw = s.yaw, articulation = math.rad(s.articulation) },
+                        { tractor = challenge.tractor, trailer = challenge.trailer })
+                local pts = {}
+                for _, b in ipairs(at:outline()) do
+                    for _, p in ipairs(boxPoints(b.x, b.z, b.yaw, b.front, b.rear, b.width, 0.25)) do
+                        table.insert(pts, p)
+                    end
                 end
                 for _, p in ipairs(pts) do
                     local l = lateralOf(line, p[1], p[2])
@@ -332,15 +437,31 @@ local function measure(name, challenge, c)
                 end
             end
         end
-        print(string.format("  swept: %.3f m left, %.3f m right of the centre line; trailer axle off it up to %.3f m",
-                maxL, maxR, trailerOff))
+        print(string.format("  swept: %.3f m left, %.3f m right of the centre line; trailer axle off it up to %.3f m; "
+                .. "half width (bigger side rounded up to 5 cm + 0.5 m): %.2f m", maxL, maxR, trailerOff,
+                math.ceil(math.max(maxL, maxR) * 20 - 1e-9) / 20 + 0.5))
     end
 end
 
+-- luajit tools/make_courses.lua [measure] [name ...]: only the named challenges (no name: all of them)
+local wanted = {}
+for i = MEASURE and 2 or 1, #arg do wanted[arg[i]] = true end
+
+local function each(ch)
+    if ch.name then return { { name = ch.name } } end
+    local out = {}
+    for _, rig in ipairs(RIGS) do table.insert(out, { name = ch.base .. "-" .. rig.key, rig = rig }) end
+    return out
+end
+
 for _, ch in ipairs(CHALLENGES) do
-    local challenge, c = ch.make()
-    write(ch.name, challenge)
-    if MEASURE then
-        measure(ch.name, challenge, c)
+    for _, one in ipairs(each(ch)) do
+        if next(wanted) == nil or wanted[one.name] or (ch.base and wanted[ch.base]) then
+            local challenge, c = ch.make(one.rig)
+            write(one.name, challenge)
+            if MEASURE then
+                measure(one.name, challenge, c, ch.base == "s1-4-wavy-lane")
+            end
+        end
     end
 end

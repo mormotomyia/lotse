@@ -12,8 +12,18 @@ A search (hybrid A*) over the vehicle's own moves, each `step` m long:
   backwards  rig: the trailer on an arc of -1, 0, 1 times 1 / trailerRadius, steered by the articulation as the driver
              does it; chopper: as forwards, backwards
 A move is taken if every `checkEvery` m the outline keeps `gap` to the obstacles and the articulation stays below
-maxArticulation. Cost: length, backwards times reversePenalty, a change of direction switchPenalty, a change of
-curvature steerPenalty per step. Estimate: the length of the shortest way round the obstacles on a grid (no turning
+maxArticulation.
+The rig's limits come from the vehicle (Planner.limits; the user 2026-12-08: the model general, a wagon only data),
+each a margin (articulationMargin) inside the next: the joint's limit M (there it jackknifes) > what the driver aims at
+most backwards (M - margin, drive.Driver) > maxArticulation, what a planned way may reach (M - 2 margins) > where the
+rig's moves settle (M - 3 margins): forwards the tightest radius (at least the tractor's) whose steady turn holds the
+trailer there (with its forced steering, as fast as the driver drives), backwards the trailer's radius that does
+(drive.Driver.steadyArticulation).
+A search that finds no way within hurryAfter steps starts again with the estimate counting hurryWeight times and the
+tractor's full lock among the forwards moves (a short swing, as long as the trailer allows: where there is little
+room, e.g. turning round in a lane): a little longer way in a second rather than the shortest in a minute.
+Cost: length, backwards times reversePenalty, a change of direction switchPenalty, a change of curvature steerPenalty
+per step. Estimate: the length of the shortest way round the obstacles on a grid (no turning
 radius), at least the straight line; onto a goal pose at least the shortest way of the vehicle's radius (Dubins, no
 obstacles) to where it comes in straight or to where it backs in (and that). States are told apart by cell, heading
 and (rig) articulation.
@@ -22,7 +32,8 @@ where the user put it, the trailer straight behind. Every analyticEvery steps th
 state it is at, each way a candidate at its cost:
   forwards       the shortest way of the vehicle's radius (Dubins), coming in straight for the shortest lead-in
                  (leadIns, at least 10 m: the driver settles on it) that straightens the trailer
-  backwards      straight backwards onto the goal (reverse parking), only if short (reverseStretch)
+  backwards      straight backwards onto the goal (reverse parking), only if short (reverseStretch) and round one
+                 bend at most (reverseTurn)
   backing in     as a driver parks: forwards to where he stops (backInPoses: the vehicle driven forwards out of the
                  goal) and from there backwards along the way it came out
 After its first candidate the search goes on lookOn steps for a cheaper one (or until no open state can be cheaper)
@@ -33,9 +44,10 @@ by the shortest way of the vehicle's radius between their ends, when the whole w
 gap, passes the waypoints in their order and ends on the goal. The way comes out as course sections: forwards the
 tractor's (chopper's) way, backwards with a trailer the trailer's way, as the driver drives them.
 
-Planner.plan{ vehicle = "rig" | "chopper", start = {x, z, yaw}, goal = {x, z, yaw}, waypoints = { {x, z} },
-              obstacles = { polygon, ... }, gap = 1, maxExpansions }
+Planner.plan{ vehicle = "rig" | "chopper", tractor, trailer (the rig's: names or data, sim.Vehicles),
+              start = {x, z, yaw}, goal = {x, z, yaw}, waypoints = { {x, z} }, obstacles = { polygon, ... }, gap = 1, maxExpansions }
   -> { sections, length, expansions } or { reason }
+Planner.limits{ tractor, trailer } -> { maxArticulation, rigRadius, trailerRadius, settle } (the rig's, see above)
 ]]
 
 local Vehicles = require("sim.Vehicles")
@@ -54,10 +66,12 @@ Planner.DEFAULTS = {
     cell = 1.0,                 -- m
     yawBins = 36,               -- 10 degrees
     articulationBin = math.rad(15),
-    rigRadius = 10,             -- m, the rig forwards (tighter its trailer turns beyond 45 degrees)
+    articulationMargin = math.rad(5), -- the rig's limits from its joint's limit (Planner.limits)
+    rigRadius = false,          -- m, the rig forwards; false: from the vehicle (Planner.limits)
     chopperRadius = 9,          -- m
-    trailerRadius = 12,         -- m, the trailer backwards
-    maxArticulation = math.rad(50),
+    trailerRadius = false,      -- m, the trailer backwards; false: from the vehicle
+    maxArticulation = false,    -- rad; false: from the vehicle
+    lockRadius = false,         -- m, the tractor on full lock (forwards, short swings); false: from the vehicle
     gainArticulation = 0.8,     -- as drive.Driver
     reversePenalty = 1.5,
     switchPenalty = 10,
@@ -72,11 +86,14 @@ Planner.DEFAULTS = {
     backInSettle = 10,          -- m straight on after the turn: the trailer straightens
     reverseStretch = 1.5,       -- a backwards way onto the goal (before its lead-in) at most this times the straight
                                 -- line: reversing only as far as needed
+    reverseTurn = math.pi / 2 + 0.1, -- ... and turning at most a quarter turn: a driver backs round one bend at most
     waypointPosition = 2.0,
     gap = 1.0,
     margin = 40,                -- m round everything the search may use
     maxExpansions = 60000,
     weight = 1.5,               -- the estimate counts this much (faster, a little longer ways)
+    hurryAfter = 300,           -- steps of the search; then it searches again with ...
+    hurryWeight = 4,            -- ... the estimate counting this much (Planner.plan)
     analyticEvery = 5,          -- every this many steps of the search: straight to the goal on a Dubins way?
     lookOn = 100,               -- steps the search goes on after its first way onto the goal, for a cheaper one
 }
@@ -89,6 +106,76 @@ end
 
 local function clamp(v, lo, hi)
     return math.max(lo, math.min(hi, v))
+end
+
+---------------------------------------------------------------------------------------------------------------------
+-- the rig's limits from the vehicle
+
+--- the articulation (rad) of rig v driven forwards round and round with its tractor's rear axle on radius R (m), at
+--- kmh: the trailer turns round the same centre. Its axles' side slip balances about the point x0 behind the hitch
+--- that moves along the trailer (sim.Vehicles: the trailer turns sum(d_i (v - u tan delta_i)) / sum(d_i^2); turning at
+--- the rate w, the point x behind the hitch moves across it at v - w x, and u / w = R_t, the centre's distance from
+--- the trailer's line):
+---   x0 = sum(d_i^2) / sum(d_i) + R_t sum(d_i tan delta_i) / sum(d_i)     (axles straight: the pivot)
+--- the centre square to the trailer at x0: R_t^2 + x0^2 = R_h^2 = R^2 + h^2 (the hitch's distance from the centre),
+--- theta = atan(h / R) + atan(x0 / R_t). The forced steering turns the axles after theta (delta_i = clamp(theta x
+--- speed factor x steerScale_i, +-rotMax_i)): solved by iteration. pi / 2 if the trailer cannot go round (R_h < x0).
+function Planner.forwardArticulation(v, R, kmh)
+    local t, h = v.trailerSpec, v.hitchOffset
+    local st = t.steering
+    local factor = 1
+    if st.endSpeed ~= st.startSpeed then
+        factor = clamp(1 - (kmh - st.startSpeed) / (st.endSpeed - st.startSpeed), 0, 1)
+    end
+    local s1, s2 = 0, 0
+    for _, a in ipairs(t.axles) do s1, s2 = s1 + a.distance, s2 + a.distance * a.distance end
+    local L, rh2 = s2 / s1, R * R + h * h
+    local theta = 0
+    for _ = 1, 40 do
+        local st1 = 0
+        for _, a in ipairs(t.axles) do
+            if a.steerScale ~= 0 then
+                st1 = st1 + a.distance * math.tan(clamp(theta * factor * a.steerScale, -a.rotMax, a.rotMax))
+            end
+        end
+        local q = st1 / s1
+        -- R_t^2 + (L + q R_t)^2 = R_h^2
+        local A, B, C = 1 + q * q, 2 * L * q, L * L - rh2
+        local disc = B * B - 4 * A * C
+        local rt = disc >= 0 and (-B + math.sqrt(disc)) / (2 * A) or -1
+        local new = rt > 0 and math.atan(h / R) + math.atan2(L + q * rt, rt) or math.pi / 2
+        theta = (theta + new) / 2           -- (damped: the steering and the articulation settle together)
+    end
+    return theta
+end
+
+--- the rig's limits from its tractor and trailer (t: { tractor, trailer, articulationMargin }), see the header:
+--- { maxArticulation, rigRadius, trailerRadius, settle (the articulation its moves settle at) }
+function Planner.limits(t)
+    local m = t.articulationMargin or Planner.DEFAULTS.articulationMargin
+    local v = Vehicles.rig({ x = 0, z = 0, yaw = 0 }, { tractor = t.tractor, trailer = t.trailer })
+    local M = v.maxArticulation
+    local settle = M - 3 * m
+    -- forwards: the tightest radius (at least the tractor's) whose steady turn settles there, as fast as the driver
+    -- drives (the forced steering fades with speed): bisection, the articulation falls as the radius grows
+    local kmh = Driver.DEFAULTS.speed * 3.6
+    local lo, hi = v.minTurningRadius, v.minTurningRadius
+    if Planner.forwardArticulation(v, lo, kmh) > settle then
+        while Planner.forwardArticulation(v, hi, kmh) > settle do lo, hi = hi, hi * 2 end
+        for _ = 1, 30 do
+            local mid = (lo + hi) / 2
+            if Planner.forwardArticulation(v, mid, kmh) > settle then lo = mid else hi = mid end
+        end
+    end
+    -- backwards (the axles straight): the trailer's curvature whose steady state is that articulation
+    local L, h = v.drawbarLength, v.hitchOffset
+    local clo, chi = 0, 1 / L
+    for _ = 1, 40 do
+        local mid = (clo + chi) / 2
+        if Driver.steadyArticulation(mid, L, h) > settle then chi = mid else clo = mid end
+    end
+    return { maxArticulation = M - 2 * m, rigRadius = hi, trailerRadius = 1 / clo, settle = settle,
+             lockRadius = v.minTurningRadius }
 end
 
 ---------------------------------------------------------------------------------------------------------------------
@@ -241,6 +328,7 @@ local function drive(p, kind, s, piece, obstacles)
             or math.max(1, math.floor(piece.length / p.substep + 0.5))
     local travelled, nextCheck = 0, p.checkEvery
     local D = Driver.DEFAULTS
+    local aimMax = Driver.aimLimit(v)     -- (backwards along a way: as the driver aims)
     for i = 1, n do
         local k, d
         if piece.controls then
@@ -254,18 +342,14 @@ local function drive(p, kind, s, piece, obstacles)
             local c = Course.curvatureAt(sec, q.s + math.max(0.5, D.reverseSpeed * D.preview))
                     - D.trailerGainLateral * q.lateral
                     - D.trailerGainHeading * math.sin(normalise(t.yaw + math.pi - q.yaw))
-            local aim = 0
-            for _ = 1, 3 do aim = -math.asin(clamp(c * (L + h * math.cos(aim)), -0.99, 0.99)) end
-            aim = clamp(aim, -D.aimArticulation, D.aimArticulation)
+            local aim = clamp(-Driver.steadyArticulation(c, L, h), -aimMax, aimMax)
             local theta = v:articulation()
             k = (D.gainArticulation * (theta - aim) + math.sin(theta) / L) / (1 + h * math.cos(theta) / L)
             k = clamp(k, -1 / v.minTurningRadius, 1 / v.minTurningRadius)
         else
             d = piece.length / n
             -- the trailer backs on its arc: the articulation that holds it there, steered to by the tractor
-            local c = piece.trailerCurvature
-            local aim = 0
-            for _ = 1, 3 do aim = -math.asin(clamp(c * (L + h * math.cos(aim)), -0.99, 0.99)) end
+            local aim = -Driver.steadyArticulation(piece.trailerCurvature, L, h)
             local theta = v:articulation()
             k = (p.gainArticulation * (theta - aim) + math.sin(theta) / L) / (1 + h * math.cos(theta) / L)
             k = clamp(k, -1 / v.minTurningRadius, 1 / v.minTurningRadius)
@@ -297,6 +381,14 @@ local function moves(p, kind)
     local R = kind == "chopper" and p.chopperRadius or p.rigRadius
     for _, f in ipairs({ 0, 0.5, -0.5, 1, -1 }) do
         table.insert(list, { reverse = false, steer = f, piece = arcPiece(p, false, f / R, p.step) })
+    end
+    if p.hurried and kind == "rig" and p.lockRadius and p.lockRadius < 0.8 * R then
+        -- the tractor on full lock: tighter than the trailer can follow for long, but a short swing is what turns
+        -- it round where there is little room (the articulation is checked as it goes); only in the hurried search
+        -- (Planner.plan): with room the rig's own radius makes the calmer way
+        for _, f in ipairs({ R / p.lockRadius, -R / p.lockRadius }) do
+            table.insert(list, { reverse = false, steer = f, piece = arcPiece(p, false, f / R, p.step) })
+        end
     end
     for _, f in ipairs({ 0, 1, -1 }) do
         local piece = kind == "chopper" and arcPiece(p, true, f / R, p.step)
@@ -381,10 +473,14 @@ local function lengthOf(controls)
     return length
 end
 
---- a backwards way no longer than reverseStretch times the straight line from a to b: reversing only as far as
---- needed (a long loop backwards is not what a driver does: he drives forwards and backs in a short way)
+--- a backwards way no longer than reverseStretch times the straight line from a to b and turning at most
+--- reverseTurn: reversing only as far as needed (a long loop backwards is not what a driver does: he drives forwards
+--- and backs in a short way, round one bend at most)
 local function shortEnough(p, controls, a, b)
+    local turn = 0
+    for _, c in ipairs(controls) do turn = turn + math.abs(c[1] * c[2]) end
     return lengthOf(controls) <= p.reverseStretch * math.sqrt((a.x - b.x) ^ 2 + (a.z - b.z) ^ 2) + 1e-6
+            and turn <= p.reverseTurn
 end
 
 --- backwards from state s onto the goal pose q (reverse parking). The rig: its trailer on the shortest way of
@@ -448,8 +544,8 @@ end
 --- either way, straight on backInSettle m (the trailer straightens), or straight on only. Each way out that keeps
 --- the gap, driven back (the rig: its trailer along the way the trailer came out, as the driver backs it; the
 --- chopper: on the same bends) and still ending on the goal: { pose, piece (the way back in), length }, the shortest
---- first.
-local function backInPoses(p, kind, q, obstacles)
+--- first. rig: a state whose tractor and trailer it is.
+local function backInPoses(p, kind, q, obstacles, rig)
     local R = kind == "chopper" and p.chopperRadius or p.rigRadius
     local outs = {}
     for _, a in ipairs(p.backInStraights) do
@@ -467,7 +563,7 @@ local function backInPoses(p, kind, q, obstacles)
         table.insert(outs, c)
     end
     local poses = {}
-    local from = { x = q.x, z = q.z, yaw = q.yaw, art = 0 }
+    local from = { x = q.x, z = q.z, yaw = q.yaw, art = 0, tractor = rig.tractor, trailer = rig.trailer }
     for _, c in ipairs(outs) do
         local e, _, _, trailer = drive(p, kind, from, { reverse = false, controls = c }, obstacles)
         if e then
@@ -483,7 +579,7 @@ local function backInPoses(p, kind, q, obstacles)
                 piece = { reverse = true, trailerPath = Course.new({ { reverse = true, points = pts } }).sections[1] }
             end
             -- it gets there with the trailer straight (approach): from there back in
-            local pose = { x = e.x, z = e.z, yaw = e.yaw, art = 0 }
+            local pose = { x = e.x, z = e.z, yaw = e.yaw, art = 0, tractor = rig.tractor, trailer = rig.trailer }
             local g = drive(p, kind, pose, piece, obstacles)
             if g and onGoal(p, g, q) then
                 local length = piece.trailerPath and piece.trailerPath.length or lengthOf(piece.controls)
@@ -521,7 +617,7 @@ local function searchLeg(p, kind, start, goal, obstacles, bounds, isWaypoint)
         return d <= p.goalPosition and math.abs(normalise(s.yaw - goal.yaw)) <= p.goalYaw
                 and math.abs(s.art) <= p.goalArticulation
     end
-    local backIn = not isWaypoint and backInPoses(p, kind, goal, obstacles) or {}
+    local backIn = not isWaypoint and backInPoses(p, kind, goal, obstacles, start) or {}
     -- onto a goal pose at least the shortest way of the vehicle's radius (no obstacles) to where its shortest
     -- lead-in starts and the lead-in, or to where it backs in and backing in: it tells the search which headings
     -- lead there, and that it comes in straight
@@ -539,8 +635,12 @@ local function searchLeg(p, kind, start, goal, obstacles, bounds, isWaypoint)
         local e = h(s.x, s.z)
         local from, way = { x = s.x, y = s.z, t = math.pi / 2 - s.yaw }, math.huge
         for _, q in ipairs(ends) do
-            local path = Dubins.solve(from, q, R)
-            if path then way = math.min(way, Dubins.length(path) + q.cost) end
+            if way <= e then break end      -- (the estimate is e, whatever the other ends give)
+            -- a Dubins way is no shorter than the straight line: only an end that could be nearer is solved
+            if math.sqrt((q.x - from.x) ^ 2 + (q.y - from.y) ^ 2) + q.cost < way then
+                local path = Dubins.solve(from, q, R)
+                if path then way = math.min(way, Dubins.length(path) + q.cost) end
+            end
         end
         return way < math.huge and math.max(e, way) or e
     end
@@ -708,6 +808,12 @@ function Planner.plan(t)
     for k, v in pairs(Planner.DEFAULTS) do p[k] = v end
     for k, v in pairs(t) do if Planner.DEFAULTS[k] ~= nil then p[k] = v end end
     local kind = t.vehicle or "rig"
+    if kind == "rig" then
+        local limits = Planner.limits({ tractor = t.tractor, trailer = t.trailer, articulationMargin = p.articulationMargin })
+        for _, k in ipairs({ "maxArticulation", "rigRadius", "trailerRadius", "lockRadius" }) do
+            p[k] = p[k] or limits[k]
+        end
+    end
     local obstacles = Obstacles.new(t.obstacles or {})
     -- the area the search may use
     local minX, minZ, maxX, maxZ = math.huge, math.huge, -math.huge, -math.huge
@@ -730,8 +836,20 @@ function Planner.plan(t)
     local pieces, expansions = {}, 0
     local from = start
     for i, leg in ipairs(legs) do
-        local node, reason, n = searchLeg(p, kind, from, leg, obstacles, bounds, leg.waypoint)
+        -- no way within hurryAfter steps: again, the estimate counting hurryWeight times (it heads for the goal,
+        -- a little longer way soon rather than the shortest in a minute), the tractor's full lock among the moves
+        local first = setmetatable({ maxExpansions = math.min(p.hurryAfter, p.maxExpansions) }, { __index = p })
+        local node, reason, n = searchLeg(first, kind, from, leg, obstacles, bounds, leg.waypoint)
         expansions = expansions + n
+        if node == nil and n > first.maxExpansions and p.maxExpansions > first.maxExpansions then
+            local hurried = setmetatable({ weight = p.hurryWeight, maxExpansions = p.maxExpansions - n, hurried = true },
+                                         { __index = p })
+            node, reason, n = searchLeg(hurried, kind, from, leg, obstacles, bounds, leg.waypoint)
+            expansions = expansions + n
+            if node == nil and n > hurried.maxExpansions then
+                reason = string.format("no way found within %d steps of the search", p.maxExpansions)
+            end
+        end
         if node == nil then
             return { reason = (leg.waypoint and ("to waypoint " .. i .. ": ") or "to the goal: ") .. reason,
                      expansions = expansions }

@@ -17,13 +17,16 @@ Steering, in the direction of travel, per metre driven (so it behaves the same a
               - gainHeading * heading error
   (critically damped for gainHeading^2 = 4 gainLateral: it gets onto the course without overshooting).
 Backwards with a trailer that is the curvature the trailer shall drive; the articulation that holds the trailer on it
-(steady state: sin theta = -c (L + h cos theta)) is what the tractor aims for, and the tractor steers so the
-articulation goes there (gainArticulation per metre): it steers the trailer by the articulation.
+(steady state, Driver.steadyArticulation) is what the tractor aims for, and the tractor steers so the
+articulation goes there (gainArticulation per metre): it steers the trailer by the articulation. It aims at most at
+the vehicle's joint limit less articulationMargin (Driver.aimLimit): its articulation follows the aim without
+overshooting (measured 2026-12-08), the margin is for the lag of the steering.
 Speed: its speed (backwards reverseSpeed, at most 10 km/h), on curves at most sqrt(lateralAcceleration / curvature)
 for everything within its braking distance ahead, braking with `deceleration` to stand at the end of a section.
 
-The vehicle given to new() only tells its geometry (kind, wheelbase, minTurningRadius, hitchOffset, drawbarLength),
-as the game would. update(dt, { pose = {x, z, yaw, speed}, trailer = {x, z, yaw} }) -> { curvature, speed }.
+The vehicle given to new() only tells its geometry (kind, wheelbase, minTurningRadius, hitchOffset, drawbarLength,
+maxArticulation: its joint's limit), as the game would.
+update(dt, { pose = {x, z, yaw, speed}, trailer = {x, z, yaw} }) -> { curvature, speed }.
 ]]
 
 local Course = require("drive.Course")
@@ -42,7 +45,7 @@ Driver.DEFAULTS = {
     trailerGainLateral = 0.04,
     trailerGainHeading = 0.4,
     gainArticulation = 0.8,     -- 1/m
-    aimArticulation = math.rad(40),
+    articulationMargin = math.rad(5), -- backwards it aims at most this much below the vehicle's joint limit
     endTolerance = 0.15,        -- m before the end of a section that counts as there
     stoppedSpeed = 0.05,        -- m/s
     creepSpeed = 0.3,           -- m/s, the slowest it drives on the way
@@ -58,6 +61,22 @@ local function clamp(v, lo, hi)
     return math.max(lo, math.min(hi, v))
 end
 
+--- the articulation the driver aims at most for backwards: the vehicle's joint limit (where it jackknifes) less
+--- articulationMargin
+function Driver.aimLimit(vehicle, margin)
+    return (vehicle.maxArticulation or math.pi / 2) - (margin or Driver.DEFAULTS.articulationMargin)
+end
+
+--- the articulation (rad, > 0 the tractor turned left of the trailer) that holds a trailer on a circle of curvature c
+--- (1/m, of its pivot's path; > 0 a left turn), its axles straight: L m from the hitch to its pivot, the hitch h m
+--- behind the tractor's rear axle. Tractor and trailer turn round the same centre; the centre is R_t = 1/c from the
+--- pivot square to the trailer, so R_h^2 = R_t^2 + L^2 from the hitch and R^2 = R_h^2 - h^2 from the tractor's rear
+--- axle, square to the tractor: theta = atan(L / R_t) + atan(h / R) = atan(L c) + atan(h c / sqrt(1 + (L^2 - h^2) c^2)).
+--- (In the tractor's curvature k = 1/R that is sin theta = k (L + h cos theta).) Forwards or backwards alike.
+function Driver.steadyArticulation(c, L, h)
+    return math.atan(L * c) + math.atan(h * c / math.sqrt(1 + (L * L - h * h) * c * c))
+end
+
 function Driver.new(vehicle, course, opts)
     local self = setmetatable({}, Driver)
     for k, v in pairs(Driver.DEFAULTS) do self[k] = v end
@@ -68,6 +87,7 @@ function Driver.new(vehicle, course, opts)
     self.minTurningRadius = vehicle.minTurningRadius
     self.hitchOffset = vehicle.hitchOffset
     self.drawbarLength = vehicle.drawbarLength
+    self.aimArticulation = rawget(self, "aimArticulation") or Driver.aimLimit(vehicle, self.articulationMargin)
     self.course = course
     self.index = 1
     self.hint = 1            -- where on the section it is: from its start on (a way may come back over itself)
@@ -144,11 +164,8 @@ function Driver:update(dt, state)
         local travelYaw = normalise(trailerYaw + math.pi)
         local c = self:steerPoint(sec, q, travelYaw, v, self.trailerGainLateral, self.trailerGainHeading)
         local h, L = self.hitchOffset, self.drawbarLength
-        local aim = 0
-        for _ = 1, 3 do
-            aim = -math.asin(clamp(c * (L + h * math.cos(aim)), -0.99, 0.99))
-        end
-        aim = clamp(aim, -self.aimArticulation, self.aimArticulation)
+        -- (c is in the trailer's direction of travel, backwards: the other way round to its heading)
+        local aim = clamp(-Driver.steadyArticulation(c, L, h), -self.aimArticulation, self.aimArticulation)
         local yaw = pose.yaw or math.atan2(pose.dirX, pose.dirZ)
         local theta = normalise(yaw - trailerYaw)
         local k = (self.gainArticulation * (theta - aim) + math.sin(theta) / L) / (1 + h * math.cos(theta) / L)
