@@ -451,6 +451,20 @@ function TestHarvestOperation:testWithATrailerEveryStraightBackingIsSteeredByThe
     lu.assertTrue(math.abs(out.unloaders.A.localX) > 0.1, "it steers to straighten the trailer out")
 end
 
+function TestHarvestOperation:testAChopperTellsTheTrafficItsCourseAhead()
+    -- measured (v74): reversing in its corner turn, the chopper's way was taken as a 60 m arc from its command; the
+    -- unloader beside it found no way out of that. Its course says where it really goes (and where it stops to turn)
+    local op = newOperation()
+    op.plan = { choppers = {}, unloaders = {} }
+    local input = { choppers = { at(50, 50), at(250, 120) }, unloaders = { A = at(150, -20), B = at(150, -40), C = at(160, -20) } }
+    local out = { choppers = { STAND, STAND }, unloaders = { A = STAND, B = STAND, C = STAND } }
+    local byId = {}
+    for _, v in ipairs(op:trafficVehicles(input, out)) do byId[v.id] = v end
+    local path = op:getTeam(1).driver:getPath()
+    lu.assertTrue(byId.H1.path == path.points, "its course's points")
+    lu.assertNotNil(byId.H1.pathIndex)
+end
+
 function TestHarvestOperation:testOneThatMadeWayPlansAgain()
     local op = newOperation()
     local d = op:getDriver("A")

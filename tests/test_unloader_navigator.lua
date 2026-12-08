@@ -716,3 +716,41 @@ function TestUnloaderNavigator:testWithATrailerItPlansForTheRigButBacksUpWithThe
         end
     end
 end
+
+function TestUnloaderNavigator:testWithATrailerItDrivesPastAPlaceItCannotReachForwardsAndBacksIn()
+    -- decided by the user (2026-12-07): reverse sensibly instead of driving round the field; measured (v77): beside
+    -- the chopper after its corner there was no forward way for the rig (10 m radius) - a driver drives past and
+    -- backs in
+    local n = nav()
+    n.trailer = true
+    local goal = { x = 100, z = 100, yaw = math.pi / 2 }                -- facing +x
+    local function plan(p, g)
+        if math.abs(g.x - goal.x) < 1e-6 then return nil end           -- not forwards into the place itself
+        local leg = { kind = "field", path = { { x = p.x, z = p.z }, { x = g.x, z = g.z } } }
+        return { leg }
+    end
+    local legs = n:backingIn({ x = 0, z = 0, yaw = 0 }, goal, plan)
+    lu.assertNotNil(legs, "past it and back in")
+    local last = legs[#legs]
+    lu.assertNotNil(last.trailerPath, "the last leg backs the trailer in")
+    local e = last.trailerPath[#last.trailerPath]
+    -- the trailer ends trailerOffset behind the tractor's place
+    lu.assertAlmostEquals(e.x, goal.x - n.trailerOffset, 0.01)
+    lu.assertAlmostEquals(e.z, goal.z, 0.01)
+    local s = last.trailerPath[1]
+    lu.assertTrue(s.x > e.x, "it backs up from further on")
+end
+
+function TestUnloaderNavigator:testItBacksInBesideAStandingChopperWhoseCircleReachesThePlace()
+    -- measured (v78): the place beside the pipe of a standing chopper lay at the edge of the chopper's planning
+    -- circle; the back-in was refused there
+    local n = nav()
+    n.trailer = true
+    n:setObstacles({ { x = 100, z = 93, r = 7, id = "H1" } }, "A1")
+    local goal = { x = 100, z = 100, yaw = math.pi / 2 }
+    local function plan(p, g)
+        if math.abs(g.x - goal.x) < 1e-6 then return nil end
+        return { { kind = "field", path = { { x = p.x, z = p.z }, { x = g.x, z = g.z } } } }
+    end
+    lu.assertNotNil(n:backingIn({ x = 0, z = 0, yaw = 0 }, goal, plan))
+end

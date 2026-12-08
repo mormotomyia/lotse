@@ -244,14 +244,34 @@ function ApproachStrategies.drivableSide(team, path, s, x, z, i)
     if team.sideIsHarvested == nil or (team.isDrivable == nil and team.isAllowed == nil) then
         return nil
     end
-    local nx, nz = DrivePath.pointAt(path, s + 1, i)
-    local len = math.sqrt((nx - x) ^ 2 + (nz - z) ^ 2)
-    if len < 1e-6 then
+    -- drivable there and on along the way ahead (measured, v76: at a corner the inner side was harvested just where
+    -- the chopper stood and crop a few metres on)
+    local function stateAt(at)
+        local px, pz, pi = DrivePath.pointAt(path, at)
+        local nx, nz = DrivePath.pointAt(path, at + 1, pi)
+        local len = math.sqrt((nx - px) ^ 2 + (nz - pz) ^ 2)
+        if len < 1e-6 then
+            return nil
+        end
+        return { x = px, z = pz, dirX = (nx - px) / len, dirZ = (nz - pz) / len }
+    end
+    local states = {}
+    for _, ahead in ipairs({ 0, 10, 20 }) do
+        local st = stateAt(math.min(s + ahead, path.length or (s + ahead)))
+        if st then table.insert(states, st) end
+    end
+    if #states == 0 then
         return nil
     end
-    local state = { x = x, z = z, dirX = (nx - x) / len, dirZ = (nz - z) / len }
     for _, side in ipairs({ 1, -1 }) do
-        if team:sideIsHarvested(state, side) then
+        local free = true
+        for _, st in ipairs(states) do
+            if not team:sideIsHarvested(st, side) then
+                free = false
+                break
+            end
+        end
+        if free then
             return side
         end
     end

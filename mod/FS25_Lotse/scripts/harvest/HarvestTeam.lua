@@ -358,6 +358,14 @@ end
 ---       the chopper harvests on (only where it is counts, not what its driver does)
 ---@return table harvesterCommand, table unloaderCommand
 function HarvestTeam:update(dt, harvesterPose, unloaderPose, activePose)
+    local hc, uc = self:updateTeam(dt, harvesterPose, unloaderPose, activePose)
+    if uc ~= nil and uc ~= STOP then
+        self:markStalled(dt, hc, uc)
+    end
+    return hc, uc
+end
+
+function HarvestTeam:updateTeam(dt, harvesterPose, unloaderPose, activePose)
     self.time = self.time + dt
     local harvesterCmd = self.driver:update(dt, harvesterPose)
     local state = self.driver:getState()
@@ -529,19 +537,26 @@ function HarvestTeam:update(dt, harvesterPose, unloaderPose, activePose)
             harvesterCmd.speed, harvesterCmd.maxSpeedKmh, harvesterCmd.allowedToDrive = 0, 0, false
         end
     end
-    -- the chopper waits for it and the escort does not move it: it cannot get to its place by itself (the driver
-    -- plans a way there after a while)
+    return harvesterCmd, unloaderCmd
+end
+
+--- the chopper waits for its unloader and the escort (or the corner / own turn manoeuvre) does not bring it there:
+--- it cannot get to its place by itself, the driver plans a way there after a while (unloaderCmd.stalled)
+function HarvestTeam:markStalled(dt, harvesterCmd, unloaderCmd)
+    if harvesterCmd == nil or unloaderCmd == nil then
+        return
+    end
     local stands = harvesterCmd.allowedToDrive == false or (harvesterCmd.speed or 0) <= 0
     if not self.atPipe and stands then
         self.pipeWait = (self.pipeWait or 0) + dt
     else
         self.pipeWait = 0
     end
-    -- also when the escort keeps it moving without bringing it there (measured, v62: back and forth for 50 min)
+    -- also when it keeps it moving without bringing it there (measured, v62: back and forth for 50 min; v75: the
+    -- corner manoeuvre steered it into the chopper's side)
     if not self.atPipe and stands and ((unloaderCmd.speed or 0) < 0.1 or self.pipeWait >= self.escortGiveUp) then
         unloaderCmd.stalled = true
     end
-    return harvesterCmd, unloaderCmd
 end
 
 --- is the arc the unloader drives forwards to (wx, wz) (pure pursuit: tangent to its heading) drivable ground?

@@ -180,3 +180,21 @@ function TestApproachStrategies:testOnTheFirstRoundItComesBesideTheStandingChopp
     lu.assertTrue(g.x < -5, string.format("beside it on the strip: x %.1f", g.x))
     lu.assertTrue(math.abs(g.z - 80) < 10, string.format("level with it: z %.1f", g.z))
 end
+
+function TestApproachStrategies:testTheFreeSideCountsOverTheWayAheadNotOnlyWhereTheChopperIs()
+    -- measured (v76): at a corner the inner side was harvested just where the chopper stood (the corner), crop a few
+    -- metres on; the unloader planned to that side, found no way, and stood for 58 minutes
+    local course = SimCourses.straight(400, 2, "right")
+    for _, wp in ipairs(course.waypoints) do wp.harvestedSide = false end
+    local tm = HarvestTeam.new(course, { driver = { workingSpeed = 3, turnSpeed = 2 },
+                                         isAllowed = function() return false end,
+                                         -- -x: the strip all along; +x: drivable only up to z 87
+                                         isDrivable = function(x, z) return x < -1 or (x > 1 and z < 87) end })
+    for z = 0, 80, 0.5 do
+        tm:update(0.05, pose(0, z, 3), pose(-7, z - 2, 3))
+    end
+    local path = tm.driver:getPath()
+    local s = tm.driver:getProgress()
+    local x, z, i = DrivePath.pointAt(path, s)
+    lu.assertEquals(ApproachStrategies.drivableSide(tm, path, s, x, z, i), -1, "the strip side (-x), drivable ahead too")
+end

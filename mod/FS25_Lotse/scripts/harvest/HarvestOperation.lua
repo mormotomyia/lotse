@@ -434,8 +434,16 @@ function HarvestOperation:trafficVehicles(input, out)
         -- finished, or driving out to park: its header is folded (decided by the user)
         local st = team:harvesterState()
         local folded = team:isFinished() or (st ~= nil and st.section == "park")
+        -- its course ahead (with the cusps of its turns): where it really goes, not the arc of its command
+        local path, index = team.driver and team.driver:getPath(), nil
+        local s = team.driver and (team.driver:getProgress() or 0)
+        if path and s then
+            local _, _, i = DrivePath.pointAt(path, s)
+            index = i
+        end
         table.insert(list, { id = "H" .. i, kind = "chopper", rank = FieldTraffic.RANK.chopper, pose = c.pose,
-                             cmd = cmd, waitsFor = waitsFor, headerFolded = folded })
+                             cmd = cmd, waitsFor = waitsFor, headerFolded = folded,
+                             path = index and path.points or nil, pathIndex = index })
     end
     for _, id in ipairs(self.order) do
         local u, d = input.unloaders[id], self.drivers[id]

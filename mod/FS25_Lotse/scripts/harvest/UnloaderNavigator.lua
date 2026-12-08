@@ -66,6 +66,7 @@ UnloaderNavigator.DEFAULTS = {
     drawbarLength = 6,          -- ... and its axle behind the hitch
     trailerArcRadius = 10,      -- m, the quarter circle the trailer backs round to turn the rig
     trailerArcStraight = 4,     -- m it backs on straight after it (the rig straightens out)
+    backInDistances = { 12, 20, 30 }, -- m past a place it cannot reach forwards, then back in (with a trailer)
     maxTripOptions = 3,         -- tripTo tries only the fastest of its ways (across the field, over the road)
     -- turning round (decided by the user: never a round of the field only to change direction)
     turnSpeed = 1.0,            -- m/s while turning round (on the road it crosses the lanes, never drives along them)
@@ -883,8 +884,55 @@ end
 function UnloaderNavigator:tripTo(pose, goal, attempt)
     local key = string.format("%.0f,%.0f,%.0f>%.0f,%.0f", pose.x, pose.z, math.deg(poseOf(pose).yaw), goal.x, goal.z)
     return self:marked(self:unlessFailedBefore(key, function()
-        return self:escaping(pose, function() return self:planTo(pose, goal, attempt) end)
+        return self:escaping(pose, function()
+            local legs = self:planTo(pose, goal, attempt)
+            if legs == nil and self.trailer and goal.yaw ~= nil then
+                -- with a trailer: past the place and back in (decided by the user, 2026-12-07: reverse sensibly)
+                legs = self:backingIn(pose, goal, function(p, g) return self:planTo(p, g, attempt) end)
+            end
+            return legs
+        end)
     end), pose, goal)
+end
+
+--- the way to a place it cannot reach forwards (a rig with its trailer: wide turns): forwards to a point
+--- backInDistances m further on along the place's heading, then the trailer backs straight in (TrailerReverser)
+--- until the tractor is at the place. nil if none of them works. plan(pose, goal) -> legs
+function UnloaderNavigator:backingIn(pose, goal, plan)
+    local yaw = goal.yaw
+    local fx, fz = math.sin(yaw), math.cos(yaw)
+    -- the ground only: the place itself may be right beside a standing chopper (its pipe), whose planning circle
+    -- reaches it (measured, v78: no back-in beside the chopper after its corner); the traffic keeps the gap there
+    local drivable = self.isDrivable
+    local halfWidth = self.width / 2 + 0.25
+    for _, d in ipairs(self.backInDistances) do
+        local ok = true
+        for s = 0, d, 1 do
+            if not placeFree(drivable, goal.x + fx * s, goal.z + fz * s, yaw, halfWidth) then
+                ok = false
+                break
+            end
+        end
+        local past = { x = goal.x + fx * d, z = goal.z + fz * d, yaw = yaw }
+        local legs = ok and plan(pose, past)
+        if legs then
+            local path = {}
+            for s = 0, d, 1 do
+                table.insert(path, { x = past.x - fx * (self.trailerOffset + s), z = past.z - fz * (self.trailerOffset + s) })
+            end
+            if path[#path] and math.abs(d % 1) > 1e-9 then
+                table.insert(path, { x = goal.x - fx * self.trailerOffset, z = goal.z - fz * self.trailerOffset })
+            end
+            local leg = TrailerReverser.leg(path, { hitchOffset = self.hitchOffset, drawbarLength = self.drawbarLength,
+                                                    minTurningRadius = self.tractorTurningRadius or self.turningRadius })
+            local all = {}
+            for _, l in ipairs(legs) do table.insert(all, l) end
+            table.insert(all, leg)
+            all.goal, all.roundsTheField, all.detour = legs.goal, legs.roundsTheField, legs.detour
+            return all
+        end
+    end
+    return nil
 end
 
 --- a detour (decided by the user: rather wait on harvested ground nearby): the way leaves the field for the road
