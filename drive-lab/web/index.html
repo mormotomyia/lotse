@@ -54,8 +54,11 @@
     <button id="modeFwd" class="on">Vorwärts zeichnen</button>
     <button id="modeRev">Rückwärts zeichnen</button>
   </div>
-  <div class="hint">Klick setzt einen Punkt. Richtung wechseln beginnt am letzten Punkt einen neuen Abschnitt (dort hält das Fahrzeug und wechselt die Richtung). Rückwärts mit Anhänger: der Kurs ist der Weg des Anhängers.</div>
-  <div class="row"><label>Ecken runden</label><input id="round" type="number" step="1" value="8"><label>m Radius</label></div>
+  <div class="hint">Klick: Punkt. Klicken und ziehen: Kurve (Bézier-Anfasser). Punkte und Anfasser lassen sich verschieben; Alt beim Ziehen eines Anfassers: Knick.<br>
+  <b>R</b> ab hier rückwärts · <b>F</b> ab hier vorwärts · <b>⌫</b> letzter Punkt weg · <b>Entf</b> gewählter Punkt weg · <b>Enter</b> fahren<br>
+  Beim Richtungswechsel hält das Fahrzeug. Rückwärts mit Anhänger ist der Kurs der Weg des Anhängers.<br>
+  Ansicht verschieben: rechte oder mittlere Maustaste ziehen · Mausrad: zoomen</div>
+  <div class="row"><label>Knicke runden</label><input id="round" type="number" step="1" value="0"><label>m Radius</label></div>
   <div class="row"><button id="undo">Letzten Punkt weg</button><button id="clear">Neu</button></div>
 
   <h2>Grenzen der Aufgabe</h2>
@@ -81,7 +84,7 @@
     <div><span class="sw" style="background:var(--rev)"></span>Kurs rückwärts</div>
     <div><span class="sw" style="background:rgba(30,138,76,.35)"></span>Schleppkurve vorwärts (Lenkung bleibt)</div>
     <div><span class="sw" style="background:rgba(192,57,43,.3)"></span>Schleppkurve rückwärts (Lenkung bleibt)</div>
-    <div class="hint">Ziehen: verschieben · Mausrad: zoomen</div>
+    <div class="hint">rechts ziehen: verschieben · Mausrad: zoomen</div>
   </div>
   <div id="player">
     <button id="play">▶</button>
@@ -94,7 +97,7 @@
 <script>
 // ---------------------------------------------------------------------------------------------------------------
 // state: the drawn sections (world m: x right, z up), the last run
-const S = { sections: [{ reverse: false, points: [] }], mode: false, run: null, idx: 0, playing: false };
+const S = { sections: [{ reverse: false, anchors: [] }], mode: false, run: null, idx: 0, playing: false, sel: null };
 const cam = { x: 0, z: 0, scale: 6 };      // world point at the canvas centre, pixels per m
 const view = document.getElementById('view'), ctx = view.getContext('2d');
 const $ = id => document.getElementById(id);
@@ -110,26 +113,56 @@ const toWorld = (px, py) => ({ x: cam.x + (px * devicePixelRatio - view.width / 
                                z: cam.z - (py * devicePixelRatio - view.height / 2) / (cam.scale * devicePixelRatio) });
 
 // ---------------------------------------------------------------------------------------------------------------
-// drawing the course
+// drawing the course: Bezier curves (asked for by the user). Every section is a chain of anchors, each with an in
+// handle and an out handle (absolute positions); between two anchors a cubic Bezier curve. Handles on the anchor
+// itself: a straight line. Click: a new anchor; click and drag: its handles (the in handle mirrors the out handle).
+// Drag an anchor or a handle to change it; Alt while dragging a handle: only that handle (a corner).
+// Keys: R backwards from here, F forwards from here, Backspace the last anchor, Delete the selected one,
+// Escape: nothing selected, Enter: drive.
 function current() { return S.sections[S.sections.length - 1]; }
-function setMode(reverse) {
-  if (reverse === current().reverse) { S.mode = reverse; updateModeButtons(); return; }
-  const cur = current();
-  if (cur.points.length === 0) { cur.reverse = reverse; }
-  else if (cur.points.length === 1 && S.sections.length === 1) { cur.reverse = reverse; }
-  else {
-    const last = cur.points[cur.points.length - 1];
-    // backwards with a trailer the course is the trailer's way: it starts where the trailer is, behind the tractor
-    let start = { x: last.x, z: last.z };
-    if ($('vehicle').value === 'rig' && cur.points.length >= 2) {
-      const prev = cur.points[cur.points.length - 2];
-      const dx = last.x - prev.x, dz = last.z - prev.z, len = Math.hypot(dx, dz) || 1;
-      const back = 7.5;
-      if (!cur.reverse && reverse) start = { x: last.x - dx / len * back, z: last.z - dz / len * back };
-      if (cur.reverse && !reverse) start = { x: last.x - dx / len * back, z: last.z - dz / len * back };
+function anchor(x, z) { return { x, z, ix: x, iz: z, ox: x, oz: z }; }
+const rnd = v => Math.round(v * 10) / 10;
+
+//--- the cubic Bezier curves of a section as a polyline (the driving logic resamples it)
+function sample(sec) {
+  const a = sec.anchors, out = [];
+  if (a.length === 0) return out;
+  out.push({ x: a[0].x, z: a[0].z });
+  for (let i = 1; i < a.length; i++) {
+    const p0 = a[i - 1], p3 = a[i];
+    const c1 = { x: p0.ox, z: p0.oz }, c2 = { x: p3.ix, z: p3.iz };
+    const n = Math.max(8, Math.ceil(Math.hypot(p3.x - p0.x, p3.z - p0.z) / 0.5));
+    for (let k = 1; k <= n; k++) {
+      const t = k / n, u = 1 - t;
+      out.push({ x: u*u*u*p0.x + 3*u*u*t*c1.x + 3*u*t*t*c2.x + t*t*t*p3.x,
+                 z: u*u*u*p0.z + 3*u*u*t*c1.z + 3*u*t*t*c2.z + t*t*t*p3.z });
     }
-    S.sections.push({ reverse, points: [start] });
   }
+  return out;
+}
+//--- direction of travel at the end of a section
+function endDirection(sec) {
+  const pts = sample(sec);
+  if (pts.length < 2) return null;
+  const a = pts[pts.length - 2], b = pts[pts.length - 1], len = Math.hypot(b.x - a.x, b.z - a.z) || 1;
+  return { x: (b.x - a.x) / len, z: (b.z - a.z) / len };
+}
+
+function setMode(reverse) {
+  const cur = current();
+  if (reverse === cur.reverse) { S.mode = reverse; updateModeButtons(); return; }
+  if (cur.anchors.length <= 1 && S.sections.length === 1) { cur.reverse = reverse; S.mode = reverse; updateModeButtons(); draw(); return; }
+  if (cur.anchors.length <= 1) { cur.reverse = reverse; S.mode = reverse; updateModeButtons(); draw(); return; }
+  const last = cur.anchors[cur.anchors.length - 1];
+  // at the cusp the vehicle stops; with a trailer, backwards the course is the trailer's way (it starts where the
+  // trailer is, behind the tractor) and forwards again the tractor's (ahead of the trailer)
+  let start = anchor(last.x, last.z);
+  const t = endDirection(cur);
+  if ($('vehicle').value === 'rig' && t) {
+    const back = 7.5;
+    start = anchor(rnd(last.x - t.x * back), rnd(last.z - t.z * back));
+  }
+  S.sections.push({ reverse, anchors: [start] });
   S.mode = reverse; updateModeButtons(); draw();
 }
 function updateModeButtons() {
@@ -138,30 +171,91 @@ function updateModeButtons() {
 }
 $('modeFwd').onclick = () => setMode(false);
 $('modeRev').onclick = () => setMode(true);
-$('undo').onclick = () => {
+function undo() {
   const cur = current();
-  cur.points.pop();
-  if (cur.points.length <= 1 && S.sections.length > 1) { S.sections.pop(); S.mode = current().reverse; updateModeButtons(); }
-  draw();
-};
-$('clear').onclick = () => { S.sections = [{ reverse: S.mode, points: [] }]; S.run = null; $('result').innerHTML = ''; $('player').style.display = 'none'; draw(); };
+  cur.anchors.pop();
+  if (cur.anchors.length <= 1 && S.sections.length > 1) { S.sections.pop(); S.mode = current().reverse; updateModeButtons(); }
+  S.sel = null; draw();
+}
+$('undo').onclick = undo;
+$('clear').onclick = () => { S.sections = [{ reverse: S.mode, anchors: [] }]; S.sel = null; S.run = null; $('result').innerHTML = ''; $('player').style.display = 'none'; draw(); };
+
+//--- what is under the mouse: a handle of the selected anchor, an anchor, or nothing
+function hit(px, py) {
+  const near = (x, z) => Math.hypot(X(x) - px * devicePixelRatio, Y(z) - py * devicePixelRatio) <= 7 * devicePixelRatio;
+  if (S.sel) {
+    const a = S.sel.anchor;
+    if (near(a.ox, a.oz) && (a.ox !== a.x || a.oz !== a.z)) return { kind: 'out', ...S.sel };
+    if (near(a.ix, a.iz) && (a.ix !== a.x || a.iz !== a.z)) return { kind: 'in', ...S.sel };
+  }
+  for (let si = S.sections.length - 1; si >= 0; si--) {
+    const sec = S.sections[si];
+    for (let ai = sec.anchors.length - 1; ai >= 0; ai--) {
+      if (near(sec.anchors[ai].x, sec.anchors[ai].z)) return { kind: 'anchor', section: si, index: ai, anchor: sec.anchors[ai] };
+    }
+  }
+  return null;
+}
 
 let drag = null;
-view.addEventListener('mousedown', e => { drag = { x: e.clientX, z: e.clientY, cx: cam.x, cz: cam.z, moved: false }; });
+view.addEventListener('contextmenu', e => e.preventDefault());
+view.addEventListener('mousedown', e => {
+  const r = view.getBoundingClientRect();
+  const px = e.clientX - r.left, py = e.clientY - r.top, w = toWorld(px, py);
+  if (e.button !== 0) { drag = { kind: 'pan', x: e.clientX, z: e.clientY, cx: cam.x, cz: cam.z }; return; }
+  const h = hit(px, py);
+  if (h) {
+    S.sel = { section: h.section, index: h.index, anchor: h.anchor };
+    drag = { kind: h.kind, anchor: h.anchor, last: w };
+  } else {
+    // a new anchor at the end of the course; dragging pulls its handles out
+    const a = anchor(rnd(w.x), rnd(w.z));
+    current().anchors.push(a);
+    S.sel = { section: S.sections.length - 1, index: current().anchors.length - 1, anchor: a };
+    drag = { kind: 'out', anchor: a, last: w, fresh: true };
+  }
+  draw();
+});
 window.addEventListener('mousemove', e => {
   if (!drag) return;
-  const dx = e.clientX - drag.x, dy = e.clientY - drag.z;
-  if (Math.abs(dx) + Math.abs(dy) > 4) drag.moved = true;
-  if (drag.moved) { cam.x = drag.cx - dx / cam.scale; cam.z = drag.cz + dy / cam.scale; draw(); }
-});
-window.addEventListener('mouseup', e => {
-  if (drag && !drag.moved && e.target === view) {
-    const r = view.getBoundingClientRect();
-    const p = toWorld(e.clientX - r.left, e.clientY - r.top);
-    current().points.push({ x: Math.round(p.x * 10) / 10, z: Math.round(p.z * 10) / 10 });
-    draw();
+  if (drag.kind === 'pan') {
+    cam.x = drag.cx - (e.clientX - drag.x) / cam.scale; cam.z = drag.cz + (e.clientY - drag.z) / cam.scale; draw(); return;
   }
-  drag = null;
+  const r = view.getBoundingClientRect();
+  const w = toWorld(e.clientX - r.left, e.clientY - r.top);
+  const a = drag.anchor;
+  if (drag.kind === 'anchor') {
+    const dx = w.x - drag.last.x, dz = w.z - drag.last.z;
+    a.x += dx; a.z += dz; a.ix += dx; a.iz += dz; a.ox += dx; a.oz += dz;
+  } else {
+    const [hx, hz, ox, oz] = drag.kind === 'out' ? ['ox', 'oz', 'ix', 'iz'] : ['ix', 'iz', 'ox', 'oz'];
+    a[hx] = w.x; a[hz] = w.z;
+    if (!e.altKey) { a[ox] = 2 * a.x - w.x; a[oz] = 2 * a.z - w.z; }      // the other handle mirrors it
+  }
+  drag.last = w;
+  draw();
+});
+window.addEventListener('mouseup', () => {
+  if (drag && drag.anchor) {
+    const a = drag.anchor;
+    for (const k of ['x', 'z', 'ix', 'iz', 'ox', 'oz']) a[k] = rnd(a[k]);
+  }
+  drag = null; draw();
+});
+window.addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+  const k = e.key.toLowerCase();
+  if (k === 'r') setMode(true);
+  else if (k === 'f') setMode(false);
+  else if (e.key === 'Backspace') { e.preventDefault(); undo(); }
+  else if (e.key === 'Delete' && S.sel) {
+    const sec = S.sections[S.sel.section];
+    sec.anchors.splice(S.sel.index, 1);
+    if (sec.anchors.length === 0 && S.sections.length > 1) S.sections.splice(S.sel.section, 1);
+    S.sel = null; draw();
+  }
+  else if (e.key === 'Escape') { S.sel = null; draw(); }
+  else if (e.key === 'Enter') { $('run').click(); }
 });
 view.addEventListener('wheel', e => {
   e.preventDefault();
@@ -180,8 +274,10 @@ function challenge() {
   const put = (k, id) => { const v = num(id); if (v !== undefined) limits[k] = v; };
   put('lateral', 'limLateral'); put('trailerLateral', 'limTrailer'); put('articulation', 'limArt');
   put('endPosition', 'limEnd'); put('endHeading', 'limEndHeading'); put('maxTime', 'limTime');
+  // anchors (with handles) to draw it again, points (the curves sampled) for the driving logic
   return { vehicle: $('vehicle').value, speed: num('speed'), reverseSpeed: num('reverseSpeed'), roundCorners: num('round'),
-           sections: S.sections.filter(s => s.points.length >= 2).map(s => ({ reverse: s.reverse, points: s.points })), limits };
+           sections: S.sections.filter(s => s.anchors.length >= 2)
+                               .map(s => ({ reverse: s.reverse, anchors: s.anchors, points: sample(s) })), limits };
 }
 function setChallenge(c) {
   $('vehicle').value = c.vehicle || 'rig';
@@ -191,8 +287,10 @@ function setChallenge(c) {
   const L = c.limits || {};
   $('limLateral').value = L.lateral ?? ''; $('limTrailer').value = L.trailerLateral ?? ''; $('limArt').value = L.articulation ?? '';
   $('limEnd').value = L.endPosition ?? ''; $('limEndHeading').value = L.endHeading ?? ''; $('limTime').value = L.maxTime ?? '';
-  S.sections = (c.sections || []).map(s => ({ reverse: !!s.reverse, points: s.points.map(p => ({ x: p.x, z: p.z })) }));
-  if (S.sections.length === 0) S.sections = [{ reverse: false, points: [] }];
+  S.sections = (c.sections || []).map(s => ({ reverse: !!s.reverse,
+    anchors: s.anchors ? s.anchors.map(a => ({ ...a })) : s.points.map(p => anchor(p.x, p.z)) }));
+  if (S.sections.length === 0) S.sections = [{ reverse: false, anchors: [] }];
+  S.sel = null;
   S.mode = current().reverse; updateModeButtons();
   S.run = null; $('player').style.display = 'none'; $('result').innerHTML = ''; fit(); draw();
 }
@@ -261,12 +359,26 @@ function draw() {
   if (!view.width) return;
   ctx.clearRect(0, 0, view.width, view.height);
   grid();
-  // the drawn course (thin) and its points
-  S.sections.forEach(s => {
-    polyline(s.points, s.reverse ? '#d1661f88' : '#1f6fd188', 1.5, [6, 4]);
-    s.points.forEach((p, i) => { ctx.fillStyle = s.reverse ? '#d1661f' : '#1f6fd1'; ctx.beginPath();
-      ctx.arc(X(p.x), Y(p.z), (i === 0 ? 4 : 3) * devicePixelRatio, 0, 7); ctx.fill(); });
+  // the drawn course: its curves, its anchors, the selected anchor's handles
+  S.sections.forEach((s, si) => {
+    const col = s.reverse ? '#d1661f' : '#1f6fd1';
+    polyline(sample(s), S.run ? col + '66' : col, S.run ? 1.5 : 2.5, S.run ? [6, 4] : []);
+    s.anchors.forEach((a, i) => {
+      const sel = S.sel && S.sel.anchor === a;
+      ctx.fillStyle = sel ? '#fff' : col; ctx.strokeStyle = col; ctx.lineWidth = 2 * devicePixelRatio;
+      ctx.beginPath(); ctx.arc(X(a.x), Y(a.z), (i === 0 ? 5 : 4) * devicePixelRatio, 0, 7); ctx.fill(); ctx.stroke();
+    });
   });
+  if (S.sel) {
+    const a = S.sel.anchor;
+    for (const [hx, hz] of [['ix', 'iz'], ['ox', 'oz']]) {
+      if (a[hx] === a.x && a[hz] === a.z) continue;
+      polyline([{ x: a.x, z: a.z }, { x: a[hx], z: a[hz] }], '#555', 1);
+      ctx.fillStyle = '#fff'; ctx.strokeStyle = '#555'; ctx.lineWidth = 1.5 * devicePixelRatio;
+      const s = 4 * devicePixelRatio;
+      ctx.fillRect(X(a[hx]) - s, Y(a[hz]) - s, 2 * s, 2 * s); ctx.strokeRect(X(a[hx]) - s, Y(a[hz]) - s, 2 * s, 2 * s);
+    }
+  }
   const r = S.run;
   if (!r) return;
   // the course as driven (rounded, resampled)
@@ -297,7 +409,7 @@ function draw() {
     + ` · ${(Math.abs(s.speed) * 3.6).toFixed(1)} km/h${s.speed < -0.05 ? ' rückwärts' : ''}`;
 }
 function fit() {
-  const pts = S.sections.flatMap(s => s.points);
+  const pts = S.sections.flatMap(s => s.anchors);
   if (pts.length === 0) return;
   const xs = pts.map(p => p.x), zs = pts.map(p => p.z);
   cam.x = (Math.min(...xs) + Math.max(...xs)) / 2; cam.z = (Math.min(...zs) + Math.max(...zs)) / 2;
