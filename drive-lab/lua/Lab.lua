@@ -26,6 +26,7 @@ Result: { finished, passed, failures, metrics, samples, course }
 local Vehicles = require("sim.Vehicles")
 local Course = require("drive.Course")
 local Driver = require("drive.Driver")
+local Obstacles = require("world.Obstacles")
 
 local Lab = {}
 
@@ -116,6 +117,8 @@ function Lab.run(challenge, opts)
                                            lateralAcceleration = challenge.lateralAcceleration })
     local maxTime = challenge.maxTime or o.maxTime
     local samples, worst, worstArt = {}, {}, 0
+    local obstacles = Obstacles.new(challenge.obstacles or {})
+    local minClearance = math.huge
     local t, nextSample, nextPreview = 0, 0, 0
     local cmd = { curvature = 0, speed = 0 }
     while true do
@@ -127,6 +130,9 @@ function Lab.run(challenge, opts)
             if q.s > 1 and q.s < sec.length - 0.5 then
                 worst[idx] = math.max(worst[idx] or 0, math.abs(q.lateral))
             end
+        end
+        if obstacles.grid then
+            minClearance = math.min(minClearance, obstacles:clearance(v:outline()))
         end
         local art = v.articulation and math.abs(v:articulation()) or 0
         worstArt = math.max(worstArt, art)
@@ -169,6 +175,7 @@ function Lab.run(challenge, opts)
         jackknifed = v.isJackknifed and v:isJackknifed() or false,
         endPosition = math.sqrt((p.x - e.x) ^ 2 + (p.z - e.z) ^ 2),
         endHeading = math.abs(math.deg(normalise(travel - e.yaw))),
+        minClearance = minClearance < math.huge and minClearance or nil,
     }
     for i, sec in ipairs(course.sections) do
         metrics.sections[i] = { reverse = sec.reverse, length = sec.length, worstLateral = worst[i] or 0 }
@@ -178,6 +185,9 @@ function Lab.run(challenge, opts)
     local L = challenge.limits or {}
     if not finished then table.insert(failures, string.format("not finished within %.0f s", maxTime)) end
     if metrics.jackknifed then table.insert(failures, "the trailer jackknifed") end
+    if metrics.minClearance and metrics.minClearance < 0 then
+        table.insert(failures, string.format("touched an obstacle (%.2f m into it)", -metrics.minClearance))
+    end
     if L.maxTime and t > L.maxTime then
         table.insert(failures, string.format("time %.1f s > %.1f s", t, L.maxTime))
     end

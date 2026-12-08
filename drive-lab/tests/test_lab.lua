@@ -80,3 +80,20 @@ function TestLab:testTheChopperToo()
     lu.assertTrue(r.finished)
     lu.assertNil(r.samples[1].tx)
 end
+
+function TestLab:testTouchingAnObstacleFailsTheChallenge()
+    -- decided by the user (2026-12-08): obstacles drawn as free polygons; touching one fails
+    local c = straight(false)
+    c.obstacles = { { { x = -1, z = 15 }, { x = 4, z = 15 }, { x = 4, z = 18 }, { x = -1, z = 18 } } }
+    local r = Lab.run(c)
+    lu.assertFalse(r.passed)
+    lu.assertTrue(r.metrics.minClearance < 0)
+    local said = false
+    for _, f in ipairs(r.failures) do if f:find("obstacle") then said = true end end
+    lu.assertTrue(said, table.concat(r.failures, "; "))
+    -- beside it with room: passed, its clearance measured
+    c.obstacles = { { { x = 4, z = 15 }, { x = 8, z = 15 }, { x = 8, z = 18 }, { x = 4, z = 18 } } }
+    r = Lab.run(c)
+    lu.assertTrue(r.passed, table.concat(r.failures, "; "))
+    lu.assertAlmostEquals(r.metrics.minClearance, 4 - 1.5, 0.3)
+end
