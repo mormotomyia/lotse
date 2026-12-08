@@ -35,6 +35,20 @@
   #legend { position: absolute; top: 10px; right: 12px; background: rgba(255,255,255,.9); border: 1px solid var(--line); border-radius: 8px;
             padding: 6px 10px; font-size: 12px; }
   .sw { display: inline-block; width: 12px; height: 10px; border-radius: 2px; vertical-align: middle; margin-right: 4px; }
+  #fleet .veh { display: flex; gap: 6px; align-items: center; padding: 4px 6px; margin: 3px 0; border: 1px solid var(--line);
+                border-radius: 6px; cursor: pointer; }
+  #fleet .veh.sel { border-color: var(--ink); background: #f7f5ef; }
+  #fleet .veh .what { flex: 1; color: var(--muted); font-size: 12px; }
+  #fleet .veh button { padding: 2px 6px; font-size: 12px; }
+  #vehEdit { border-left: 3px solid var(--line); padding-left: 8px; margin-top: 4px; }
+  input[type=color] { width: 34px; height: 24px; padding: 0 2px; border: 1px solid var(--line); border-radius: 4px; }
+  #player { flex-wrap: wrap; }
+  #fleetNow { flex-basis: 100%; font-size: 12px; font-variant-numeric: tabular-nums; }
+  #fleetNow table { border-collapse: collapse; }
+  #fleetNow td { padding: 1px 10px 1px 0; }
+  .ok { color: var(--ok); font-weight: 600; } .bad { color: var(--bad); font-weight: 600; }
+  #result tr.vh td { padding-top: 8px; font-weight: 600; border-bottom: 1px solid var(--line); }
+  #result .breach { cursor: pointer; } #result .breach:hover { text-decoration: underline; }
 </style>
 </head>
 <body>
@@ -42,7 +56,14 @@
   <h1>Fahrschule</h1>
   <div class="hint">Kurs zeichnen, fahren lassen, nachmessen.</div>
 
-  <h2>Fahrzeug</h2>
+  <h2>Fahrzeuge</h2>
+  <div id="fleet"></div>
+  <div class="row"><button id="addVehicle">+ Fahrzeug</button></div>
+  <div class="hint">Klick wählt ein Fahrzeug (auch Klick auf einen Punkt seines Kurses, Taste <b>V</b>: das nächste).
+  Kurs, Start, Ziel und geplanter Weg gehören dem gewählten.</div>
+  <div id="vehEdit">
+  <div class="row" id="vehNameRow"><label>Name</label><input id="vname" type="text" style="width:46px" maxlength="12">
+    <label>Farbe</label><input id="vcolor" type="color" value="#1f6fd1"></div>
   <div class="row">
     <select id="vehicle"><option value="rig">Traktor mit Abladewagen</option><option value="chopper">Häcksler</option></select>
   </div>
@@ -56,6 +77,8 @@
   </div>
   <div class="row"><label>vorwärts</label><input id="speed" type="number" step="0.5" value="3"><label>m/s</label></div>
   <div class="row"><label>rückwärts</label><input id="reverseSpeed" type="number" step="0.1" value="1.5"><label>m/s</label></div>
+  <div class="row" id="delayRow"><label>losfahren nach</label><input id="startDelay" type="number" step="0.5" min="0" value="0"><label>s</label></div>
+  </div>
 
   <h2>Werkzeug</h2>
   <div class="row">
@@ -106,10 +129,14 @@
 <main>
   <canvas id="view"></canvas>
   <div id="legend">
-    <div><span class="sw" style="background:var(--fwd)"></span>Kurs vorwärts</div>
-    <div><span class="sw" style="background:var(--rev)"></span>Kurs rückwärts</div>
-    <div><span class="sw" style="background:rgba(30,138,76,.35)"></span>Schleppkurve vorwärts (Lenkung bleibt)</div>
-    <div><span class="sw" style="background:rgba(192,57,43,.3)"></span>Schleppkurve rückwärts (Lenkung bleibt)</div>
+    <div class="single"><span class="sw" style="background:var(--fwd)"></span>Kurs vorwärts</div>
+    <div class="single"><span class="sw" style="background:var(--rev)"></span>Kurs rückwärts</div>
+    <div class="single"><span class="sw" style="background:rgba(30,138,76,.35)"></span>Schleppkurve vorwärts (Lenkung bleibt)</div>
+    <div class="single"><span class="sw" style="background:rgba(192,57,43,.3)"></span>Schleppkurve rückwärts (Lenkung bleibt)</div>
+    <div class="multi"><span class="sw" style="background:#555"></span>Kurs vorwärts (Farbe des Fahrzeugs)</div>
+    <div class="multi"><span class="sw" style="background:repeating-linear-gradient(90deg,#555 0 4px,transparent 4px 7px)"></span>Kurs rückwärts (gestrichelt)</div>
+    <div class="multi"><span class="sw" style="background:var(--ok)"></span>Abstand zum Vordermann reicht (Regel A)</div>
+    <div class="multi"><span class="sw" style="background:var(--bad)"></span>Abstand zu klein</div>
     <div class="hint">rechts ziehen: verschieben · Mausrad: zoomen</div>
   </div>
   <div id="player">
@@ -117,7 +144,8 @@
     <input id="time" type="range" min="0" max="0" value="0" step="1">
     <span id="clock">0.0 s</span>
     <label>Tempo</label><select id="tempo"><option>1</option><option selected>2</option><option>4</option><option>8</option></select>
-    <label><input id="showPreview" type="checkbox" checked> Schleppkurve</label>
+    <label id="previewLabel"><input id="showPreview" type="checkbox" checked> Schleppkurve</label>
+    <div id="fleetNow"></div>
   </div>
 </main>
 <script>
@@ -165,14 +193,99 @@ const TRAILER_SIZES = {
 };
 //--- the selected rig: { tractor {front, rear, width, hitch}, trailer {drawbar, front, rear, width} }; the trailer's
 //--- pivot (where its box is measured from) is sum(d^2) / sum(d) behind the hitch, as Vehicles.trailer()
-function rigSizes() {
-  const tractor = TRACTOR_SIZES[$('tractor').value] || TRACTOR_SIZES.simple;
-  const t = TRAILER_SIZES[$('trailer').value] || TRAILER_SIZES.simple;
+//--- (v: a vehicle of the list; default: the panel's selection)
+function rigSizes(v) {
+  const tractor = TRACTOR_SIZES[v ? v.tractor : $('tractor').value] || TRACTOR_SIZES.simple;
+  const t = TRAILER_SIZES[v ? v.trailer : $('trailer').value] || TRAILER_SIZES.simple;
   const drawbar = t.axles.reduce((a, d) => a + d * d, 0) / t.axles.reduce((a, d) => a + d, 0);
   // the body starts `bar` m behind the hitch; the drawbar (narrow, barWidth) reaches from the hitch to it
   return { tractor, trailer: { drawbar, front: t.front ?? drawbar - t.bar, rear: t.rear ?? t.length - drawbar,
                                width: t.width, bar: t.bar, barWidth: t.barWidth } };
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// several vehicles at once (stage 2: following with a safe gap). F.list holds the vehicles, each with its own
+// settings and course; the selected one's course, start, goal, waypoints and planned way are the ones in S (and its
+// settings the ones in the panel) while it is selected: syncOut() writes them back to its entry, syncIn() fetches
+// another's. One vehicle: the challenge is saved in the old single-vehicle format.
+const PALETTE = ['#1f6fd1', '#7b3fb0', '#0f8b8d', '#8d5a2b', '#c2185b', '#34495e', '#b8860b', '#2e7d32'];
+const TRACTOR_NAMES = { simple: 'Einfach', fendt1050: 'Fendt 1050', fendt930: 'Fendt 930', axion960: 'Axion 960' };
+const TRAILER_NAMES = { simple: 'Einfach', cargos750: 'Cargos 750', cargos760: 'Cargos 760' };
+const REV_DASH = [9, 6];
+const F = { list: [], sel: 0 };
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const de = (v, n = 1) => (typeof v === 'number' ? v.toFixed(n).replace('.', ',').replace(/^-/, '−') : '–');
+//--- a colour (#rrggbb) towards white (f > 0) or black (f < 0)
+function shade(hex, f) {
+  const n = parseInt(hex.slice(1), 16), to = f > 0 ? 255 : 0, k = Math.abs(f);
+  const c = [n >> 16, (n >> 8) & 255, n & 255].map(v => Math.round(v + (to - v) * k));
+  return '#' + c.map(v => v.toString(16).padStart(2, '0')).join('');
+}
+function newVehicle(name, color, base) {
+  return { name, color, vehicle: base ? base.vehicle : 'rig', tractor: base ? base.tractor : 'fendt1050',
+           trailer: base ? base.trailer : 'cargos750', speed: base ? base.speed : 3, reverseSpeed: base ? base.reverseSpeed : 1.5,
+           startDelay: 0, sections: [{ reverse: false, anchors: [] }], mode: false, start: null, goal: null, waypoints: [],
+           planned: null };
+}
+function syncOut() {
+  const v = F.list[F.sel];
+  if (!v) return;
+  Object.assign(v, { vehicle: $('vehicle').value, tractor: $('tractor').value, trailer: $('trailer').value,
+    speed: num('speed'), reverseSpeed: num('reverseSpeed'), startDelay: Math.max(0, num('startDelay') ?? 0),
+    color: $('vcolor').value, sections: S.sections, mode: S.mode, start: S.start, goal: S.goal, waypoints: S.waypoints,
+    planned: S.planned });
+  const n = $('vname').value.trim();
+  if (n) v.name = n;
+}
+function syncIn() {
+  const v = F.list[F.sel];
+  $('vehicle').value = v.vehicle; $('tractor').value = v.tractor; $('trailer').value = v.trailer; showRigParts();
+  $('speed').value = v.speed ?? ''; $('reverseSpeed').value = v.reverseSpeed ?? ''; $('startDelay').value = v.startDelay || 0;
+  $('vname').value = v.name; $('vcolor').value = v.color;
+  S.sections = v.sections; S.mode = v.mode; S.start = v.start; S.goal = v.goal; S.waypoints = v.waypoints; S.planned = v.planned;
+  S.sel = null; S.selWp = null; $('planInfo').textContent = '';
+  updateModeButtons();
+}
+function selectVehicle(i) {
+  if (i === F.sel || !F.list[i]) return;
+  syncOut(); F.sel = i; syncIn(); renderFleet(); draw();
+}
+function describeVehicle(v) {
+  const kind = v.vehicle === 'chopper' ? 'Häcksler' : `${TRACTOR_NAMES[v.tractor] || v.tractor} + ${TRAILER_NAMES[v.trailer] || v.trailer}`;
+  return `${kind} · ${de(v.speed)} m/s` + (F.list.length > 1 ? ` · los nach ${de(v.startDelay || 0)} s` : '');
+}
+function renderFleet() {
+  const multi = F.list.length > 1;
+  $('fleet').innerHTML = F.list.map((v, i) => `<div class="veh${i === F.sel ? ' sel' : ''}" data-i="${i}">` +
+    `<span class="sw" style="background:${esc(v.color)}"></span><b>${esc(v.name)}</b>` +
+    `<span class="what">${esc(describeVehicle(v))}</span>` +
+    (multi ? `<button data-rm="${i}" title="Fahrzeug ${esc(v.name)} entfernen">entfernen</button>` : '') + '</div>').join('');
+  $('fleet').querySelectorAll('.veh').forEach(el => el.onclick = e => {
+    if (e.target.dataset.rm !== undefined) removeVehicle(+e.target.dataset.rm); else selectVehicle(+el.dataset.i);
+  });
+  $('delayRow').style.display = multi ? '' : 'none';
+  document.querySelectorAll('#legend .single').forEach(el => el.style.display = multi ? 'none' : '');
+  document.querySelectorAll('#legend .multi').forEach(el => el.style.display = multi ? '' : 'none');
+}
+//--- a new vehicle: the next free letter and colour, the selected one's type and speeds, no course yet
+$('addVehicle').onclick = () => {
+  syncOut();
+  const names = new Set(F.list.map(v => v.name)), colors = new Set(F.list.map(v => v.color));
+  let name = 'A';
+  for (let k = 0; k < 26 && names.has(name); k++) name = String.fromCharCode(66 + k);
+  const color = PALETTE.find(c => !colors.has(c)) || PALETTE[F.list.length % PALETTE.length];
+  F.list.push(newVehicle(name, color, F.list[F.sel]));
+  F.sel = F.list.length - 1; syncIn(); renderFleet(); draw();
+};
+function removeVehicle(i) {
+  if (F.list.length <= 1) return;
+  syncOut();
+  F.list.splice(i, 1);
+  if (i < F.sel || F.sel >= F.list.length) F.sel = Math.max(0, F.sel - 1);
+  syncIn(); renderFleet(); draw();
+}
+['vehicle', 'tractor', 'trailer', 'speed', 'reverseSpeed', 'startDelay', 'vname', 'vcolor'].forEach(id =>
+  $(id).addEventListener('input', () => { syncOut(); renderFleet(); draw(); }));
 
 function current() { return S.sections[S.sections.length - 1]; }
 function anchor(x, z) { return { x, z, ix: x, iz: z, ox: x, oz: z }; }
@@ -234,7 +347,12 @@ function undo() {
 }
 $('undo').onclick = undo;
 $('clear').onclick = () => {
-  S.sections = [{ reverse: S.mode, anchors: [] }]; S.sel = null; S.run = null; S.planned = null;
+  // every vehicle's course goes, the vehicles themselves (type, speeds) stay
+  syncOut();
+  F.list.forEach(v => Object.assign(v, { sections: [{ reverse: false, anchors: [] }], mode: false, start: null, goal: null,
+                                         waypoints: [], planned: null }));
+  const mode = S.mode; syncIn(); S.mode = mode;
+  S.sections[0].reverse = S.mode; updateModeButtons(); S.sel = null; S.run = null; S.planned = null;
   S.obstacles = []; S.poly = null; S.start = null; S.goal = null; S.waypoints = []; S.selObs = null; S.selWp = null;
   $('result').innerHTML = ''; $('planInfo').textContent = ''; $('player').style.display = 'none'; draw();
 };
@@ -263,8 +381,14 @@ view.addEventListener('mousedown', e => {
   const px = e.clientX - r.left, py = e.clientY - r.top, w = toWorld(px, py);
   if (e.button !== 0) { drag = { kind: 'pan', x: e.clientX, z: e.clientY, cx: cam.x, cz: cam.z }; return; }
   if (S.tool !== 'course') { toolDown(w, px, py); draw(); return; }
-  dropPlan();
   const h = hit(px, py);
+  if (!h) {
+    // a point of another vehicle's course: that vehicle is selected (nothing added)
+    const near = a => Math.hypot(X(a.x) - px * devicePixelRatio, Y(a.z) - py * devicePixelRatio) <= 7 * devicePixelRatio;
+    const other = F.list.findIndex((v, i) => i !== F.sel && v.sections.some(s => s.anchors.some(near)));
+    if (other >= 0) { selectVehicle(other); return; }
+  }
+  dropPlan();
   if (h) {
     S.sel = { section: h.section, index: h.index, anchor: h.anchor };
     drag = { kind: h.kind, anchor: h.anchor, last: w };
@@ -369,6 +493,7 @@ window.addEventListener('keydown', e => {
   else if (k === 'z') setTool('goal');
   else if (k === 'w') setTool('waypoint');
   else if (k === 'p') $('plan').click();
+  else if (k === 'v') selectVehicle((F.sel + 1) % F.list.length);
   else if (k === 'r') { setTool('course'); setMode(true); }
   else if (k === 'f') { setTool('course'); setMode(false); }
   else if (e.key === 'Backspace') {
@@ -425,61 +550,145 @@ view.addEventListener('wheel', e => {
 // ---------------------------------------------------------------------------------------------------------------
 // the challenge and the run
 function num(id) { const v = parseFloat($(id).value); return isNaN(v) ? undefined : v; }
+//--- one vehicle's part of the challenge (with one vehicle: the whole challenge in the old format, without obstacles)
+function vehicleChallenge(v, limits) {
+  // anchors (with handles) to draw it again, points (the curves sampled) for the driving logic; a planned way is
+  // driven instead of the drawn course, from the start pose
+  const drawn = v.sections.filter(s => s.anchors.length >= 2)
+                          .map(s => ({ reverse: s.reverse, anchors: s.anchors, points: sample(s) }));
+  const c = { vehicle: v.vehicle, speed: v.speed, reverseSpeed: v.reverseSpeed, roundCorners: num('round'),
+              drawn, sections: v.planned || drawn, limits, waypoints: v.waypoints, planned: v.planned };
+  if (c.vehicle === 'rig') { c.tractor = v.tractor; c.trailer = v.trailer; }
+  if (v.start) c.startPose = v.start;
+  if (v.goal) c.goal = v.goal;
+  if (v.planned && v.start) c.start = v.start;
+  return c;
+}
+//--- one vehicle: the old single-vehicle format; several: { vehicles = [...], obstacles, description }; the limits
+//--- of the panel hold for each vehicle
 function challenge() {
+  syncOut();
   const limits = {};
   const put = (k, id) => { const v = num(id); if (v !== undefined) limits[k] = v; };
   put('lateral', 'limLateral'); put('trailerLateral', 'limTrailer'); put('articulation', 'limArt');
   put('endPosition', 'limEnd'); put('endHeading', 'limEndHeading'); put('maxTime', 'limTime');
-  // anchors (with handles) to draw it again, points (the curves sampled) for the driving logic; a planned way is
-  // driven instead of the drawn course, from the start pose
-  const drawn = S.sections.filter(s => s.anchors.length >= 2)
-                          .map(s => ({ reverse: s.reverse, anchors: s.anchors, points: sample(s) }));
-  const c = { vehicle: $('vehicle').value, speed: num('speed'), reverseSpeed: num('reverseSpeed'), roundCorners: num('round'),
-              drawn, sections: S.planned || drawn, limits, obstacles: S.obstacles, waypoints: S.waypoints,
-              gap: num('gap') ?? 1, planned: S.planned };
-  if (c.vehicle === 'rig') { c.tractor = $('tractor').value; c.trailer = $('trailer').value; }
-  if (S.start) c.startPose = S.start;
-  if (S.goal) c.goal = S.goal;
-  if (S.planned && S.start) c.start = S.start;
+  let c;
+  if (F.list.length === 1) {
+    c = vehicleChallenge(F.list[0], limits);
+    c.obstacles = S.obstacles; c.gap = num('gap') ?? 1;
+  } else {
+    c = { vehicles: F.list.map(v => ({ name: v.name, color: v.color, ...vehicleChallenge(v, limits), startDelay: v.startDelay || 0 })),
+          obstacles: S.obstacles, gap: num('gap') ?? 1 };
+  }
   if ($('description').textContent) c.description = $('description').textContent;
   return c;
 }
-function setChallenge(c) {
-  $('vehicle').value = c.vehicle || 'rig';
+//--- a vehicle's entry from a single challenge or from one entry of a challenge's vehicles
+function vehicleFrom(c, i) {
+  const v = newVehicle(c.name || String.fromCharCode(65 + i), c.color || PALETTE[i % PALETTE.length]);
+  v.vehicle = c.vehicle || 'rig';
   // (a challenge saved before the rig had a choice: the simple tractor and trailer it was made with)
-  $('tractor').value = c.tractor || 'simple'; $('trailer').value = c.trailer || 'simple';
-  showRigParts();
-  if (c.speed !== undefined) $('speed').value = c.speed;
-  if (c.reverseSpeed !== undefined) $('reverseSpeed').value = c.reverseSpeed;
-  if (c.roundCorners !== undefined) $('round').value = c.roundCorners;
-  const L = c.limits || {};
+  v.tractor = c.tractor || 'simple'; v.trailer = c.trailer || 'simple';
+  if (c.speed !== undefined) v.speed = c.speed;
+  if (c.reverseSpeed !== undefined) v.reverseSpeed = c.reverseSpeed;
+  v.startDelay = c.startDelay || 0;
+  v.sections = (c.drawn || c.sections || []).filter(s => s.anchors || !c.planned).map(s => ({ reverse: !!s.reverse,
+    anchors: s.anchors ? s.anchors.map(a => ({ ...a })) : s.points.map(p => anchor(p.x, p.z)) }));
+  if (v.sections.length === 0) v.sections = [{ reverse: false, anchors: [] }];
+  v.mode = v.sections[v.sections.length - 1].reverse;
+  v.start = c.startPose || c.start || null; v.goal = c.goal || null;
+  v.waypoints = (c.waypoints || []).map(p => ({ x: p.x, z: p.z }));
+  v.planned = c.planned || null;
+  return v;
+}
+function setChallenge(c) {
+  const list = c.vehicles && c.vehicles.length ? c.vehicles : [c];
+  F.list = list.map(vehicleFrom); F.sel = 0;
+  const first = list[0];
+  const round = first.roundCorners ?? c.roundCorners;
+  if (round !== undefined) $('round').value = round;
+  const L = first.limits || c.limits || {};
   $('limLateral').value = L.lateral ?? ''; $('limTrailer').value = L.trailerLateral ?? ''; $('limArt').value = L.articulation ?? '';
   $('limEnd').value = L.endPosition ?? ''; $('limEndHeading').value = L.endHeading ?? ''; $('limTime').value = L.maxTime ?? '';
-  S.sections = (c.drawn || c.sections || []).filter(s => s.anchors || !c.planned).map(s => ({ reverse: !!s.reverse,
-    anchors: s.anchors ? s.anchors.map(a => ({ ...a })) : s.points.map(p => anchor(p.x, p.z)) }));
-  if (S.sections.length === 0) S.sections = [{ reverse: false, anchors: [] }];
-  S.sel = null;
   S.obstacles = (c.obstacles || []).map(o => o.map(p => ({ x: p.x, z: p.z })));
-  S.start = c.startPose || c.start || null; S.goal = c.goal || null;
-  S.waypoints = (c.waypoints || []).map(p => ({ x: p.x, z: p.z }));
-  S.planned = c.planned || null;
   if (c.gap !== undefined) $('gap').value = c.gap;
-  S.poly = null; S.selObs = null; S.selWp = null; $('planInfo').textContent = '';
-  S.mode = current().reverse; updateModeButtons();
+  syncIn(); renderFleet();
+  S.poly = null; S.selObs = null;
   S.run = null; $('player').style.display = 'none'; $('result').innerHTML = ''; fit(); draw();
 }
 
 $('run').onclick = async () => {
   const c = challenge();
-  if (c.sections.length === 0) { $('result').innerHTML = '<span class="fail">Erst einen Kurs zeichnen oder einen Weg planen.</span>'; return; }
+  const empty = c.vehicles ? c.vehicles.find(v => v.sections.length === 0) : (c.sections.length === 0 ? c : null);
+  if (empty) {
+    $('result').innerHTML = '<span class="fail">' + (c.vehicles ? `Fahrzeug ${esc(empty.name)}: ` : '') +
+      'Erst einen Kurs zeichnen oder einen Weg planen.</span>';
+    return;
+  }
   $('result').textContent = 'fährt …';
-  const res = await fetch('/run', { method: 'POST', body: JSON.stringify(c) }).then(r => r.json());
-  if (res.error) { $('result').innerHTML = '<span class="fail">Fehler: ' + res.error + '</span>'; return; }
-  S.run = res; S.idx = 0;
-  $('time').max = res.samples.length - 1; $('time').value = 0;
-  $('player').style.display = 'flex';
-  showResult(res); draw();
+  const res = await fetch('/run', { method: 'POST', body: JSON.stringify(c) }).then(r => r.json())
+                                                                              .catch(e => ({ error: String(e) }));
+  if (res.error) { $('result').innerHTML = '<span class="fail">Fehler: ' + esc(res.error) + '</span>'; return; }
+  showRun(res);
 };
+//--- a run's result into the player (single: { samples, ... }; several vehicles: { vehicles = [{ samples, ... }] })
+function showRun(res) {
+  S.run = res; S.idx = 0; S.playing = false; $('play').textContent = '▶';
+  $('time').max = runSamples().length - 1; $('time').value = 0;
+  $('player').style.display = 'flex';
+  $('previewLabel').style.display = res.vehicles ? 'none' : '';
+  $('fleetNow').style.display = res.vehicles ? '' : 'none';
+  if (res.vehicles) showMultiResult(res); else showResult(res);
+  draw();
+}
+function runSamples() { return S.run.vehicles ? S.run.vehicles[0].samples : S.run.samples; }
+//--- a vehicle of a result: its colour (as in the list, by name; else by its place)
+function runColor(rv, i) { const v = F.list.find(q => q.name === rv.name); return v ? v.color : PALETTE[i % PALETTE.length]; }
+
+function showMultiResult(r) {
+  const m = r.metrics || {};
+  let h = r.passed ? '<div class="pass">Bestanden</div>' : '<div class="fail">Nicht bestanden</div>';
+  if (r.failures && r.failures.length) h += '<div class="hint">' + r.failures.map(esc).join('<br>') + '</div>';
+  h += '<table>';
+  const margin = v => (typeof v === 'number' ? `<span class="${v >= 0 ? 'ok' : 'bad'}">${v >= 0 ? '+' : ''}${de(v, 2)} m</span>` : 'niemand voraus');
+  h += `<tr><td>Abstand: knappste Reserve über Regel A</td><td>${margin(m.minGapMargin)}</td></tr>`;
+  h += `<tr><td>Zeit</td><td>${de(r.time)} s</td></tr>`;
+  r.vehicles.forEach((rv, i) => {
+    const vm = rv.metrics || {};
+    h += `<tr class="vh"><td><span class="sw" style="background:${esc(runColor(rv, i))}"></span>${esc(rv.name)} ` +
+         `<span class="hint">${rv.vehicle === 'chopper' ? 'Häcksler' : 'Traktor + Wagen'}</span></td>` +
+         `<td>${rv.finished ? 'angekommen' : '<span class="bad">nicht angekommen</span>'}</td></tr>`;
+    const lateral = Math.max(0, ...(vm.sections || []).map(s => s.worstLateral || 0));
+    h += `<tr><td>größte Abweichung vom Kurs</td><td>${de(lateral, 2)} m</td></tr>`;
+    if (rv.vehicle === 'rig' && typeof vm.worstArticulation === 'number') h += `<tr><td>größter Knickwinkel</td><td>${de(vm.worstArticulation, 0)}°</td></tr>`;
+    if (vm.goal) h += `<tr><td>Ziel: Abstand</td><td>${de(vm.goal.position, 2)} m</td></tr>`;
+    else if (typeof vm.endPosition === 'number') h += `<tr><td>Ende: Position</td><td>${de(vm.endPosition, 2)} m</td></tr>`;
+    if (typeof vm.time === 'number') h += `<tr><td>Zeit</td><td>${de(vm.time)} s</td></tr>`;
+    h += `<tr><td>Abstand: Reserve über Regel A</td><td>${margin(vm.minGapMargin)}</td></tr>`;
+    if (vm.jackknifed) h += '<tr><td colspan="2" class="fail">eingeknickt</td></tr>';
+  });
+  h += '</table>';
+  // the breaches of rule A: who, when, how much (a click jumps there)
+  const br = m.breaches || [];
+  if (br.length) {
+    const nameOf = v => (typeof v === 'number' ? (r.vehicles[v - 1] || {}).name ?? v : v);
+    h += `<div class="fail" style="margin-top:8px">Zu nah (Regel A): ${br.length}×</div>`;
+    br.slice(0, 15).forEach(b => {
+      h += `<div class="hint breach" data-t="${b.t}">${esc(nameOf(b.vehicle))} bei ${de(b.t)} s: ${de(b.gap)} m statt mind. ` +
+           `${de(b.required)} m (${de(b.required - b.gap)} m zu nah)</div>`;
+    });
+    if (br.length > 15) h += `<div class="hint">… und ${br.length - 15} weitere</div>`;
+  }
+  $('result').innerHTML = h;
+  $('result').querySelectorAll('.breach').forEach(el => el.onclick = () => seek(+el.dataset.t));
+}
+//--- the player to the sample at time t
+function seek(t) {
+  const s = runSamples();
+  let k = 0;
+  while (k < s.length - 1 && s[k + 1].t <= t + 1e-6) k++;
+  S.idx = k; $('time').value = k; draw();
+}
 
 function showResult(r) {
   const m = r.metrics;
@@ -568,14 +777,15 @@ function draw() {
     polyline(S.poly, '#5b584f', 1.5, [5, 4]);
     S.poly.forEach((p, k) => { ctx.fillStyle = '#5b584f'; ctx.beginPath(); ctx.arc(X(p.x), Y(p.z), (k ? 3 : 5) * devicePixelRatio, 0, 7); ctx.fill(); });
   }
-  // start and goal: the vehicle's outline there, an arrow where it faces
-  const pose = (p, color, dash) => {
+  const multi = F.list.length > 1, me = F.list[F.sel];
+  // start and goal: the vehicle's outline there, an arrow where it faces (v: the vehicle; default: the selected one)
+  const pose = (p, color, dash, v) => {
     if (!p) return;
     const fx = Math.sin(p.yaw), fz = Math.cos(p.yaw);
     ctx.setLineDash(dash || []);
-    if ($('vehicle').value === 'rig') {
+    if (v ? v.vehicle === 'rig' : $('vehicle').value === 'rig') {
       // the selected tractor, its trailer straight behind (its pivot: hitch + drawbar behind the rear axle)
-      const { tractor: tr, trailer: tl } = rigSizes(), back = tr.hitch + tl.drawbar;
+      const { tractor: tr, trailer: tl } = rigSizes(v), back = tr.hitch + tl.drawbar;
       outlineBox(p.x, p.z, p.yaw, tr.width, tr.front, tr.rear, color);
       outlineBox(p.x - fx * back, p.z - fz * back, p.yaw, tl.width, tl.front, tl.rear, color);
       outlineBox(p.x - fx * tr.hitch, p.z - fz * tr.hitch, p.yaw, tl.barWidth, 0, tl.bar, color);
@@ -586,7 +796,20 @@ function draw() {
     ctx.setLineDash([]);
     polyline([{ x: p.x, z: p.z }, { x: p.x + fx * 8, z: p.z + fz * 8 }], color, 2.5);
   };
-  pose(S.start, '#1e8a4c'); pose(S.goal, '#c0392b', [5, 4]);
+  // the other vehicles (several at once): start, goal, planned way, drawn course, all in their colour; their name
+  if (multi) F.list.forEach((v, i) => {
+    if (i === F.sel) return;
+    pose(v.start, v.color + '99', null, v); pose(v.goal, v.color + '99', [5, 4], v);
+    if (v.planned && !S.run) v.planned.forEach(s => polyline(s.points, v.color, 2.5, s.reverse ? REV_DASH : []));
+    v.sections.forEach(s => {
+      polyline(sample(s), v.color + (S.run ? '55' : 'aa'), S.run ? 1.5 : 2, s.reverse ? REV_DASH : []);
+      if (!S.run) s.anchors.forEach(a => { ctx.fillStyle = v.color; ctx.beginPath(); ctx.arc(X(a.x), Y(a.z), 2.5 * devicePixelRatio, 0, 7); ctx.fill(); });
+    });
+    const a0 = v.sections[0].anchors[0];
+    if (a0 && !S.run) nameTag(v.name, X(a0.x) - 14 * devicePixelRatio, Y(a0.z) - 14 * devicePixelRatio, v.color);
+  });
+  if (multi) { pose(S.start, me.color, null); pose(S.goal, me.color, [5, 4]); }
+  else { pose(S.start, '#1e8a4c'); pose(S.goal, '#c0392b', [5, 4]); }
   S.waypoints.forEach((p, i) => {
     ctx.fillStyle = i === S.selWp ? '#fff' : '#6a3d9a'; ctx.strokeStyle = '#6a3d9a'; ctx.lineWidth = 2 * devicePixelRatio;
     ctx.beginPath(); ctx.arc(X(p.x), Y(p.z), 7 * devicePixelRatio, 0, 7); ctx.fill(); ctx.stroke();
@@ -595,11 +818,14 @@ function draw() {
     ctx.textAlign = 'start'; ctx.textBaseline = 'alphabetic';
   });
   // the planned way
-  if (S.planned && !S.run) S.planned.forEach(s => polyline(s.points, s.reverse ? '#d1661f' : '#1f6fd1', 3));
+  // (several vehicles: in the vehicle's colour, backwards dashed; one: forwards blue, backwards orange)
+  const courseColor = s => (multi ? me.color : s.reverse ? '#d1661f' : '#1f6fd1');
+  const courseDash = s => (multi && s.reverse ? REV_DASH : S.run ? [6, 4] : []);
+  if (S.planned && !S.run) S.planned.forEach(s => polyline(s.points, courseColor(s), 3, multi && s.reverse ? REV_DASH : []));
   // the drawn course: its curves, its anchors, the selected anchor's handles
   S.sections.forEach((s, si) => {
-    const col = s.reverse ? '#d1661f' : '#1f6fd1';
-    polyline(sample(s), S.run ? col + '66' : col, S.run ? 1.5 : 2.5, S.run ? [6, 4] : []);
+    const col = courseColor(s);
+    polyline(sample(s), S.run ? col + '66' : col, S.run ? 1.5 : 2.5, courseDash(s));
     s.anchors.forEach((a, i) => {
       const sel = S.sel && S.sel.anchor === a;
       ctx.fillStyle = sel ? '#fff' : col; ctx.strokeStyle = col; ctx.lineWidth = 2 * devicePixelRatio;
@@ -616,8 +842,11 @@ function draw() {
       ctx.fillRect(X(a[hx]) - s, Y(a[hz]) - s, 2 * s, 2 * s); ctx.strokeRect(X(a[hx]) - s, Y(a[hz]) - s, 2 * s, 2 * s);
     }
   }
+  const a0 = S.sections[0].anchors[0];
+  if (multi && a0 && !S.run) nameTag(me.name, X(a0.x) - 14 * devicePixelRatio, Y(a0.z) - 14 * devicePixelRatio, me.color);
   const r = S.run;
   if (!r) return;
+  if (r.vehicles) { drawMultiRun(r); return; }
   // the course as driven (rounded, resampled)
   r.course.sections.forEach(s => polyline(s.points, s.reverse ? '#d1661f' : '#1f6fd1', 2.5));
   const s = r.samples[S.idx];
@@ -636,15 +865,33 @@ function draw() {
   }
   // the vehicle
   const d = r.dims;
-  if (r.vehicle === 'rig') {
+  drawVehicle(r.vehicle, d, s, SINGLE_LOOK);
+  // an angle (rad, > 0 left) as "9° rechts"
+  const turned = rad => { const g = rad * 180 / Math.PI; return `${Math.abs(g).toFixed(0)}°${Math.abs(g) < 0.5 ? '' : g > 0 ? ' links' : ' rechts'}`; };
+  // the trailer's axles, front to rear, when one of them is steered (the forced steering)
+  const steered = r.vehicle === 'rig' && s.axles && s.axles.length && (d.trailerAxles || []).some(a => a.steerScale);
+  $('clock').textContent = s.t.toFixed(1) + ' s' + (s.articulation !== undefined ? ` · Knick ${s.articulation.toFixed(0)}°` : '')
+    + ` · Lenkung ${turned(s.steering || 0)}`
+    + (steered ? ` · Achsen ${s.axles.map(turned).join(' / ')}` : '')
+    + ` · ${(Math.abs(s.speed) * 3.6).toFixed(1)} km/h${s.speed < -0.05 ? ' rückwärts' : ''}`;
+}
+
+// the colours of a vehicle's parts: [fill, stroke]; one vehicle as before, several each in its own colour
+const SINGLE_LOOK = { tractor: ['#2e7d32', '#14451a'], trailer: ['#e2b84a', '#7a5d10'], bar: ['#7a5d10', '#3d2e08'],
+                      body: ['#7cb342', '#2f4f12'] };
+const lookOf = c => ({ tractor: [c, shade(c, -0.5)], trailer: [shade(c, 0.6), shade(c, -0.2)],
+                       bar: [shade(c, -0.3), shade(c, -0.6)], body: [c, shade(c, -0.5)] });
+//--- a vehicle at sample s: the rig (tractor, drawbar, trailer, wheels) or the chopper (body, header, wheels)
+function drawVehicle(kind, d, s, look) {
+  if (kind === 'rig') {
     const hx = s.x - Math.sin(s.yaw) * d.hitchOffset, hz = s.z - Math.cos(s.yaw) * d.hitchOffset;
     // the drawbar: from the hitch along the trailer to its body (a part of its own, asked for by the user)
-    box(hx, hz, s.tyaw, d.towbarWidth ?? 0.4, 0, d.towbarLength ?? 1.5, '#7a5d10', '#3d2e08');
-    box(s.tx, s.tz, s.tyaw, d.trailerWidth, d.trailerFront, d.trailerRear, '#e2b84a', '#7a5d10');
+    box(hx, hz, s.tyaw, d.towbarWidth ?? 0.4, 0, d.towbarLength ?? 1.5, look.bar[0], look.bar[1]);
+    box(s.tx, s.tz, s.tyaw, d.trailerWidth, d.trailerFront, d.trailerRear, look.trailer[0], look.trailer[1]);
 
-    box(s.x, s.z, s.yaw, d.tractorWidth, d.tractorFront, d.tractorRear, '#2e7d32', '#14451a');
+    box(s.x, s.z, s.yaw, d.tractorWidth, d.tractorFront, d.tractorRear, look.tractor[0], look.tractor[1]);
     // the hitch (seen through the tractor) and the drawbar's front part under it
-    polyline([{ x: hx, z: hz }, { x: hx - Math.sin(s.tyaw) * 1.5, z: hz - Math.cos(s.tyaw) * 1.5 }], '#3d2e08', 2);
+    polyline([{ x: hx, z: hz }, { x: hx - Math.sin(s.tyaw) * 1.5, z: hz - Math.cos(s.tyaw) * 1.5 }], look.bar[1], 2);
     ctx.fillStyle = '#ffd54a'; ctx.strokeStyle = '#111'; ctx.lineWidth = 1.5 * devicePixelRatio;
     ctx.beginPath(); ctx.arc(X(hx), Y(hz), Math.max(3, 0.25 * cam.scale) * devicePixelRatio, 0, 7); ctx.fill(); ctx.stroke();
     // the wheels (asked for by the user: which way they point) where they are and as big as they are: the trailer's
@@ -660,7 +907,7 @@ function draw() {
         2 * dim('frontTyreRadius', 0.6), dim('frontTyreWidth', 0.45));
     });
   } else {
-    box(s.x, s.z, s.yaw, d.bodyWidth, d.bodyFront, d.bodyRear, '#7cb342', '#2f4f12');
+    box(s.x, s.z, s.yaw, d.bodyWidth, d.bodyFront, d.bodyRear, look.body[0], look.body[1]);
     const hx = s.x + Math.sin(s.yaw) * d.headerAhead, hz = s.z + Math.cos(s.yaw) * d.headerAhead;
     box(hx, hz, s.yaw, d.headerWidth, d.headerDepth, 0, '#333', null);
     // the wheels: front axle fixed, rear axle steered (turned against the turn)
@@ -669,18 +916,125 @@ function draw() {
       wheel(s, s.yaw, -d.wheelbase, side * 1.1, -(s.steering || 0), 1.2, 0.5);
     });
   }
-  // an angle (rad, > 0 left) as "9° rechts"
-  const turned = rad => { const g = rad * 180 / Math.PI; return `${Math.abs(g).toFixed(0)}°${Math.abs(g) < 0.5 ? '' : g > 0 ? ' links' : ' rechts'}`; };
-  // the trailer's axles, front to rear, when one of them is steered (the forced steering)
-  const steered = r.vehicle === 'rig' && s.axles && s.axles.length && (d.trailerAxles || []).some(a => a.steerScale);
-  $('clock').textContent = s.t.toFixed(1) + ' s' + (s.articulation !== undefined ? ` · Knick ${s.articulation.toFixed(0)}°` : '')
-    + ` · Lenkung ${turned(s.steering || 0)}`
-    + (steered ? ` · Achsen ${s.axles.map(turned).join(' / ')}` : '')
-    + ` · ${(Math.abs(s.speed) * 3.6).toFixed(1)} km/h${s.speed < -0.05 ? ' rückwärts' : ''}`;
+}
+//--- a label: text on a white plate with a coloured border, at canvas pixels (px, py)
+function nameTag(text, px, py, color, textColor) {
+  const k = devicePixelRatio;
+  ctx.font = `bold ${12 * k}px system-ui`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  const w = ctx.measureText(text).width + 10 * k, h = 18 * k;
+  ctx.fillStyle = 'rgba(255,255,255,.93)'; ctx.strokeStyle = color; ctx.lineWidth = 1.5 * k;
+  ctx.beginPath(); ctx.roundRect(px - w / 2, py - h / 2, w, h, 4 * k); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = textColor || color; ctx.fillText(text, px, py + 0.5 * k);
+  ctx.textAlign = 'start'; ctx.textBaseline = 'alphabetic';
+}
+//--- where a vehicle's front is (driving backwards: its rear, the trailer's with a rig)
+function frontOf(rv, s) {
+  const d = rv.dims || {}, back = s.speed < -0.05;
+  if (rv.vehicle === 'rig') {
+    if (back) return { x: s.tx - Math.sin(s.tyaw) * d.trailerRear, z: s.tz - Math.cos(s.tyaw) * d.trailerRear };
+    return { x: s.x + Math.sin(s.yaw) * d.tractorFront, z: s.z + Math.cos(s.yaw) * d.tractorFront };
+  }
+  const f = back ? -d.bodyRear : Math.max(d.bodyFront || 0, (d.headerAhead || 0) + (d.headerDepth || 0));
+  return { x: s.x + Math.sin(s.yaw) * f, z: s.z + Math.cos(s.yaw) * f };
+}
+//--- rule A's gap as a line along the vehicle's own way: from its front `gap` m on along its course (the current
+//--- section and the ones after it in the same direction); beyond the course's end straight on
+function gapWay(rv, s) {
+  const secs = rv.course.sections, first = Math.max(0, Math.min(secs.length - 1, (s.section || 1) - 1));
+  const pts = [];
+  for (let i = first; i < secs.length && secs[i].reverse === secs[first].reverse; i++) pts.push(...secs[i].points);
+  const f = frontOf(rv, s);
+  if (pts.length < 2) return [f];
+  // the nearest point on the way
+  let best = { d: Infinity, i: 0, p: pts[0] };
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i], b = pts[i + 1], dx = b.x - a.x, dz = b.z - a.z, l2 = dx * dx + dz * dz || 1;
+    const u = Math.max(0, Math.min(1, ((f.x - a.x) * dx + (f.z - a.z) * dz) / l2));
+    const p = { x: a.x + dx * u, z: a.z + dz * u }, dd = Math.hypot(p.x - f.x, p.z - f.z);
+    if (dd < best.d) best = { d: dd, i, p };
+  }
+  const out = [f, best.p];
+  let left = s.gap, at = best.p, i = best.i + 1;
+  while (left > 0 && i < pts.length) {
+    const l = Math.hypot(pts[i].x - at.x, pts[i].z - at.z);
+    if (l >= left) { out.push({ x: at.x + (pts[i].x - at.x) * left / l, z: at.z + (pts[i].z - at.z) * left / l }); return out; }
+    left -= l; at = pts[i]; out.push(at); i++;
+  }
+  if (left > 0) {
+    const a = pts[pts.length - 2], b = pts[pts.length - 1], l = Math.hypot(b.x - a.x, b.z - a.z) || 1;
+    out.push({ x: at.x + (b.x - a.x) / l * left, z: at.z + (b.z - a.z) / l * left });
+  }
+  return out;
+}
+//--- the point halfway along a polyline
+function midway(pts) {
+  let total = 0;
+  for (let i = 1; i < pts.length; i++) total += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z);
+  let half = total / 2;
+  for (let i = 1; i < pts.length; i++) {
+    const l = Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z);
+    if (l >= half && l > 0) return { x: pts[i - 1].x + (pts[i].x - pts[i - 1].x) * half / l, z: pts[i - 1].z + (pts[i].z - pts[i - 1].z) * half / l };
+    half -= l;
+  }
+  return pts[pts.length - 1];
+}
+const gapText = s => `Abstand ${de(s.gap)} m (mind. ${de(s.requiredGap)} m)`;
+//--- a run of several vehicles at the player's moment: their courses, tracks, the vehicles with their names, and
+//--- rule A: from each vehicle with someone ahead a line along its way to that one, its gap green (enough) or red
+function drawMultiRun(r) {
+  const vs = r.vehicles, colors = vs.map(runColor);
+  const at = rv => rv.samples[Math.min(S.idx, rv.samples.length - 1)];
+  vs.forEach((rv, k) => rv.course.sections.forEach(sec => polyline(sec.points, colors[k], 2.5, sec.reverse ? REV_DASH : [])));
+  vs.forEach((rv, k) => polyline(rv.samples.slice(0, S.idx + 1).map(q => ({ x: q.x, z: q.z })), shade(colors[k], -0.4), 1.2));
+  const labels = [];
+  vs.forEach(rv => {
+    const s = at(rv);
+    if (!s.ahead || typeof s.gap !== 'number') return;
+    const ok = s.gap >= s.requiredGap, col = ok ? '#1e8a4c' : '#c0392b';
+    const way = gapWay(rv, s);
+    polyline(way, col, 2);
+    const end = way[way.length - 1];
+    ctx.fillStyle = col; ctx.beginPath(); ctx.arc(X(end.x), Y(end.z), 3 * devicePixelRatio, 0, 7); ctx.fill();
+    // the label beside the line (not on it: a short gap would vanish under it), to the right on the screen
+    const m = midway(way), k = devicePixelRatio, text = gapText(s);
+    ctx.font = `bold ${12 * k}px system-ui`;
+    const lw = ctx.measureText(text).width + 10 * k, lh = 18 * k;
+    let px = -(Y(end.z) - Y(way[0].z)), py = X(end.x) - X(way[0].x);
+    const pl = Math.hypot(px, py) || 1; px /= pl; py /= pl;
+    if (pl < 1) { px = 1; py = 0; }
+    if (px < 0) { px = -px; py = -py; }
+    const dm = rv.dims || {};
+    const half = (Math.max(dm.tractorWidth || 0, dm.trailerWidth || 0, dm.bodyWidth || 0, dm.headerWidth || 0) || 3) / 2 * cam.scale * k;
+    const off = half + 6 * k + px * lw / 2 + Math.abs(py) * lh / 2;
+    labels.push([text, X(m.x) + px * off, Y(m.z) + py * off, col]);
+  });
+  vs.forEach((rv, k) => {
+    const s = at(rv);
+    drawVehicle(rv.vehicle, rv.dims, s, lookOf(colors[k]));
+  });
+  vs.forEach((rv, k) => {
+    const s = at(rv), d = rv.dims || {};
+    // the name on the tractor's / chopper's body
+    const mid = rv.vehicle === 'rig' ? ((d.tractorFront || 0) - (d.tractorRear || 0)) / 2 : ((d.bodyFront || 0) - (d.bodyRear || 0)) / 2;
+    nameTag(rv.name, X(s.x + Math.sin(s.yaw) * mid), Y(s.z + Math.cos(s.yaw) * mid), colors[k], '#1d1d1b');
+  });
+  labels.forEach(l => nameTag(...l));
+  const t0 = at(vs[0]);
+  $('clock').textContent = t0.t.toFixed(1).replace('.', ',') + ' s';
+  // under the player: each vehicle's speed and gap at the moment
+  $('fleetNow').innerHTML = '<table>' + vs.map((rv, k) => {
+    const s = at(rv), ahead = s.ahead ? vs[s.ahead - 1] : null;
+    const gap = s.ahead && typeof s.gap === 'number'
+      ? `<span class="${s.gap >= s.requiredGap ? 'ok' : 'bad'}">${gapText(s)}</span> hinter ${esc(ahead ? ahead.name : s.ahead)}`
+      : '<span class="hint">niemand voraus</span>';
+    return `<tr><td><span class="sw" style="background:${esc(colors[k])}"></span><b>${esc(rv.name)}</b></td>` +
+           `<td>${de(Math.abs(s.speed) * 3.6)} km/h${s.speed < -0.05 ? ' rückwärts' : ''}</td><td>${gap}</td></tr>`;
+  }).join('') + '</table>';
 }
 function fit() {
-  const pts = S.sections.flatMap(s => s.anchors).concat(S.obstacles.flat(), S.waypoints,
-    S.start ? [S.start] : [], S.goal ? [S.goal] : []);
+  syncOut();
+  const pts = F.list.flatMap(v => v.sections.flatMap(s => s.anchors).concat(v.waypoints, v.start ? [v.start] : [],
+    v.goal ? [v.goal] : [])).concat(S.obstacles.flat());
   if (pts.length === 0) return;
   const xs = pts.map(p => p.x), zs = pts.map(p => p.z);
   cam.x = (Math.min(...xs) + Math.max(...xs)) / 2; cam.z = (Math.min(...zs) + Math.max(...zs)) / 2;
@@ -698,12 +1052,13 @@ let last = 0;
 function tick(ts) {
   if (!S.playing || !S.run) return;
   if (ts && last) {
-    const sampleDt = S.run.samples.length > 1 ? S.run.samples[1].t - S.run.samples[0].t : 0.2;
+    const samples = runSamples();
+    const sampleDt = samples.length > 1 ? samples[1].t - samples[0].t : 0.2;
     S.acc = (S.acc || 0) + (ts - last) / 1000 * (+$('tempo').value) / sampleDt;
     const n = Math.floor(S.acc); S.acc -= n;
-    S.idx = Math.min(S.run.samples.length - 1, S.idx + n);
+    S.idx = Math.min(samples.length - 1, S.idx + n);
     $('time').value = S.idx; draw();
-    if (S.idx >= S.run.samples.length - 1) { S.playing = false; $('play').textContent = '▶'; }
+    if (S.idx >= samples.length - 1) { S.playing = false; $('play').textContent = '▶'; }
   }
   last = ts || 0;
   requestAnimationFrame(tick);
@@ -734,6 +1089,7 @@ $('vehicle').onchange = () => { showRigParts(); draw(); };
 $('tractor').onchange = $('trailer').onchange = () => { dropPlan(); draw(); };
 
 window.addEventListener('resize', resize);
+F.list = [newVehicle('A', PALETTE[0])]; F.sel = 0; syncIn(); renderFleet();
 resize(); listSaved(); setTool('course');
 </script>
 </body>
