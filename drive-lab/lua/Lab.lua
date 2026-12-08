@@ -1,0 +1,203 @@
+--[[
+drive-lab - Lab
+Copyright (C) 2026 fs25-ai-perf contributors
+License: GNU General Public License v3.0 or later, see LICENSE.
+
+One run of a challenge: the vehicle drives the course, the run is recorded and measured against the challenge's
+limits. tests/test_lab.lua describes it.
+
+Challenge (what the web page sends):
+  vehicle      "rig" (tractor with trailer) or "chopper"
+  sections     { { reverse = bool, points = { {x, z}, ... } }, ... } (drive.Course)
+  roundCorners m (optional): sharp corners rounded with this radius
+  start        optional { x, z, yaw, articulation }; default: where the course starts (backwards with a trailer: the
+               trailer's axle there, the tractor ahead of it)
+  speed, reverseSpeed, lateralAcceleration   optional (drive.Driver)
+  limits       optional { lateral (m, forwards), trailerLateral (m, backwards with a trailer), articulation (deg),
+               endPosition (m), endHeading (deg), maxTime (s) }
+  maxTime      s it may take at most (default 600)
+Result: { finished, passed, failures, metrics, samples, course }
+  samples every sampleEvery s: { t, x, z, yaw, tx, tz, tyaw (trailer), speed, articulation (deg), section,
+  curvature, preview (every previewEvery s) = { forward, backward } }; preview: the swept path of the steering held
+  as it is (asked for by the user): previewDistance m in steps of previewStep m, each step the outline boxes'
+  corners { x1, z1, ..., x4, z4 }.
+]]
+
+local Vehicles = require("sim.Vehicles")
+local Course = require("drive.Course")
+local Driver = require("drive.Driver")
+
+local Lab = {}
+
+Lab.DEFAULTS = {
+    dt = 0.05,
+    sampleEvery = 0.2,
+    previewEvery = 0.5,
+    previewDistance = 15,
+    previewStep = 1,
+    maxTime = 600,
+}
+
+local function normalise(a)
+    while a > math.pi do a = a - 2 * math.pi end
+    while a <= -math.pi do a = a + 2 * math.pi end
+    return a
+end
+
+local function corners(b)
+    local fx, fz = math.sin(b.yaw), math.cos(b.yaw)
+    local lx, lz = fz, -fx                         -- facing +z the left is +x
+    local hw = b.width / 2
+    local out = {}
+    for _, c in ipairs({ { b.front, hw }, { b.front, -hw }, { -b.rear, -hw }, { -b.rear, hw } }) do
+        table.insert(out, b.x + fx * c[1] + lx * c[2])
+        table.insert(out, b.z + fz * c[1] + lz * c[2])
+    end
+    return out
+end
+
+local function makeVehicle(kind, pose)
+    if kind == "chopper" then
+        return Vehicles.chopper(pose)
+    end
+    return Vehicles.rig(pose)
+end
+
+--- the swept path of a vehicle whose steering stays as it is: { pose = {x, z, yaw, articulation}, curvature,
+--- vehicle = kind }, driven `direction` (1 forwards, -1 backwards) for `distance` m: every `step` m its outline
+function Lab.sweptPath(state, direction, distance, step)
+    local v = makeVehicle(state.vehicle, state.pose)
+    v.steeringRate, v.acceleration, v.deceleration = 1e9, 1e9, 1e9
+    v.maxReverseSpeed = 1e9
+    local cmd = { curvature = state.curvature or 0, speed = direction * step }
+    local out = {}
+    for _ = 1, math.floor(distance / step + 0.5) do
+        v:step(1, cmd)
+        local step = {}
+        for _, b in ipairs(v:outline()) do
+            table.insert(step, corners(b))
+        end
+        table.insert(out, step)
+    end
+    return out
+end
+
+--- where the vehicle starts: as given, else at the start of the course
+local function startPose(challenge, course)
+    if challenge.start then
+        return challenge.start
+    end
+    local sec = course.sections[1]
+    local p = sec.points[1]
+    local yaw = sec.reverse and normalise(p.yaw + math.pi) or p.yaw
+    if sec.reverse and challenge.vehicle ~= "chopper" then
+        local back = Vehicles.RIG.hitchOffset + Vehicles.RIG.drawbarLength
+        return { x = p.x + math.sin(yaw) * back, z = p.z + math.cos(yaw) * back, yaw = yaw }
+    end
+    return { x = p.x, z = p.z, yaw = yaw }
+end
+
+--- the point that should be on section `sec`
+local function refPoint(v, sec)
+    if sec.reverse and v.trailerPose then
+        return v:trailerPose()
+    end
+    return v:pose()
+end
+
+function Lab.run(challenge, opts)
+    local o = {}
+    for k, val in pairs(Lab.DEFAULTS) do o[k] = val end
+    for k, val in pairs(opts or {}) do o[k] = val end
+    local kind = challenge.vehicle or "rig"
+    local course = Course.new(challenge.sections, { roundCorners = challenge.roundCorners })
+    local v = makeVehicle(kind, startPose(challenge, course))
+    local driver = Driver.new(v, course, { speed = challenge.speed, reverseSpeed = challenge.reverseSpeed,
+                                           lateralAcceleration = challenge.lateralAcceleration })
+    local maxTime = challenge.maxTime or o.maxTime
+    local samples, worst, worstArt = {}, {}, 0
+    local t, nextSample, nextPreview = 0, 0, 0
+    local cmd = { curvature = 0, speed = 0 }
+    while true do
+        local idx = driver:sectionIndex()
+        local sec = course.sections[idx]
+        if sec then
+            local p = refPoint(v, sec)
+            local q = Course.project(sec, p.x, p.z)
+            if q.s > 1 and q.s < sec.length - 0.5 then
+                worst[idx] = math.max(worst[idx] or 0, math.abs(q.lateral))
+            end
+        end
+        local art = v.articulation and math.abs(v:articulation()) or 0
+        worstArt = math.max(worstArt, art)
+        if t >= nextSample - 1e-9 then
+            nextSample = nextSample + o.sampleEvery
+            local s = { t = t, x = v.x, z = v.z, yaw = v.yaw, speed = v.speed, section = idx,
+                        curvature = v:curvature() }
+            if v.trailerPose then
+                local tr = v:trailerPose()
+                s.tx, s.tz, s.tyaw, s.articulation = tr.x, tr.z, tr.yaw, math.deg(v:articulation())
+            end
+            if t >= nextPreview - 1e-9 then
+                nextPreview = nextPreview + o.previewEvery
+                local state = { vehicle = kind, curvature = v:curvature(),
+                                pose = { x = v.x, z = v.z, yaw = v.yaw,
+                                         articulation = v.articulation and v:articulation() or 0 } }
+                s.preview = { forward = Lab.sweptPath(state, 1, o.previewDistance, o.previewStep),
+                              backward = Lab.sweptPath(state, -1, o.previewDistance, o.previewStep) }
+            end
+            table.insert(samples, s)
+        end
+        if driver:isFinished() or t >= maxTime or (v.isJackknifed and v:isJackknifed()) then
+            break
+        end
+        cmd = driver:update(o.dt, { pose = v:pose(), trailer = v.trailerPose and v:trailerPose() or nil })
+        v:step(o.dt, cmd)
+        t = t + o.dt
+    end
+
+    -- the end: the point that should be at the course's end, and its heading
+    local last = course.sections[#course.sections]
+    local e = last.points[#last.points]
+    local p = refPoint(v, last)
+    local yaw = p.yaw or math.atan2(p.dirX, p.dirZ)
+    local travel = last.reverse and normalise(yaw + math.pi) or yaw
+    local metrics = {
+        time = t,
+        sections = {},
+        worstArticulation = math.deg(worstArt),
+        jackknifed = v.isJackknifed and v:isJackknifed() or false,
+        endPosition = math.sqrt((p.x - e.x) ^ 2 + (p.z - e.z) ^ 2),
+        endHeading = math.abs(math.deg(normalise(travel - e.yaw))),
+    }
+    for i, sec in ipairs(course.sections) do
+        metrics.sections[i] = { reverse = sec.reverse, length = sec.length, worstLateral = worst[i] or 0 }
+    end
+    local finished = driver:isFinished()
+    local failures = {}
+    local L = challenge.limits or {}
+    if not finished then table.insert(failures, string.format("not finished within %.0f s", maxTime)) end
+    if metrics.jackknifed then table.insert(failures, "the trailer jackknifed") end
+    if L.maxTime and t > L.maxTime then
+        table.insert(failures, string.format("time %.1f s > %.1f s", t, L.maxTime))
+    end
+    for i, m in ipairs(metrics.sections) do
+        local limit = m.reverse and kind == "rig" and (L.trailerLateral or L.lateral) or L.lateral
+        if limit and m.worstLateral > limit then
+            table.insert(failures, string.format("section %d: %.2f m off the course > %.2f m", i, m.worstLateral, limit))
+        end
+    end
+    if L.articulation and metrics.worstArticulation > L.articulation then
+        table.insert(failures, string.format("articulation %.0f deg > %.0f deg", metrics.worstArticulation, L.articulation))
+    end
+    if L.endPosition and metrics.endPosition > L.endPosition then
+        table.insert(failures, string.format("end %.2f m from the course's end > %.2f m", metrics.endPosition, L.endPosition))
+    end
+    if L.endHeading and metrics.endHeading > L.endHeading then
+        table.insert(failures, string.format("end heading %.1f deg off > %.1f deg", metrics.endHeading, L.endHeading))
+    end
+    return { finished = finished, passed = #failures == 0, failures = failures, metrics = metrics, samples = samples,
+             course = course, vehicle = kind }
+end
+
+return Lab

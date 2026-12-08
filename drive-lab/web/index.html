@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>Fahrschule – drive-lab</title>
+<style>
+  :root { --bg: #f4f2ec; --panel: #ffffff; --ink: #1d1d1b; --muted: #6b6b66; --line: #d9d6cc;
+          --fwd: #1f6fd1; --rev: #d1661f; --ok: #1e8a4c; --bad: #c0392b; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.4 system-ui, -apple-system, Segoe UI, sans-serif; color: var(--ink); background: var(--bg);
+         display: grid; grid-template-columns: 300px 1fr; height: 100vh; }
+  aside { background: var(--panel); border-right: 1px solid var(--line); padding: 14px; overflow-y: auto; }
+  h1 { font-size: 17px; margin: 0 0 4px; }
+  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 18px 0 6px; }
+  .row { display: flex; gap: 6px; align-items: center; margin: 4px 0; flex-wrap: wrap; }
+  label { color: var(--muted); }
+  input[type=number] { width: 64px; padding: 3px 5px; border: 1px solid var(--line); border-radius: 4px; }
+  input[type=text], select { padding: 4px 6px; border: 1px solid var(--line); border-radius: 4px; }
+  button { padding: 6px 10px; border: 1px solid var(--line); background: #fbfaf7; border-radius: 6px; cursor: pointer; }
+  button.primary { background: var(--ink); color: #fff; border-color: var(--ink); }
+  button.on { outline: 2px solid var(--fwd); }
+  button.on.rev { outline-color: var(--rev); }
+  .hint { color: var(--muted); font-size: 12px; }
+  #result { margin-top: 6px; font-variant-numeric: tabular-nums; }
+  #result .pass { color: var(--ok); font-weight: 600; }
+  #result .fail { color: var(--bad); font-weight: 600; }
+  #result table { border-collapse: collapse; width: 100%; margin-top: 6px; }
+  #result td { padding: 2px 4px; border-bottom: 1px solid #eee; }
+  #result td:last-child { text-align: right; }
+  main { position: relative; overflow: hidden; }
+  canvas { display: block; width: 100%; height: 100%; }
+  #player { position: absolute; left: 12px; right: 12px; bottom: 12px; background: rgba(255,255,255,.92); border: 1px solid var(--line);
+            border-radius: 8px; padding: 8px 10px; display: none; gap: 10px; align-items: center; }
+  #player input[type=range] { flex: 1; }
+  #legend { position: absolute; top: 10px; right: 12px; background: rgba(255,255,255,.9); border: 1px solid var(--line); border-radius: 8px;
+            padding: 6px 10px; font-size: 12px; }
+  .sw { display: inline-block; width: 12px; height: 10px; border-radius: 2px; vertical-align: middle; margin-right: 4px; }
+</style>
+</head>
+<body>
+<aside>
+  <h1>Fahrschule</h1>
+  <div class="hint">Kurs zeichnen, fahren lassen, nachmessen.</div>
+
+  <h2>Fahrzeug</h2>
+  <div class="row">
+    <select id="vehicle"><option value="rig">Traktor mit Abladewagen</option><option value="chopper">Häcksler</option></select>
+  </div>
+  <div class="row"><label>vorwärts</label><input id="speed" type="number" step="0.5" value="3"><label>m/s</label></div>
+  <div class="row"><label>rückwärts</label><input id="reverseSpeed" type="number" step="0.1" value="1.5"><label>m/s</label></div>
+
+  <h2>Kurs</h2>
+  <div class="row">
+    <button id="modeFwd" class="on">Vorwärts zeichnen</button>
+    <button id="modeRev">Rückwärts zeichnen</button>
+  </div>
+  <div class="hint">Klick setzt einen Punkt. Richtung wechseln beginnt am letzten Punkt einen neuen Abschnitt (dort hält das Fahrzeug und wechselt die Richtung). Rückwärts mit Anhänger: der Kurs ist der Weg des Anhängers.</div>
+  <div class="row"><label>Ecken runden</label><input id="round" type="number" step="1" value="8"><label>m Radius</label></div>
+  <div class="row"><button id="undo">Letzten Punkt weg</button><button id="clear">Neu</button></div>
+
+  <h2>Grenzen der Aufgabe</h2>
+  <div class="row"><label>seitlich vorwärts</label><input id="limLateral" type="number" step="0.05" placeholder="m"></div>
+  <div class="row"><label>Anhänger rückwärts</label><input id="limTrailer" type="number" step="0.05" placeholder="m"></div>
+  <div class="row"><label>Knickwinkel</label><input id="limArt" type="number" step="1" placeholder="°"></div>
+  <div class="row"><label>Ende Position</label><input id="limEnd" type="number" step="0.05" placeholder="m"></div>
+  <div class="row"><label>Ende Richtung</label><input id="limEndHeading" type="number" step="0.5" placeholder="°"></div>
+  <div class="row"><label>Zeit</label><input id="limTime" type="number" step="1" placeholder="s"></div>
+
+  <h2>Fahren</h2>
+  <div class="row"><button id="run" class="primary">Fahren</button></div>
+  <div id="result"></div>
+
+  <h2>Aufgaben</h2>
+  <div class="row"><input id="name" type="text" placeholder="Name" style="width:150px"><button id="save">Speichern</button></div>
+  <div class="row"><select id="saved" style="width:150px"></select><button id="load">Laden</button></div>
+</aside>
+<main>
+  <canvas id="view"></canvas>
+  <div id="legend">
+    <div><span class="sw" style="background:var(--fwd)"></span>Kurs vorwärts</div>
+    <div><span class="sw" style="background:var(--rev)"></span>Kurs rückwärts</div>
+    <div><span class="sw" style="background:rgba(30,138,76,.35)"></span>Schleppkurve vorwärts (Lenkung bleibt)</div>
+    <div><span class="sw" style="background:rgba(192,57,43,.3)"></span>Schleppkurve rückwärts (Lenkung bleibt)</div>
+    <div class="hint">Ziehen: verschieben · Mausrad: zoomen</div>
+  </div>
+  <div id="player">
+    <button id="play">▶</button>
+    <input id="time" type="range" min="0" max="0" value="0" step="1">
+    <span id="clock">0.0 s</span>
+    <label>Tempo</label><select id="tempo"><option>1</option><option selected>2</option><option>4</option><option>8</option></select>
+    <label><input id="showPreview" type="checkbox" checked> Schleppkurve</label>
+  </div>
+</main>
+<script>
+// ---------------------------------------------------------------------------------------------------------------
+// state: the drawn sections (world m: x right, z up), the last run
+const S = { sections: [{ reverse: false, points: [] }], mode: false, run: null, idx: 0, playing: false };
+const cam = { x: 0, z: 0, scale: 6 };      // world point at the canvas centre, pixels per m
+const view = document.getElementById('view'), ctx = view.getContext('2d');
+const $ = id => document.getElementById(id);
+
+function resize() {
+  const r = view.parentElement.getBoundingClientRect();
+  view.width = r.width * devicePixelRatio; view.height = r.height * devicePixelRatio;
+  draw();
+}
+const X = x => (view.width / 2 + (x - cam.x) * cam.scale * devicePixelRatio);
+const Y = z => (view.height / 2 - (z - cam.z) * cam.scale * devicePixelRatio);
+const toWorld = (px, py) => ({ x: cam.x + (px * devicePixelRatio - view.width / 2) / (cam.scale * devicePixelRatio),
+                               z: cam.z - (py * devicePixelRatio - view.height / 2) / (cam.scale * devicePixelRatio) });
+
+// ---------------------------------------------------------------------------------------------------------------
+// drawing the course
+function current() { return S.sections[S.sections.length - 1]; }
+function setMode(reverse) {
+  if (reverse === current().reverse) { S.mode = reverse; updateModeButtons(); return; }
+  const cur = current();
+  if (cur.points.length === 0) { cur.reverse = reverse; }
+  else if (cur.points.length === 1 && S.sections.length === 1) { cur.reverse = reverse; }
+  else {
+    const last = cur.points[cur.points.length - 1];
+    // backwards with a trailer the course is the trailer's way: it starts where the trailer is, behind the tractor
+    let start = { x: last.x, z: last.z };
+    if ($('vehicle').value === 'rig' && cur.points.length >= 2) {
+      const prev = cur.points[cur.points.length - 2];
+      const dx = last.x - prev.x, dz = last.z - prev.z, len = Math.hypot(dx, dz) || 1;
+      const back = 7.5;
+      if (!cur.reverse && reverse) start = { x: last.x - dx / len * back, z: last.z - dz / len * back };
+      if (cur.reverse && !reverse) start = { x: last.x - dx / len * back, z: last.z - dz / len * back };
+    }
+    S.sections.push({ reverse, points: [start] });
+  }
+  S.mode = reverse; updateModeButtons(); draw();
+}
+function updateModeButtons() {
+  $('modeFwd').classList.toggle('on', !S.mode); $('modeRev').classList.toggle('on', S.mode);
+  $('modeRev').classList.toggle('rev', S.mode);
+}
+$('modeFwd').onclick = () => setMode(false);
+$('modeRev').onclick = () => setMode(true);
+$('undo').onclick = () => {
+  const cur = current();
+  cur.points.pop();
+  if (cur.points.length <= 1 && S.sections.length > 1) { S.sections.pop(); S.mode = current().reverse; updateModeButtons(); }
+  draw();
+};
+$('clear').onclick = () => { S.sections = [{ reverse: S.mode, points: [] }]; S.run = null; $('result').innerHTML = ''; $('player').style.display = 'none'; draw(); };
+
+let drag = null;
+view.addEventListener('mousedown', e => { drag = { x: e.clientX, z: e.clientY, cx: cam.x, cz: cam.z, moved: false }; });
+window.addEventListener('mousemove', e => {
+  if (!drag) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.z;
+  if (Math.abs(dx) + Math.abs(dy) > 4) drag.moved = true;
+  if (drag.moved) { cam.x = drag.cx - dx / cam.scale; cam.z = drag.cz + dy / cam.scale; draw(); }
+});
+window.addEventListener('mouseup', e => {
+  if (drag && !drag.moved && e.target === view) {
+    const r = view.getBoundingClientRect();
+    const p = toWorld(e.clientX - r.left, e.clientY - r.top);
+    current().points.push({ x: Math.round(p.x * 10) / 10, z: Math.round(p.z * 10) / 10 });
+    draw();
+  }
+  drag = null;
+});
+view.addEventListener('wheel', e => {
+  e.preventDefault();
+  const r = view.getBoundingClientRect();
+  const before = toWorld(e.clientX - r.left, e.clientY - r.top);
+  cam.scale = Math.max(1, Math.min(60, cam.scale * (e.deltaY < 0 ? 1.15 : 1 / 1.15)));
+  const after = toWorld(e.clientX - r.left, e.clientY - r.top);
+  cam.x += before.x - after.x; cam.z += before.z - after.z; draw();
+}, { passive: false });
+
+// ---------------------------------------------------------------------------------------------------------------
+// the challenge and the run
+function num(id) { const v = parseFloat($(id).value); return isNaN(v) ? undefined : v; }
+function challenge() {
+  const limits = {};
+  const put = (k, id) => { const v = num(id); if (v !== undefined) limits[k] = v; };
+  put('lateral', 'limLateral'); put('trailerLateral', 'limTrailer'); put('articulation', 'limArt');
+  put('endPosition', 'limEnd'); put('endHeading', 'limEndHeading'); put('maxTime', 'limTime');
+  return { vehicle: $('vehicle').value, speed: num('speed'), reverseSpeed: num('reverseSpeed'), roundCorners: num('round'),
+           sections: S.sections.filter(s => s.points.length >= 2).map(s => ({ reverse: s.reverse, points: s.points })), limits };
+}
+function setChallenge(c) {
+  $('vehicle').value = c.vehicle || 'rig';
+  if (c.speed !== undefined) $('speed').value = c.speed;
+  if (c.reverseSpeed !== undefined) $('reverseSpeed').value = c.reverseSpeed;
+  if (c.roundCorners !== undefined) $('round').value = c.roundCorners;
+  const L = c.limits || {};
+  $('limLateral').value = L.lateral ?? ''; $('limTrailer').value = L.trailerLateral ?? ''; $('limArt').value = L.articulation ?? '';
+  $('limEnd').value = L.endPosition ?? ''; $('limEndHeading').value = L.endHeading ?? ''; $('limTime').value = L.maxTime ?? '';
+  S.sections = (c.sections || []).map(s => ({ reverse: !!s.reverse, points: s.points.map(p => ({ x: p.x, z: p.z })) }));
+  if (S.sections.length === 0) S.sections = [{ reverse: false, points: [] }];
+  S.mode = current().reverse; updateModeButtons();
+  S.run = null; $('player').style.display = 'none'; $('result').innerHTML = ''; fit(); draw();
+}
+
+$('run').onclick = async () => {
+  const c = challenge();
+  if (c.sections.length === 0) { $('result').innerHTML = '<span class="fail">Erst einen Kurs zeichnen (mindestens 2 Punkte).</span>'; return; }
+  $('result').textContent = 'fährt …';
+  const res = await fetch('/run', { method: 'POST', body: JSON.stringify(c) }).then(r => r.json());
+  if (res.error) { $('result').innerHTML = '<span class="fail">Fehler: ' + res.error + '</span>'; return; }
+  S.run = res; S.idx = 0;
+  $('time').max = res.samples.length - 1; $('time').value = 0;
+  $('player').style.display = 'flex';
+  showResult(res); draw();
+};
+
+function showResult(r) {
+  const m = r.metrics;
+  let h = r.passed ? '<div class="pass">Bestanden</div>' : '<div class="fail">Nicht bestanden</div>';
+  if (r.failures && r.failures.length) h += '<div class="hint">' + r.failures.join('<br>') + '</div>';
+  h += '<table>';
+  (m.sections || []).forEach((s, i) => {
+    const what = s.reverse ? (r.vehicle === 'rig' ? 'Anhänger rückwärts' : 'rückwärts') : 'vorwärts';
+    h += `<tr><td>Abschnitt ${i + 1} (${what}, ${s.length.toFixed(0)} m)</td><td>${s.worstLateral.toFixed(2)} m</td></tr>`;
+  });
+  if (r.vehicle === 'rig') h += `<tr><td>größter Knickwinkel</td><td>${m.worstArticulation.toFixed(0)}°</td></tr>`;
+  h += `<tr><td>Ende: Position</td><td>${m.endPosition.toFixed(2)} m</td></tr>`;
+  h += `<tr><td>Ende: Richtung</td><td>${m.endHeading.toFixed(1)}°</td></tr>`;
+  h += `<tr><td>Zeit</td><td>${m.time.toFixed(1)} s</td></tr>`;
+  if (m.jackknifed) h += '<tr><td colspan="2" class="fail">eingeknickt</td></tr>';
+  h += '</table>';
+  $('result').innerHTML = h;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// drawing
+function box(x, z, yaw, w, front, rear, fill, stroke) {
+  ctx.save(); ctx.translate(X(x), Y(z)); ctx.rotate(yaw); const k = cam.scale * devicePixelRatio; ctx.scale(k, k);
+  ctx.fillStyle = fill; ctx.fillRect(-w / 2, -front, w, front + rear);
+  if (stroke) { ctx.lineWidth = 1.5 / k; ctx.strokeStyle = stroke; ctx.strokeRect(-w / 2, -front, w, front + rear); }
+  ctx.restore();
+}
+function polyline(pts, color, width, dash) {
+  if (pts.length < 2) return;
+  ctx.beginPath(); ctx.moveTo(X(pts[0].x), Y(pts[0].z));
+  for (let i = 1; i < pts.length; i++) ctx.lineTo(X(pts[i].x), Y(pts[i].z));
+  ctx.strokeStyle = color; ctx.lineWidth = width * devicePixelRatio; ctx.setLineDash(dash || []); ctx.stroke(); ctx.setLineDash([]);
+}
+function grid() {
+  const step = cam.scale > 12 ? 1 : cam.scale > 4 ? 5 : 10;
+  const tl = toWorld(0, 0), br = toWorld(view.width / devicePixelRatio, view.height / devicePixelRatio);
+  ctx.lineWidth = 1; ctx.strokeStyle = '#e6e3da';
+  for (let x = Math.floor(tl.x / step) * step; x <= br.x; x += step) { ctx.beginPath(); ctx.moveTo(X(x), 0); ctx.lineTo(X(x), view.height); ctx.stroke(); }
+  for (let z = Math.floor(br.z / step) * step; z <= tl.z; z += step) { ctx.beginPath(); ctx.moveTo(0, Y(z)); ctx.lineTo(view.width, Y(z)); ctx.stroke(); }
+  ctx.strokeStyle = '#cfcabd'; ctx.beginPath(); ctx.moveTo(X(0), 0); ctx.lineTo(X(0), view.height); ctx.moveTo(0, Y(0)); ctx.lineTo(view.width, Y(0)); ctx.stroke();
+}
+function sweep(steps, color) {
+  ctx.fillStyle = color;
+  steps.forEach(step => step.forEach(c => {
+    ctx.beginPath(); ctx.moveTo(X(c[0]), Y(c[1]));
+    for (let i = 2; i < 8; i += 2) ctx.lineTo(X(c[i]), Y(c[i + 1]));
+    ctx.closePath(); ctx.fill();
+  }));
+}
+function draw() {
+  if (!view.width) return;
+  ctx.clearRect(0, 0, view.width, view.height);
+  grid();
+  // the drawn course (thin) and its points
+  S.sections.forEach(s => {
+    polyline(s.points, s.reverse ? '#d1661f88' : '#1f6fd188', 1.5, [6, 4]);
+    s.points.forEach((p, i) => { ctx.fillStyle = s.reverse ? '#d1661f' : '#1f6fd1'; ctx.beginPath();
+      ctx.arc(X(p.x), Y(p.z), (i === 0 ? 4 : 3) * devicePixelRatio, 0, 7); ctx.fill(); });
+  });
+  const r = S.run;
+  if (!r) return;
+  // the course as driven (rounded, resampled)
+  r.course.sections.forEach(s => polyline(s.points, s.reverse ? '#d1661f' : '#1f6fd1', 2.5));
+  const s = r.samples[S.idx];
+  // tracks so far: tractor / front axle, trailer
+  polyline(r.samples.slice(0, S.idx + 1).map(q => ({ x: q.x, z: q.z })), '#1d1d1b', 1.2);
+  if (r.vehicle === 'rig') polyline(r.samples.slice(0, S.idx + 1).map(q => ({ x: q.tx, z: q.tz })), '#8a6d3b', 1.2, [3, 3]);
+  // the swept path of the steering held (the latest sample that has one)
+  if ($('showPreview').checked) {
+    let k = S.idx; while (k > 0 && !r.samples[k].preview) k--;
+    const pv = r.samples[k].preview;
+    if (pv) { sweep(pv.forward, 'rgba(30,138,76,.10)'); sweep(pv.backward, 'rgba(192,57,43,.10)'); }
+  }
+  // the vehicle
+  const d = r.dims;
+  if (r.vehicle === 'rig') {
+    const hx = s.x - Math.sin(s.yaw) * d.hitchOffset, hz = s.z - Math.cos(s.yaw) * d.hitchOffset;
+    polyline([{ x: hx, z: hz }, { x: s.tx, z: s.tz }], '#333', 1.5);
+    box(s.tx, s.tz, s.tyaw, d.trailerWidth, d.trailerFront, d.trailerRear, '#e2b84a', '#7a5d10');
+    box(s.x, s.z, s.yaw, d.tractorWidth, d.tractorFront, d.tractorRear, '#2e7d32', '#14451a');
+  } else {
+    box(s.x, s.z, s.yaw, d.bodyWidth, d.bodyFront, d.bodyRear, '#7cb342', '#2f4f12');
+    const hx = s.x + Math.sin(s.yaw) * d.headerAhead, hz = s.z + Math.cos(s.yaw) * d.headerAhead;
+    box(hx, hz, s.yaw, d.headerWidth, d.headerDepth, 0, '#333', null);
+  }
+  $('clock').textContent = s.t.toFixed(1) + ' s' + (s.articulation !== undefined ? ` · Knick ${s.articulation.toFixed(0)}°` : '')
+    + ` · ${(Math.abs(s.speed) * 3.6).toFixed(1)} km/h${s.speed < -0.05 ? ' rückwärts' : ''}`;
+}
+function fit() {
+  const pts = S.sections.flatMap(s => s.points);
+  if (pts.length === 0) return;
+  const xs = pts.map(p => p.x), zs = pts.map(p => p.z);
+  cam.x = (Math.min(...xs) + Math.max(...xs)) / 2; cam.z = (Math.min(...zs) + Math.max(...zs)) / 2;
+  const r = view.getBoundingClientRect();
+  const w = Math.max(20, Math.max(...xs) - Math.min(...xs) + 30), h = Math.max(20, Math.max(...zs) - Math.min(...zs) + 30);
+  cam.scale = Math.max(1, Math.min(30, Math.min(r.width / w, r.height / h)));
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// playing the run
+$('time').oninput = () => { S.idx = +$('time').value; draw(); };
+$('showPreview').onchange = draw;
+$('play').onclick = () => { S.playing = !S.playing; $('play').textContent = S.playing ? '❚❚' : '▶'; if (S.playing) tick(); };
+let last = 0;
+function tick(ts) {
+  if (!S.playing || !S.run) return;
+  if (ts && last) {
+    const sampleDt = S.run.samples.length > 1 ? S.run.samples[1].t - S.run.samples[0].t : 0.2;
+    S.acc = (S.acc || 0) + (ts - last) / 1000 * (+$('tempo').value) / sampleDt;
+    const n = Math.floor(S.acc); S.acc -= n;
+    S.idx = Math.min(S.run.samples.length - 1, S.idx + n);
+    $('time').value = S.idx; draw();
+    if (S.idx >= S.run.samples.length - 1) { S.playing = false; $('play').textContent = '▶'; }
+  }
+  last = ts || 0;
+  requestAnimationFrame(tick);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// saved challenges
+async function listSaved() {
+  const names = await fetch('/challenges').then(r => r.json()).catch(() => []);
+  $('saved').innerHTML = names.map(n => `<option>${n}</option>`).join('');
+}
+$('save').onclick = async () => {
+  const name = $('name').value.trim();
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(name)) { alert('Name: Buchstaben, Ziffern, - und _'); return; }
+  await fetch('/challenges/' + name, { method: 'POST', body: JSON.stringify(challenge(), null, 2) });
+  listSaved();
+};
+$('load').onclick = async () => {
+  const name = $('saved').value; if (!name) return;
+  setChallenge(await fetch('/challenges/' + name).then(r => r.json()));
+  $('name').value = name;
+};
+$('vehicle').onchange = draw;
+
+window.addEventListener('resize', resize);
+resize(); listSaved();
+</script>
+</body>
+</html>
