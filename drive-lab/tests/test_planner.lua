@@ -26,6 +26,52 @@ local function drive(t, sections)
                      start = { x = t.start.x, z = t.start.z, yaw = t.start.yaw } })
 end
 
+---------------------------------------------------------------------------------------------------------------------
+-- features/plan_a_way.feature: stand where the goal says, no snaking
+
+local function normalise(a)
+    while a > math.pi do a = a - 2 * math.pi end
+    while a <= -math.pi do a = a + 2 * math.pi end
+    return a
+end
+
+--- how often the way changes from a left to a right bend or back (bends sharper than a 100 m radius, every 2 m)
+local function bendChanges(sections)
+    local changes = 0
+    for _, s in ipairs(sections) do
+        local pts, res, acc = s.points, { s.points[1] }, 0
+        for i = 2, #pts do
+            acc = acc + math.sqrt((pts[i].x - pts[i - 1].x) ^ 2 + (pts[i].z - pts[i - 1].z) ^ 2)
+            if acc >= 2 then table.insert(res, pts[i]); acc = 0 end
+        end
+        local last = 0
+        for i = 3, #res do
+            local y1 = math.atan2(res[i - 1].x - res[i - 2].x, res[i - 1].z - res[i - 2].z)
+            local y2 = math.atan2(res[i].x - res[i - 1].x, res[i].z - res[i - 1].z)
+            local d = normalise(y2 - y1)
+            local sign = d > 0.02 and 1 or (d < -0.02 and -1 or 0)
+            if sign ~= 0 then
+                if last ~= 0 and sign ~= last then changes = changes + 1 end
+                last = sign
+            end
+        end
+    end
+    return changes
+end
+
+local function driveToGoal(t, sections)
+    return Lab.run({ vehicle = t.vehicle or "rig", sections = sections, obstacles = t.obstacles, goal = t.goal,
+                     start = { x = t.start.x, z = t.start.z, yaw = t.start.yaw } })
+end
+
+local function assertOnTheGoal(run)
+    local g = run.metrics.goal
+    lu.assertNotNil(g, "goal metrics")
+    lu.assertTrue(g.position <= 0.3, string.format("tractor %.2f m from the goal", g.position))
+    lu.assertTrue(g.heading <= 2, string.format("tractor %.1f deg off the goal's heading", g.heading))
+    lu.assertTrue(g.trailerHeading <= 3, string.format("trailer %.1f deg off the goal's heading", g.trailerHeading))
+end
+
 TestPlanner = {}
 
 function TestPlanner:testInTheOpenStraightOn()
@@ -48,18 +94,31 @@ function TestPlanner:testRoundAWallAndTheRigDrivesIt()
     lu.assertTrue(run.metrics.endPosition < 1.5, string.format("%.2f m from the goal", run.metrics.endPosition))
 end
 
-function TestPlanner:testInALaneTooNarrowToTurnItBacksUp()
-    -- a lane 26 m wide: the rig (10 m radius, 17 m long with its trailer) cannot turn round forwards; it must reverse
+function TestPlanner:testInALane26mWideItTurnsRoundForwards()
+    -- the rig (10 m radius) just fits round in a lane 26 m wide
     local t = { start = { x = 0, z = 0, yaw = 0 }, goal = { x = 0, z = -15, yaw = math.pi }, gap = 0.5,
                 obstacles = { rect(-38, -60, -13, 60), rect(13, -60, 38, 60) } }
+    local r = plan(t)
+    lu.assertNotNil(r.sections, r.reason)
+    local run = driveToGoal(t, r.sections)
+    lu.assertTrue(run.finished)
+    lu.assertTrue(run.metrics.minClearance > 0, string.format("clearance %.2f m", run.metrics.minClearance))
+    assertOnTheGoal(run)
+end
+
+function TestPlanner:testFacingAWallItBacksUpFirst()
+    -- a wall right ahead, the goal behind: no room to turn round forwards; it must back up first
+    local t = { start = { x = 0, z = 0, yaw = 0 }, goal = { x = 0, z = -40, yaw = math.pi }, gap = 0.5,
+                obstacles = { rect(-40, 6, 40, 10) } }
     local r = plan(t)
     lu.assertNotNil(r.sections, r.reason)
     local backs = false
     for _, s in ipairs(r.sections) do if s.reverse then backs = true end end
     lu.assertTrue(backs, "a reversing move")
-    local run = drive(t, r.sections)
+    local run = driveToGoal(t, r.sections)
     lu.assertTrue(run.finished)
     lu.assertFalse(run.metrics.jackknifed)
+    assertOnTheGoal(run)
     lu.assertTrue(run.metrics.minClearance > 0, string.format("clearance %.2f m", run.metrics.minClearance))
 end
 
@@ -92,4 +151,41 @@ function TestPlanner:testTheChopperToo()
     local run = drive(t, r.sections)
     lu.assertTrue(run.finished)
     lu.assertTrue(run.metrics.endPosition < 1.5)
+end
+
+function TestPlanner:testTheRigStandsOnTheGoalStraight()
+    local t = { start = { x = 0, z = 0, yaw = 0 }, goal = { x = 25, z = 60, yaw = 0 } }
+    local r = plan(t)
+    lu.assertNotNil(r.sections, r.reason)
+    local run = driveToGoal(t, r.sections)
+    lu.assertTrue(run.finished)
+    assertOnTheGoal(run)
+end
+
+function TestPlanner:testTheUsersRun()
+    local t = { start = { x = -35.5, z = -49.4, yaw = -math.rad(15) }, goal = { x = 19, z = 29.9, yaw = 0 }, gap = 1,
+                waypoints = { { x = 13.5, z = -18.9 } },
+                obstacles = { rect(-16.2, -17.6, -3.8, 21.1) } }
+    local r = plan(t)
+    lu.assertNotNil(r.sections, r.reason)
+    local near = math.huge
+    for _, s in ipairs(r.sections) do
+        for _, p in ipairs(s.points) do near = math.min(near, math.sqrt((p.x - 13.5) ^ 2 + (p.z + 18.9) ^ 2)) end
+    end
+    lu.assertTrue(near <= 2, string.format("%.1f m from the waypoint", near))
+    local run = driveToGoal(t, r.sections)
+    lu.assertTrue(run.finished)
+    lu.assertTrue(run.metrics.minClearance > 0, string.format("clearance %.2f m", run.metrics.minClearance))
+    assertOnTheGoal(run)
+    local n = bendChanges(r.sections)
+    lu.assertTrue(n <= 3, string.format("%d changes of bend", n))
+end
+
+function TestPlanner:testNoDetoursInTheOpen()
+    local t = { start = { x = 0, z = 0, yaw = 0 }, goal = { x = 30, z = 90, yaw = 0 }, waypoints = { { x = 30, z = 40 } } }
+    local r = plan(t)
+    lu.assertNotNil(r.sections, r.reason)
+    local n = bendChanges(r.sections)
+    lu.assertTrue(n <= 2, string.format("%d changes of bend", n))
+    lu.assertTrue(r.length <= 1.1 * 100 + 10, string.format("%.1f m", r.length))
 end

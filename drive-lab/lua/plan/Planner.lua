@@ -15,8 +15,13 @@ A move is taken if every `checkEvery` m the outline keeps `gap` to the obstacles
 maxArticulation. Cost: length, backwards times reversePenalty, a change of direction switchPenalty, a change of
 curvature steerPenalty per step. Estimate: the length of the shortest way round the obstacles on a grid (no turning
 radius), at least the straight line. States are told apart by cell, heading and (rig) articulation.
-A goal counts as reached within goalPosition m (a waypoint: waypointPosition m, any heading) and goalYaw of its
-heading. The way comes out as course sections: forwards the tractor's (chopper's) way, backwards with a trailer the
+A goal counts as reached within goalPosition m, goalYaw of its heading and (rig) goalArticulation: the rig stands
+where the user put it, the trailer straight behind. It is reached by driving there on the shortest way of the
+vehicle's radius (Dubins), coming in straight for the shortest lead-in (leadIns) that straightens the trailer; the
+search tries that every analyticEvery steps. A waypoint counts within waypointPosition m, any heading.
+The search's way is made of fixed bends and snakes; it is smoothed afterwards: pieces in a row forwards are replaced
+by the shortest way of the vehicle's radius between their ends, when the whole way, driven again, still keeps its
+gap, passes the waypoints in their order and ends on the goal. The way comes out as course sections: forwards the tractor's (chopper's) way, backwards with a trailer the
 trailer's way, as the driver drives them.
 
 Planner.plan{ vehicle = "rig" | "chopper", start = {x, z, yaw}, goal = {x, z, yaw}, waypoints = { {x, z} },
@@ -46,8 +51,10 @@ Planner.DEFAULTS = {
     reversePenalty = 1.5,
     switchPenalty = 10,
     steerPenalty = 0.3,
-    goalPosition = 1.0,
-    goalYaw = math.rad(10),
+    goalPosition = 0.25,        -- m: the goal is where the user put it ...
+    goalYaw = math.rad(2),      -- ... facing as the user set it ...
+    goalArticulation = math.rad(2), -- ... and the trailer straight behind (asked for by the user 2026-12-08)
+    leadIns = { 0, 4, 8, 12, 16, 20, 25, 30 }, -- m straight onto the goal to try: the shortest that straightens it
     waypointPosition = 2.0,
     gap = 1.0,
     margin = 40,                -- m round everything the search may use
@@ -157,7 +164,10 @@ local function heuristicGrid(p, obstacles, bounds, goal, halfWidth)
 end
 
 ---------------------------------------------------------------------------------------------------------------------
--- the moves
+-- pieces of the way
+--   { reverse, controls = { {k, ds}, ... } }  the tractor (chopper: its front axle) on these curvatures, ds m each
+--   { reverse = true, trailerCurvature, length }  the rig backwards: its trailer on an arc, steered by the
+--                                                 articulation as the driver does it
 
 --- a vehicle in a planning state, steering set at once (no lag: planning)
 local function vehicleAt(kind, s)
@@ -168,14 +178,23 @@ local function vehicleAt(kind, s)
     return v
 end
 
---- drives one move from state s; nil if it hits something; else the new state and the points of the way
-local function move(p, kind, s, m, obstacles)
+local function stateOf(v)
+    return { x = v.x, z = v.z, yaw = v.yaw, art = v.articulation and v:articulation() or 0 }
+end
+
+local function arcPiece(p, reverse, k, length)
+    local n = math.max(1, math.floor(length / p.substep + 0.5))
+    local controls = {}
+    for i = 1, n do controls[i] = { k, length / n } end
+    return { reverse = reverse, controls = controls }
+end
+
+--- drives a piece from state s. nil if it hits something or the trailer folds too far; else the new state, the
+--- points of the way (forwards the tractor's, backwards with a trailer the trailer's) and the tractor's points
+local function drive(p, kind, s, piece, obstacles)
     local v = vehicleAt(kind, s)
     local h, L = v.hitchOffset, v.drawbarLength
-    local n = math.floor(p.step / p.substep + 0.5)
-    local checkN = math.max(1, math.floor(p.checkEvery / p.substep + 0.5))
-    local trailerWay = m.reverse and kind == "rig"
-    local pts = {}
+    local trailerWay = piece.reverse and kind == "rig"
     local function ref()
         if trailerWay then
             local t = v:trailerPose()
@@ -183,12 +202,17 @@ local function move(p, kind, s, m, obstacles)
         end
         return { x = v.x, z = v.z }
     end
-    table.insert(pts, ref())
+    local pts, tractor = { ref() }, { { x = v.x, z = v.z } }
+    local n = piece.controls and #piece.controls or math.max(1, math.floor(piece.length / p.substep + 0.5))
+    local travelled, nextCheck = 0, p.checkEvery
     for i = 1, n do
-        local k = m.curvature
-        if trailerWay then
+        local k, d
+        if piece.controls then
+            k, d = piece.controls[i][1], piece.controls[i][2]
+        else
+            d = piece.length / n
             -- the trailer backs on its arc: the articulation that holds it there, steered to by the tractor
-            local c = m.curvature
+            local c = piece.trailerCurvature
             local aim = 0
             for _ = 1, 3 do aim = -math.asin(clamp(c * (L + h * math.cos(aim)), -0.99, 0.99)) end
             local theta = v:articulation()
@@ -196,65 +220,77 @@ local function move(p, kind, s, m, obstacles)
             k = clamp(k, -1 / v.minTurningRadius, 1 / v.minTurningRadius)
         end
         v.steering = math.atan(v.wheelbase * k)
-        v:step(p.substep, { curvature = k, speed = (m.reverse and -1 or 1) * p.substep / p.substep })
-        -- (speed 1 m/s for one substep of `substep` s would move `substep` m)
+        v:step(1, { curvature = k, speed = piece.reverse and -d or d })
         if v.articulation and math.abs(v:articulation()) > p.maxArticulation then
             return nil
         end
-        if i % checkN == 0 or i == n then
+        travelled = travelled + d
+        if travelled >= nextCheck - 1e-9 or i == n then
+            nextCheck = travelled + p.checkEvery
             if not obstacles:outlineClear(v:outline(), p.gap) then
                 return nil
             end
         end
         table.insert(pts, ref())
+        table.insert(tractor, { x = v.x, z = v.z })
     end
-    return { x = v.x, z = v.z, yaw = v.yaw, art = v.articulation and v:articulation() or 0 }, pts
+    return stateOf(v), pts, tractor
 end
 
 local function moves(p, kind)
     local list = {}
     local R = kind == "chopper" and p.chopperRadius or p.rigRadius
     for _, f in ipairs({ 0, 0.5, -0.5, 1, -1 }) do
-        table.insert(list, { reverse = false, curvature = f / R, steer = f })
+        table.insert(list, { reverse = false, steer = f, piece = arcPiece(p, false, f / R, p.step) })
     end
-    if kind == "chopper" then
-        for _, f in ipairs({ 0, 1, -1 }) do
-            table.insert(list, { reverse = true, curvature = f / R, steer = f })
-        end
-    else
-        for _, f in ipairs({ 0, 1, -1 }) do
-            table.insert(list, { reverse = true, curvature = f / p.trailerRadius, steer = f })
-        end
+    for _, f in ipairs({ 0, 1, -1 }) do
+        local piece = kind == "chopper" and arcPiece(p, true, f / R, p.step)
+                or { reverse = true, trailerCurvature = f / p.trailerRadius, length = p.step }
+        table.insert(list, { reverse = true, steer = f, piece = piece })
     end
     return list
 end
 
---- straight to the goal pose forwards on the shortest Dubins way (radius of the rig), if it hits nothing: the new
---- state and the points of the way, else nil. Dubins' frame: x, y = z, heading counter-clockwise from +x; there
---- "left" turns counter-clockwise, which is to the right in ours (yaw grows to the left, from +z towards +x)
-local function analytic(p, kind, s, goal, obstacles)
+--- the shortest forwards way (Dubins, the vehicle's radius) from state s to pose q, as a piece. Dubins' frame: x,
+--- y = z, heading counter-clockwise from +x; there "left" turns counter-clockwise, to the right in ours
+local function dubinsControls(p, kind, s, q, controls)
     local R = kind == "chopper" and p.chopperRadius or p.rigRadius
-    local q0 = { x = s.x, y = s.z, t = math.pi / 2 - s.yaw }
-    local q1 = { x = goal.x, y = goal.z, t = math.pi / 2 - goal.yaw }
-    local path = Dubins.solve(q0, q1, R)
+    local path = Dubins.solve({ x = s.x, y = s.z, t = math.pi / 2 - s.yaw }, { x = q.x, y = q.z, t = math.pi / 2 - q.yaw }, R)
     if path == nil then return nil end
-    local samples = Dubins.sampleMany(path, p.substep)
-    local v = vehicleAt(kind, s)
-    local pts = { { x = v.x, z = v.z } }
-    local checkN = math.max(1, math.floor(p.checkEvery / p.substep + 0.5))
-    for i = 2, #samples do
-        local a, b = samples[i - 1], samples[i]
-        local ds = math.sqrt((b.x - a.x) ^ 2 + (b.y - a.y) ^ 2)
-        local k = -(b.curvature or 0)
-        v.steering = math.atan(v.wheelbase * k)
-        v:step(1, { curvature = k, speed = ds })
-        if v.articulation and math.abs(v:articulation()) > p.maxArticulation then return nil end
-        if i % checkN == 0 or i == #samples then
-            if not obstacles:outlineClear(v:outline(), p.gap) then return nil end
+    -- segment by segment, so that each bend is driven exactly as long as it is
+    local sign = { L = -1, R = 1, S = 0 }
+    for i, segType in ipairs({ path.type1, path.type2, path.type3 }) do
+        local length = path.param[i] * path.rho
+        if length > 1e-6 then
+            local n = math.max(1, math.ceil(length / p.substep - 1e-9))
+            for _ = 1, n do table.insert(controls, { sign[segType] / path.rho, length / n }) end
         end
-        table.insert(pts, { x = v.x, z = v.z })
     end
-    return { x = v.x, z = v.z, yaw = v.yaw, art = v.articulation and v:articulation() or 0 }, pts
+    return controls
+end
+
+--- forwards from state s onto pose q. Onto the goal (isGoal) the rig comes in straight for the last leadIn m, so
+--- that its trailer stands straight behind it: the shortest lead-in that does it. Nil if each way hits something.
+--- Else the piece, the state it ends in, the points and the tractor's points.
+local function approach(p, kind, s, q, obstacles, isGoal)
+    local leadIns = isGoal and p.leadIns or { 0 }
+    for _, d in ipairs(leadIns) do
+        local fx, fz = math.sin(q.yaw), math.cos(q.yaw)
+        local pre = { x = q.x - fx * d, z = q.z - fz * d, yaw = q.yaw }
+        local controls = dubinsControls(p, kind, s, pre, {})
+        if controls then
+            if d > 0 then
+                local n = math.max(1, math.floor(d / p.substep + 0.5))
+                for _ = 1, n do table.insert(controls, { 0, d / n }) end
+            end
+            local piece = { reverse = false, controls = controls }
+            local e, pts, tractor = drive(p, kind, s, piece, obstacles)
+            if e and (not isGoal or math.abs(e.art) <= p.goalArticulation) then
+                return piece, e, pts, tractor
+            end
+        end
+    end
+    return nil
 end
 
 ---------------------------------------------------------------------------------------------------------------------
@@ -278,8 +314,8 @@ local function searchLeg(p, kind, start, goal, obstacles, bounds, isWaypoint)
         if isWaypoint then
             return d <= p.waypointPosition
         end
-        if d > p.goalPosition then return false end
-        return goal.yaw == nil or math.abs(normalise(s.yaw - goal.yaw)) <= p.goalYaw
+        return d <= p.goalPosition and math.abs(normalise(s.yaw - goal.yaw)) <= p.goalYaw
+                and math.abs(s.art) <= p.goalArticulation
     end
     local root = { s = start, g = 0, f = p.weight * h(start.x, start.z) }
     local heap = newHeap()
@@ -298,10 +334,10 @@ local function searchLeg(p, kind, start, goal, obstacles, bounds, isWaypoint)
                 return node, nil, expansions
             end
             expansions = expansions + 1
-            if not isWaypoint and goal.yaw ~= nil and expansions % p.analyticEvery == 1 then
-                local s, pts = analytic(p, kind, node.s, goal, obstacles)
-                if s then
-                    return { s = s, g = node.g, f = node.g, parent = node, pts = pts,
+            if not isWaypoint and expansions % p.analyticEvery == 1 then
+                local piece, s = approach(p, kind, node.s, goal, obstacles, true)
+                if piece then
+                    return { s = s, g = node.g, f = node.g, parent = node, piece = piece,
                              move = { reverse = false, steer = 0 } }, nil, expansions
                 end
             end
@@ -309,7 +345,7 @@ local function searchLeg(p, kind, start, goal, obstacles, bounds, isWaypoint)
                 return nil, string.format("no way found within %d steps of the search", p.maxExpansions), expansions
             end
             for _, m in ipairs(list) do
-                local s, pts = move(p, kind, node.s, m, obstacles)
+                local s = drive(p, kind, node.s, m.piece, obstacles)
                 if s and s.x >= bounds.minX and s.x <= bounds.maxX and s.z >= bounds.minZ and s.z <= bounds.maxZ
                         and not closed[key(s)] then
                     local cost = p.step * (m.reverse and p.reversePenalty or 1)
@@ -320,26 +356,84 @@ local function searchLeg(p, kind, start, goal, obstacles, bounds, isWaypoint)
                         cost = cost + p.steerPenalty * math.abs(m.steer - node.move.steer)
                     end
                     local g = node.g + cost
-                    heap:push({ s = s, g = g, f = g + p.weight * h(s.x, s.z), parent = node, move = m, pts = pts })
+                    heap:push({ s = s, g = g, f = g + p.weight * h(s.x, s.z), parent = node, move = m, piece = m.piece })
                 end
             end
         end
     end
 end
 
---- the moves from the root to node, as course sections (same direction merged)
-local function sectionsOf(nodes)
+---------------------------------------------------------------------------------------------------------------------
+-- the whole way: driven again from the start, checked, smoothed
+
+--- drives all pieces from the start: nil if one hits something, misses a waypoint (in order, waypointPosition m)
+--- or does not end on the goal with the trailer straight; else the states after each piece (0: the start) and
+--- each piece's points
+local function check(p, kind, start, pieces, waypoints, goal, obstacles)
+    local states, ways = { [0] = start }, {}
+    local w, s = 1, start
+    for i, piece in ipairs(pieces) do
+        local e, pts, tractor = drive(p, kind, s, piece, obstacles)
+        if e == nil then return nil end
+        for _, q in ipairs(tractor) do
+            local wp = waypoints[w]
+            if wp and (q.x - wp.x) ^ 2 + (q.z - wp.z) ^ 2 <= p.waypointPosition ^ 2 then
+                w = w + 1
+            end
+        end
+        states[i], ways[i], s = e, pts, e
+    end
+    if w <= #waypoints then return nil end
+    if math.sqrt((s.x - goal.x) ^ 2 + (s.z - goal.z) ^ 2) > p.goalPosition
+            or math.abs(normalise(s.yaw - goal.yaw)) > p.goalYaw or math.abs(s.art) > p.goalArticulation then
+        return nil
+    end
+    return states, ways
+end
+
+--- the search's way snakes (pieces of fixed bends, no straight way to a waypoint): from each state, the farthest
+--- later state on the same forwards run reachable on the shortest way of the vehicle's radius takes the place of
+--- the pieces in between, if the whole way still holds (check)
+local function smooth(p, kind, start, pieces, waypoints, goal, obstacles)
+    local states, ways = check(p, kind, start, pieces, waypoints, goal, obstacles)
+    if states == nil then return pieces, nil end
+    local i = 0
+    while i < #pieces - 1 do
+        if not pieces[i + 1].reverse then
+            local last = i + 1
+            while last < #pieces and not pieces[last + 1].reverse do last = last + 1 end
+            for j = last, i + 2, -1 do
+                local isGoal = j == #pieces
+                local piece = approach(p, kind, states[i], isGoal and goal or states[j], obstacles, isGoal)
+                if piece then
+                    local trial = {}
+                    for a = 1, i do trial[a] = pieces[a] end
+                    table.insert(trial, piece)
+                    for a = j + 1, #pieces do table.insert(trial, pieces[a]) end
+                    local st, wy = check(p, kind, start, trial, waypoints, goal, obstacles)
+                    if st then
+                        pieces, states, ways = trial, st, wy
+                        break
+                    end
+                end
+            end
+        end
+        i = i + 1
+    end
+    return pieces, ways
+end
+
+--- course sections from the pieces' points (same direction merged)
+local function sectionsOf(pieces, ways)
     local sections = {}
-    for _, node in ipairs(nodes) do
-        if node.move then
-            local last = sections[#sections]
-            if last == nil or last.reverse ~= node.move.reverse then
-                last = { reverse = node.move.reverse, points = { node.pts[1] } }
-                table.insert(sections, last)
-            end
-            for i = 2, #node.pts do
-                table.insert(last.points, node.pts[i])
-            end
+    for i, piece in ipairs(pieces) do
+        local last = sections[#sections]
+        if last == nil or last.reverse ~= piece.reverse then
+            last = { reverse = piece.reverse, points = { ways[i][1] } }
+            table.insert(sections, last)
+        end
+        for a = 2, #ways[i] do
+            table.insert(last.points, ways[i][a])
         end
     end
     return sections
@@ -363,47 +457,44 @@ function Planner.plan(t)
     if not obstacles:outlineClear(vehicleAt(kind, start):outline(), 0) then
         return { reason = "the start touches an obstacle" }
     end
-    local goals = {}
-    for _, w in ipairs(t.waypoints or {}) do table.insert(goals, { x = w.x, z = w.z, waypoint = true }) end
-    table.insert(goals, { x = t.goal.x, z = t.goal.z, yaw = t.goal.yaw })
-    local chain, expansions = {}, 0
+    local goal = { x = t.goal.x, z = t.goal.z, yaw = t.goal.yaw or 0 }
+    local waypoints = t.waypoints or {}
+    local legs = {}
+    for _, w in ipairs(waypoints) do table.insert(legs, { x = w.x, z = w.z, waypoint = true }) end
+    table.insert(legs, goal)
+    local pieces, expansions = {}, 0
     local from = start
-    for i, goal in ipairs(goals) do
-        local node, reason, n = searchLeg(p, kind, from, goal, obstacles, bounds, goal.waypoint)
+    for i, leg in ipairs(legs) do
+        local node, reason, n = searchLeg(p, kind, from, leg, obstacles, bounds, leg.waypoint)
         expansions = expansions + n
         if node == nil then
-            return { reason = (goal.waypoint and ("to waypoint " .. i .. ": ") or "to the goal: ") .. reason,
+            return { reason = (leg.waypoint and ("to waypoint " .. i .. ": ") or "to the goal: ") .. reason,
                      expansions = expansions }
         end
-        local legNodes = {}
-        while node do
-            table.insert(legNodes, 1, node)
+        from = node.s
+        local legPieces = {}
+        while node and node.piece do
+            table.insert(legPieces, 1, node.piece)
             node = node.parent
         end
-        for _, nd in ipairs(legNodes) do table.insert(chain, nd) end
-        from = legNodes[#legNodes].s
+        for _, piece in ipairs(legPieces) do table.insert(pieces, piece) end
     end
-    local sections = sectionsOf(chain)
-    -- merge across the legs (a waypoint is no stop when the direction stays)
-    local merged = {}
-    for _, s in ipairs(sections) do
-        local last = merged[#merged]
-        if last and last.reverse == s.reverse then
-            for i = 2, #s.points do table.insert(last.points, s.points[i]) end
-        else
-            table.insert(merged, s)
-        end
+    if #pieces == 0 then
+        return { reason = "already there", sections = {}, length = 0, expansions = expansions }
     end
+    local ways
+    pieces, ways = smooth(p, kind, start, pieces, waypoints, goal, obstacles)
+    if ways == nil then
+        return { reason = "the way found does not hold when driven again", expansions = expansions }
+    end
+    local sections = sectionsOf(pieces, ways)
     local length = 0
-    for _, s in ipairs(merged) do
+    for _, s in ipairs(sections) do
         for i = 2, #s.points do
             length = length + math.sqrt((s.points[i].x - s.points[i - 1].x) ^ 2 + (s.points[i].z - s.points[i - 1].z) ^ 2)
         end
     end
-    if #merged == 0 then
-        return { reason = "already there", sections = {}, length = 0, expansions = expansions }
-    end
-    return { sections = merged, length = length, expansions = expansions }
+    return { sections = sections, length = length, expansions = expansions }
 end
 
 return Planner

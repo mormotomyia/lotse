@@ -70,7 +70,7 @@ function Driver.new(vehicle, course, opts)
     self.drawbarLength = vehicle.drawbarLength
     self.course = course
     self.index = 1
-    self.hint = nil
+    self.hint = 1            -- where on the section it is: from its start on (a way may come back over itself)
     self.arrived = false
     return self
 end
@@ -129,7 +129,7 @@ function Driver:update(dt, state)
     if q.s >= sec.length - self.endTolerance or self.arrived then
         self.arrived = true
         if speedNow <= self.stoppedSpeed then
-            self.index, self.hint, self.arrived = self.index + 1, nil, false
+            self.index, self.hint, self.arrived = self.index + 1, 1, false
         end
         return STOP
     end

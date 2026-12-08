@@ -449,8 +449,14 @@ function showResult(r) {
     h += `<tr><td>Abschnitt ${i + 1} (${what}, ${s.length.toFixed(0)} m)</td><td>${s.worstLateral.toFixed(2)} m</td></tr>`;
   });
   if (r.vehicle === 'rig') h += `<tr><td>größter Knickwinkel</td><td>${m.worstArticulation.toFixed(0)}°</td></tr>`;
-  h += `<tr><td>Ende: Position</td><td>${m.endPosition.toFixed(2)} m</td></tr>`;
-  h += `<tr><td>Ende: Richtung</td><td>${m.endHeading.toFixed(1)}°</td></tr>`;
+  if (m.goal) {
+    h += `<tr><td>Ziel: Abstand</td><td>${m.goal.position.toFixed(2)} m</td></tr>`;
+    h += `<tr><td>Ziel: Richtung ${r.vehicle === 'rig' ? 'Traktor' : ''}</td><td>${m.goal.heading.toFixed(1)}°</td></tr>`;
+    if (r.vehicle === 'rig') h += `<tr><td>Ziel: Richtung Anhänger</td><td>${m.goal.trailerHeading.toFixed(1)}°</td></tr>`;
+  } else {
+    h += `<tr><td>Ende: Position</td><td>${m.endPosition.toFixed(2)} m</td></tr>`;
+    h += `<tr><td>Ende: Richtung</td><td>${m.endHeading.toFixed(1)}°</td></tr>`;
+  }
   h += `<tr><td>Zeit</td><td>${m.time.toFixed(1)} s</td></tr>`;
   if (m.jackknifed) h += '<tr><td colspan="2" class="fail">eingeknickt</td></tr>';
   h += '</table>';

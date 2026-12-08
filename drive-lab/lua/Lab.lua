@@ -12,6 +12,8 @@ Challenge (what the web page sends):
   roundCorners m (optional): sharp corners rounded with this radius
   start        optional { x, z, yaw, articulation }; default: where the course starts (backwards with a trailer: the
                trailer's axle there, the tractor ahead of it)
+  goal         optional { x, z, yaw } (a planned way): metrics.goal = { position (m, the tractor / chopper),
+               heading, trailerHeading (deg off the goal's heading) }; endPosition and endHeading then count there
   speed, reverseSpeed, lateralAcceleration   optional (drive.Driver)
   limits       optional { lateral (m, forwards), trailerLateral (m, backwards with a trailer), articulation (deg),
                endPosition (m), endHeading (deg), maxTime (s) }
@@ -117,6 +119,7 @@ function Lab.run(challenge, opts)
                                            lateralAcceleration = challenge.lateralAcceleration })
     local maxTime = challenge.maxTime or o.maxTime
     local samples, worst, worstArt = {}, {}, 0
+    local hints = {}        -- where on each section it was: a way may come back over itself
     local obstacles = Obstacles.new(challenge.obstacles or {})
     local minClearance = math.huge
     local t, nextSample, nextPreview = 0, 0, 0
@@ -126,7 +129,8 @@ function Lab.run(challenge, opts)
         local sec = course.sections[idx]
         if sec then
             local p = refPoint(v, sec)
-            local q = Course.project(sec, p.x, p.z)
+            local q = Course.project(sec, p.x, p.z, hints[idx] or 1)
+            hints[idx] = q.index
             if q.s > 1 and q.s < sec.length - 0.5 then
                 worst[idx] = math.max(worst[idx] or 0, math.abs(q.lateral))
             end
@@ -180,6 +184,16 @@ function Lab.run(challenge, opts)
     for i, sec in ipairs(course.sections) do
         metrics.sections[i] = { reverse = sec.reverse, length = sec.length, worstLateral = worst[i] or 0 }
     end
+    if challenge.goal then
+        -- a planned challenge: where the user wanted it, the tractor (chopper) there, the trailer straight behind
+        local g = challenge.goal
+        local gyaw = g.yaw or 0
+        metrics.goal = {
+            position = math.sqrt((v.x - g.x) ^ 2 + (v.z - g.z) ^ 2),
+            heading = math.abs(math.deg(normalise(v.yaw - gyaw))),
+            trailerHeading = v.trailerPose and math.abs(math.deg(normalise(v:trailerPose().yaw - gyaw))) or 0,
+        }
+    end
     local finished = driver:isFinished()
     local failures = {}
     local L = challenge.limits or {}
@@ -200,11 +214,15 @@ function Lab.run(challenge, opts)
     if L.articulation and metrics.worstArticulation > L.articulation then
         table.insert(failures, string.format("articulation %.0f deg > %.0f deg", metrics.worstArticulation, L.articulation))
     end
-    if L.endPosition and metrics.endPosition > L.endPosition then
+    local G = metrics.goal
+    if L.endPosition and G and G.position > L.endPosition then
+        table.insert(failures, string.format("end %.2f m from the goal > %.2f m", G.position, L.endPosition))
+    elseif L.endPosition and not G and metrics.endPosition > L.endPosition then
         table.insert(failures, string.format("end %.2f m from the course's end > %.2f m", metrics.endPosition, L.endPosition))
     end
-    if L.endHeading and metrics.endHeading > L.endHeading then
-        table.insert(failures, string.format("end heading %.1f deg off > %.1f deg", metrics.endHeading, L.endHeading))
+    local endHeading = G and math.max(G.heading, G.trailerHeading) or metrics.endHeading
+    if L.endHeading and endHeading > L.endHeading then
+        table.insert(failures, string.format("end heading %.1f deg off > %.1f deg", endHeading, L.endHeading))
     end
     return { finished = finished, passed = #failures == 0, failures = failures, metrics = metrics, samples = samples,
              course = course, vehicle = kind }

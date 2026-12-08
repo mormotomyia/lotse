@@ -15,6 +15,7 @@ local DT = 0.05
 local function run(vehicle, course, seconds, opts)
     local d = Driver.new(vehicle, course, opts)
     local worst, worstArt, maxSpeed, t = {}, 0, 0, 0
+    local hints = {}        -- where on each section it was: a course may come back over itself
     while t < (seconds or 300) and not d:isFinished() do
         local state = { pose = vehicle:pose(), trailer = vehicle.trailerPose and vehicle:trailerPose() or nil }
         local cmd = d:update(DT, state)
@@ -24,7 +25,8 @@ local function run(vehicle, course, seconds, opts)
         local sec = course.sections[i]
         if sec then
             local p = (sec.reverse and vehicle.trailerPose) and vehicle:trailerPose() or vehicle:pose()
-            local q = Course.project(sec, p.x, p.z)
+            local q = Course.project(sec, p.x, p.z, hints[i] or 1)
+            hints[i] = q.index
             -- only once it is on its way along the section (not the very start of a cusp, not before its start)
             if q.s > 1 and q.s < sec.length - 0.5 then
                 worst[i] = math.max(worst[i] or 0, math.abs(q.lateral))
@@ -47,6 +49,25 @@ local function arc(cx, cz, r, a0, a1, step)
 end
 
 TestDriver = {}
+
+function TestDriver:testAWayThatComesBackOverItsOwnStart()
+    -- as a planned way may do: north, round a loop, back south right over where it started (asked for by the user's run
+    -- 2026-12-08: the driver must follow the way from its start, not jump to its end)
+    local Dubins = require("plan.Dubins")
+    local pts = { { x = 0, z = 0 }, { x = 0, z = 5 } }
+    local path = Dubins.solve({ x = 0, y = 5, t = math.pi / 2 }, { x = 0, y = 10, t = -math.pi / 2 }, 12)
+    for i, q in ipairs(Dubins.sampleMany(path, 0.5)) do
+        if i > 1 then table.insert(pts, { x = q.x, z = q.y }) end
+    end
+    table.insert(pts, { x = 0, z = -15 })
+    local rig = Vehicles.rig({ x = 0, z = -0.5, yaw = 0 })    -- stopped a little short, as after a cusp
+    local c = Course.new({ { points = pts } })
+    local r = run(rig, c)
+    lu.assertTrue(r.finished)
+    lu.assertTrue(r.worst[1] <= 0.5, string.format("%.2f m", r.worst[1]))
+    lu.assertTrue(r.art < 50, string.format("articulation %.0f deg", r.art))
+    lu.assertAlmostEquals(rig.z, -15, 0.3, "stops at the end")
+end
 
 function TestDriver:testStraightOnTheLine()
     local rig = Vehicles.rig({ x = 0, z = 0, yaw = 0 })
