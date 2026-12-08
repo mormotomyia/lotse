@@ -77,6 +77,8 @@
   </div>
   <div class="row"><label>vorwärts</label><input id="speed" type="number" step="0.5" value="3"><label>m/s</label></div>
   <div class="row"><label>rückwärts</label><input id="reverseSpeed" type="number" step="0.1" value="1.5"><label>m/s</label></div>
+  <div class="row" id="followRow"><label>Weg</label><select id="follows"></select></div>
+  <div class="hint" id="followHint"></div>
   <div class="row" id="delayRow"><label>losfahren nach</label><input id="startDelay" type="number" step="0.5" min="0" value="0"><label>s</label></div>
   </div>
 
@@ -225,7 +227,51 @@ function newVehicle(name, color, base) {
   return { name, color, vehicle: base ? base.vehicle : 'rig', tractor: base ? base.tractor : 'fendt1050',
            trailer: base ? base.trailer : 'cargos750', speed: base ? base.speed : 3, reverseSpeed: base ? base.reverseSpeed : 1.5,
            startDelay: 0, sections: [{ reverse: false, anchors: [] }], mode: false, start: null, goal: null, waypoints: [],
-           planned: null };
+           planned: null, follows: base ? base.name : null };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// the same way as another vehicle (asked for by the user 2026-12-08: "die sollen dasselbe fahren, nacheinander"): that
+// one's way, lengthened backwards by a straight so that it starts behind it with rule A's gap at a standstill (5 m
+// from that one's rear to its own front, plus 1 m), and ending as far before that one's end: it queues behind it
+// there, as in a convoy (the leader stands at the end)
+//--- m from a vehicle's reference point back to its rear end / ahead to its front end
+function lengthBehind(v) {
+  if (v.vehicle === 'chopper') return 6.5;
+  const r = rigSizes(v); return r.tractor.hitch + r.trailer.drawbar + r.trailer.rear;
+}
+function lengthAhead(v) { return v.vehicle === 'chopper' ? 4.0 : rigSizes(v).tractor.front; }
+//--- a vehicle's own way: the planned one, else its drawn course; sections { reverse, points }
+function ownWay(v) {
+  if (v.planned) return v.planned.map(s => ({ reverse: s.reverse, points: s.points }));
+  return v.sections.filter(s => s.anchors.length >= 2).map(s => ({ reverse: s.reverse, points: sample(s) }));
+}
+function leaderOf(v) { return v.follows ? F.list.find(q => q.name === v.follows && q !== v) : null; }
+//--- the way it drives: its own, or its leader's lengthened backwards (a chain of leaders too)
+function wayOf(v, depth = 0) {
+  const lead = leaderOf(v);
+  if (!lead || depth > F.list.length) return ownWay(v);
+  const way = wayOf(lead, depth + 1);
+  if (!way.length || way[0].reverse || way[0].points.length < 2) return way;
+  const p0 = way[0].points[0];
+  const p1 = way[0].points.find(p => Math.hypot(p.x - p0.x, p.z - p0.z) > 0.5) || way[0].points[1];
+  const d = Math.hypot(p1.x - p0.x, p1.z - p0.z), ux = (p1.x - p0.x) / d, uz = (p1.z - p0.z) / d;
+  const back = lengthBehind(lead) + 5 + lengthAhead(v) + 1;
+  const lead_in = [];
+  for (let s = back; s > 0.25; s -= 0.5) lead_in.push({ x: p0.x - ux * s, z: p0.z - uz * s });
+  const out = [{ reverse: false, points: lead_in.concat(way[0].points) }, ...way.slice(1).map(q => ({ ...q }))];
+  // its end: `back` m before the leader's end, along the last section (if it goes forwards)
+  const last = out[out.length - 1];
+  if (!last.reverse) {
+    let cut = back, pts = last.points.slice();
+    while (pts.length > 2 && cut > 0) {
+      const a = pts[pts.length - 1], b = pts[pts.length - 2], l = Math.hypot(a.x - b.x, a.z - b.z);
+      if (l <= cut) { pts.pop(); cut -= l; }
+      else { pts[pts.length - 1] = { x: a.x + (b.x - a.x) * cut / l, z: a.z + (b.z - a.z) * cut / l }; cut = 0; }
+    }
+    last.points = pts;
+  }
+  return out;
 }
 function syncOut() {
   const v = F.list[F.sel];
@@ -233,7 +279,7 @@ function syncOut() {
   Object.assign(v, { vehicle: $('vehicle').value, tractor: $('tractor').value, trailer: $('trailer').value,
     speed: num('speed'), reverseSpeed: num('reverseSpeed'), startDelay: Math.max(0, num('startDelay') ?? 0),
     color: $('vcolor').value, sections: S.sections, mode: S.mode, start: S.start, goal: S.goal, waypoints: S.waypoints,
-    planned: S.planned });
+    planned: S.planned, follows: $('follows').value || null });
   const n = $('vname').value.trim();
   if (n) v.name = n;
 }
@@ -244,7 +290,17 @@ function syncIn() {
   $('vname').value = v.name; $('vcolor').value = v.color;
   S.sections = v.sections; S.mode = v.mode; S.start = v.start; S.goal = v.goal; S.waypoints = v.waypoints; S.planned = v.planned;
   S.sel = null; S.selWp = null; $('planInfo').textContent = '';
-  updateModeButtons();
+  updateModeButtons(); renderFollows();
+}
+//--- the "Weg" choice of the selected vehicle: its own, or the same as another's
+function renderFollows() {
+  const v = F.list[F.sel];
+  $('follows').innerHTML = '<option value="">eigener</option>' + F.list.filter(q => q !== v)
+    .map(q => `<option value="${esc(q.name)}">wie ${esc(q.name)} (dahinter)</option>`).join('');
+  $('follows').value = leaderOf(v) ? v.follows : '';
+  $('followRow').style.display = F.list.length > 1 ? '' : 'none';
+  $('followHint').textContent = leaderOf(v) ? `Fährt denselben Weg wie ${v.follows} und startet dahinter ` +
+    '(5 m Abstand im Stand). Zum Zeichnen eines eigenen Kurses „eigener“ wählen.' : '';
 }
 function selectVehicle(i) {
   if (i === F.sel || !F.list[i]) return;
@@ -252,7 +308,8 @@ function selectVehicle(i) {
 }
 function describeVehicle(v) {
   const kind = v.vehicle === 'chopper' ? 'Häcksler' : `${TRACTOR_NAMES[v.tractor] || v.tractor} + ${TRAILER_NAMES[v.trailer] || v.trailer}`;
-  return `${kind} · ${de(v.speed)} m/s` + (F.list.length > 1 ? ` · los nach ${de(v.startDelay || 0)} s` : '');
+  return `${kind} · ${de(v.speed)} m/s` + (leaderOf(v) ? ` · Weg wie ${v.follows}` : '') +
+    (F.list.length > 1 ? ` · los nach ${de(v.startDelay || 0)} s` : '');
 }
 function renderFleet() {
   const multi = F.list.length > 1;
@@ -264,6 +321,7 @@ function renderFleet() {
     if (e.target.dataset.rm !== undefined) removeVehicle(+e.target.dataset.rm); else selectVehicle(+el.dataset.i);
   });
   $('delayRow').style.display = multi ? '' : 'none';
+  renderFollows();
   document.querySelectorAll('#legend .single').forEach(el => el.style.display = multi ? 'none' : '');
   document.querySelectorAll('#legend .multi').forEach(el => el.style.display = multi ? '' : 'none');
 }
@@ -284,7 +342,7 @@ function removeVehicle(i) {
   if (i < F.sel || F.sel >= F.list.length) F.sel = Math.max(0, F.sel - 1);
   syncIn(); renderFleet(); draw();
 }
-['vehicle', 'tractor', 'trailer', 'speed', 'reverseSpeed', 'startDelay', 'vname', 'vcolor'].forEach(id =>
+['vehicle', 'tractor', 'trailer', 'speed', 'reverseSpeed', 'startDelay', 'vname', 'vcolor', 'follows'].forEach(id =>
   $(id).addEventListener('input', () => { syncOut(); renderFleet(); draw(); }));
 
 function current() { return S.sections[S.sections.length - 1]; }
@@ -381,6 +439,7 @@ view.addEventListener('mousedown', e => {
   const px = e.clientX - r.left, py = e.clientY - r.top, w = toWorld(px, py);
   if (e.button !== 0) { drag = { kind: 'pan', x: e.clientX, z: e.clientY, cx: cam.x, cz: cam.z }; return; }
   if (S.tool !== 'course') { toolDown(w, px, py); draw(); return; }
+  if (F.list.length > 1 && leaderOf(F.list[F.sel])) return;     // it drives another's way: nothing of its own to draw
   const h = hit(px, py);
   if (!h) {
     // a point of another vehicle's course: that vehicle is selected (nothing added)
@@ -559,6 +618,11 @@ function vehicleChallenge(v, limits) {
   const c = { vehicle: v.vehicle, speed: v.speed, reverseSpeed: v.reverseSpeed, roundCorners: num('round'),
               drawn, sections: v.planned || drawn, limits, waypoints: v.waypoints, planned: v.planned };
   if (c.vehicle === 'rig') { c.tractor = v.tractor; c.trailer = v.trailer; }
+  if (leaderOf(v)) {
+    // the same way as another: that way, lengthened backwards; nothing of its own
+    Object.assign(c, { follows: v.follows, drawn: [], sections: wayOf(v), planned: null, waypoints: [] });
+    return c;
+  }
   if (v.start) c.startPose = v.start;
   if (v.goal) c.goal = v.goal;
   if (v.planned && v.start) c.start = v.start;
@@ -592,7 +656,8 @@ function vehicleFrom(c, i) {
   if (c.speed !== undefined) v.speed = c.speed;
   if (c.reverseSpeed !== undefined) v.reverseSpeed = c.reverseSpeed;
   v.startDelay = c.startDelay || 0;
-  v.sections = (c.drawn || c.sections || []).filter(s => s.anchors || !c.planned).map(s => ({ reverse: !!s.reverse,
+  v.follows = c.follows || null;
+  v.sections = (c.follows ? [] : (c.drawn || c.sections || [])).filter(s => s.anchors || !c.planned).map(s => ({ reverse: !!s.reverse,
     anchors: s.anchors ? s.anchors.map(a => ({ ...a })) : s.points.map(p => anchor(p.x, p.z)) }));
   if (v.sections.length === 0) v.sections = [{ reverse: false, anchors: [] }];
   v.mode = v.sections[v.sections.length - 1].reverse;
@@ -763,6 +828,13 @@ function wheel(s, yaw, ahead, left, steer, len, w) {
   const z = s.z + Math.cos(yaw) * ahead - Math.sin(yaw) * left;
   box(x, z, yaw + steer, w, len / 2, len / 2, '#1d1d1b', null);
 }
+//--- a vehicle that drives another's way: that way dotted in its colour, its name where it starts
+function followWay(v) {
+  const way = wayOf(v);
+  way.forEach(s => polyline(s.points, v.color, 2, [2, 6]));
+  const p = way[0] && way[0].points[0];
+  if (p) nameTag(v.name, X(p.x) - 14 * devicePixelRatio, Y(p.z) - 14 * devicePixelRatio, v.color);
+}
 function draw() {
   if (!view.width) return;
   ctx.clearRect(0, 0, view.width, view.height);
@@ -807,7 +879,9 @@ function draw() {
     });
     const a0 = v.sections[0].anchors[0];
     if (a0 && !S.run) nameTag(v.name, X(a0.x) - 14 * devicePixelRatio, Y(a0.z) - 14 * devicePixelRatio, v.color);
+    if (leaderOf(v) && !S.run) followWay(v);
   });
+  if (multi && leaderOf(me) && !S.run) followWay(me);
   if (multi) { pose(S.start, me.color, null); pose(S.goal, me.color, [5, 4]); }
   else { pose(S.start, '#1e8a4c'); pose(S.goal, '#c0392b', [5, 4]); }
   S.waypoints.forEach((p, i) => {
