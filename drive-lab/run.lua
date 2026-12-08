@@ -1,5 +1,5 @@
 -- drive-lab command line: luajit drive-lab/run.lua <challenge.json>
--- Prints the run (Lab.run) as JSON; on an error { "error": "..." }. The local web server (tools/serve.ps1) calls it.
+-- Prints the run (Lab.run; a challenge with "vehicles": Lab.runMany) as JSON; on an error { "error": "..." }. The local web server (tools/serve.ps1) calls it.
 local script = (arg and arg[0] or "drive-lab/run.lua"):gsub("\\", "/")
 local labDir = script:match("^(.*)/[^/]*$") or "."
 package.path = labDir .. "/lua/?.lua;" .. package.path
@@ -18,17 +18,30 @@ local function readInput()
     return io.read("*a")
 end
 
-local ok, result = pcall(function()
-    local challenge = Json.decode(readInput())
-    local r = Lab.run(challenge)
+--- the course as driven (resampled), to draw it
+local function courseOf(course)
     local sections = {}
-    for _, sec in ipairs(r.course.sections) do
+    for _, sec in ipairs(course.sections) do
         local pts = {}
         for _, p in ipairs(sec.points) do
             table.insert(pts, { x = p.x, z = p.z })
         end
         table.insert(sections, { reverse = sec.reverse, length = sec.length, points = pts })
     end
+    return { sections = sections }
+end
+
+local ok, result = pcall(function()
+    local challenge = Json.decode(readInput())
+    if challenge.vehicles then
+        local r = Lab.runMany(challenge)
+        for _, v in ipairs(r.vehicles) do
+            v.course = courseOf(v.course)
+        end
+        return r
+    end
+    local r = Lab.run(challenge)
+    local sections = courseOf(r.course).sections
     return { finished = r.finished, passed = r.passed, failures = r.failures, metrics = r.metrics,
              samples = r.samples, course = { sections = sections }, vehicle = r.vehicle,
              dims = r.dims }

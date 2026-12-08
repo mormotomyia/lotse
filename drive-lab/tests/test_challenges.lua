@@ -2,7 +2,9 @@
 Every challenge the user saved (drive-lab/challenges/*.json, from the web page) must be passed: within its own limits
 (decided by the user 2026-12-08: "I want to give you challenges, and you have to solve all of them").
 A planned challenge (with "planned", "startPose" and "goal") is planned again with the current planner and the new
-way is driven: a saved plan cannot go stale. A drawn challenge is driven as it was drawn.
+way is driven: a saved plan cannot go stale. A drawn challenge is driven as it was drawn. A challenge with several
+vehicles ("vehicles", stage 2) is run with Lab.runMany: each vehicle within its own limits, rule A's gap at every
+moment, no one touching another.
 ]]
 local lu = require("luaunit")
 local Json = require("Json")
@@ -17,6 +19,9 @@ end
 
 --- the run of a challenge, or nil and why the planner found no way; a planned challenge is planned again
 local function judge(c)
+    if c.vehicles then
+        return Lab.runMany(c)
+    end
     if not isPlanned(c) then
         return Lab.run(c)
     end
@@ -61,6 +66,19 @@ function TestChallenges:testAPlannedChallengeIsPlannedAgain()
         limits = { endPosition = 0.3, endHeading = 3, lateral = 0.5, trailerLateral = 0.5, maxTime = 120 },
     })
     assertPassed("planned fixture", r, why)
+end
+
+--- a challenge with several vehicles is run with all of them (Lab.runMany), and judged by rule A too
+function TestChallenges:testAChallengeWithSeveralVehiclesIsRunWithAllOfThem()
+    local function straight(z0, z1)
+        return { { reverse = false, points = { { x = 0, z = z0 }, { x = 0, z = z1 } } } }
+    end
+    local r = judge({ vehicles = {
+        { name = "A", vehicle = "rig", sections = straight(40, 90), speed = 3 },
+        { name = "B", vehicle = "rig", sections = straight(0, 50), speed = 3 } }, obstacles = {} })
+    lu.assertEquals(#r.vehicles, 2)
+    lu.assertNotNil(r.metrics.minGapMargin, "B had A ahead of it")
+    assertPassed("two vehicles", r)
 end
 
 local names, dir = challengeFiles()

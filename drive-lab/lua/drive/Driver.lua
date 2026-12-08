@@ -26,7 +26,10 @@ for everything within its braking distance ahead, braking with `deceleration` to
 
 The vehicle given to new() only tells its geometry (kind, wheelbase, minTurningRadius, hitchOffset, drawbarLength,
 maxArticulation: its joint's limit), as the game would.
-update(dt, { pose = {x, z, yaw, speed}, trailer = {x, z, yaw} }) -> { curvature, speed }.
+update(dt, { pose = {x, z, yaw, speed}, trailer = {x, z, yaw}, speedCap }) -> { curvature, speed }.
+speedCap (m/s, optional): the most it may drive now, from traffic.Traffic (rule A: the gap to whoever is ahead on its
+way). Per frame only constant work: the speed for curves and the section's end comes from a profile worked out once
+per section (Driver:profileOf), the projection onto the course searches only near where it was.
 ]]
 
 local Course = require("drive.Course")
@@ -49,6 +52,7 @@ Driver.DEFAULTS = {
     endTolerance = 0.15,        -- m before the end of a section that counts as there
     stoppedSpeed = 0.05,        -- m/s
     creepSpeed = 0.3,           -- m/s, the slowest it drives on the way
+    projectWindow = 4,          -- points searched each way from where it was (it moves less than one a frame)
 }
 
 local function normalise(a)
@@ -105,19 +109,57 @@ end
 
 local STOP = { curvature = 0, speed = 0 }
 
---- the speed it may drive at s on the section: curves within its braking distance, the end of the section
-function Driver:speedAt(sec, s, vMax)
-    local v = vMax
-    local reach = vMax * vMax / (2 * self.deceleration) + 3
-    for _, p in ipairs(sec.points) do
-        if p.s >= s and p.s <= s + reach then
-            local k = math.abs(p.curvature)
-            if k > 1e-6 then
-                -- this slow at that point, and braked there in time from here
-                local vk = math.sqrt(self.lateralAcceleration / k)
-                v = math.min(v, math.sqrt(vk * vk + 2 * self.deceleration * (p.s - s)))
-            end
+--- the section's speed profile for vMax (worked out once): squared, at each point the speed it may have there for
+--- every curve from there on, braked in time with `deceleration`:
+--- profile[k] = min(vMax^2, lateralAcceleration / |curvature_k|, profile[k + 1] + 2 deceleration (s_k+1 - s_k))
+function Driver:profileOf(sec, vMax)
+    self.profiles = self.profiles or {}
+    local byV = self.profiles[sec]
+    if byV == nil then
+        byV = {}
+        self.profiles[sec] = byV
+    end
+    local prof = byV[vMax]
+    if prof then
+        return prof
+    end
+    prof = {}
+    local pts = sec.points
+    local nextV2, nextS = math.huge, nil
+    for k = #pts, 1, -1 do
+        local p = pts[k]
+        local v2 = vMax * vMax
+        local c = math.abs(p.curvature)
+        if c > 1e-6 then v2 = math.min(v2, self.lateralAcceleration / c) end
+        if nextS then v2 = math.min(v2, nextV2 + 2 * self.deceleration * (nextS - p.s)) end
+        prof[k] = v2
+        nextV2, nextS = v2, p.s
+    end
+    byV[vMax] = prof
+    return prof
+end
+
+--- the speed it may drive at s on the section: curves ahead braked for in time (the profile), the end of the section
+function Driver:speedAt(sec, s, vMax, hint)
+    local pts = sec.points
+    local prof = self:profileOf(sec, vMax)
+    -- the first point at or after s (from the hint: the segment it is on)
+    local lo, hi = 1, #pts
+    if hint and pts[hint] and pts[hint].s <= s and (pts[hint + 1] == nil or pts[hint + 1].s >= s) then
+        lo, hi = hint, hint
+        if pts[hint].s < s then lo = pts[hint + 1] and hint + 1 or nil end
+    elseif pts[hi].s < s then
+        lo = nil
+    else
+        while hi - lo > 1 do
+            local mid = math.floor((lo + hi) / 2)
+            if pts[mid].s < s then lo = mid else hi = mid end
         end
+        if pts[lo].s < s then lo = hi end
+    end
+    local v = vMax
+    if lo then
+        v = math.min(v, math.sqrt(prof[lo] + 2 * self.deceleration * (pts[lo].s - s)))
     end
     local remaining = math.max(0, sec.length - s - self.endTolerance)
     v = math.min(v, math.sqrt(2 * self.deceleration * remaining))
@@ -141,21 +183,26 @@ function Driver:update(dt, state)
     local backing = sec.reverse
     local withTrailer = backing and trailer ~= nil and self.kind == "rig"
     local ref = withTrailer and trailer or pose
-    local q = Course.project(sec, ref.x, ref.z, self.hint)
-    self.hint = q.index
+    -- (the first time on a section it searches round its start, then only near where it was)
+    local q = Course.project(sec, ref.x, ref.z, self.hint, self.projected and self.projectWindow or nil)
+    self.hint, self.projected = q.index, true
     local speedNow = math.abs(pose.speed or 0)
 
     -- at the end of the section: stand, then the next one
     if q.s >= sec.length - self.endTolerance or self.arrived then
         self.arrived = true
         if speedNow <= self.stoppedSpeed then
-            self.index, self.hint, self.arrived = self.index + 1, 1, false
+            self.index, self.hint, self.arrived, self.projected = self.index + 1, 1, false, false
         end
         return STOP
     end
 
     local vMax = backing and self.reverseSpeed or self.speed
-    local v = self:speedAt(sec, q.s, vMax)
+    local v = self:speedAt(sec, q.s, vMax, q.index)
+    if state.speedCap then
+        -- Traffic's cap (rule A): it drives no faster (the vehicle brakes towards it, at most with its deceleration)
+        v = math.min(v, math.max(0, state.speedCap))
+    end
     local kMax = 1 / self.minTurningRadius
 
     if withTrailer then

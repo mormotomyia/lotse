@@ -160,3 +160,81 @@ function TestLab:testTouchingAnObstacleFailsTheChallenge()
     lu.assertTrue(r.passed, table.concat(r.failures, "; "))
     lu.assertAlmostEquals(r.metrics.minClearance, 4 - 1.5, 0.3)
 end
+
+---------------------------------------------------------------------------------------------------------------------
+-- several vehicles at once (stage 2, features/following.feature): Lab.runMany moves them all in the same time steps,
+-- records each as Lab.run does and checks rule A on its own
+
+TestLabMany = {}
+
+local function twoOnAStraight()
+    return { vehicles = {
+        { name = "A", vehicle = "rig", sections = { { points = { { x = 0, z = 0 }, { x = 0, z = 60 } } } }, speed = 3 },
+        { name = "B", vehicle = "chopper", sections = { { points = { { x = 0, z = -30 }, { x = 0, z = 30 } } } },
+          speed = 4, startDelay = 2 } }, maxTime = 120 }
+end
+
+function TestLabMany:testEveryVehicleIsRecordedAtTheSameMoments()
+    local r = Lab.runMany(twoOnAStraight())
+    lu.assertTrue(r.passed, table.concat(r.failures, "; "))
+    lu.assertTrue(r.finished)
+    lu.assertEquals(#r.vehicles, 2)
+    local a, b = r.vehicles[1], r.vehicles[2]
+    lu.assertEquals(a.name, "A")
+    lu.assertEquals(b.vehicle, "chopper")
+    lu.assertEquals(#a.samples, #b.samples)
+    for i, s in ipairs(a.samples) do
+        lu.assertEquals(s.t, b.samples[i].t)
+    end
+    lu.assertNotNil(a.samples[1].tx, "the trailer")
+    lu.assertNotNil(b.dims.headerWidth)
+    lu.assertNotNil(a.course.sections[1].points)
+    lu.assertNotNil(b.metrics.minGapMargin)
+    lu.assertNotNil(r.metrics.minGapMargin)
+    -- B's samples: gap, the gap rule A asks, who is ahead, its level
+    local s = b.samples[1]
+    lu.assertEquals(s.ahead, 1)
+    lu.assertAlmostEquals(s.requiredGap, 5, 1e-9, "standing")
+    lu.assertAlmostEquals(s.gap, (0 - 13) - (-30 + 4), 0.15)
+    lu.assertNotNil(s.level)
+    lu.assertNil(a.samples[1].gap, "nobody ahead of A")
+    -- B waited for its startDelay
+    for _, q in ipairs(b.samples) do
+        if q.t < 2 then lu.assertEquals(q.speed, 0) end
+    end
+end
+
+function TestLabMany:testTouchingAnotherVehicleFails()
+    local c = twoOnAStraight()
+    c.vehicles[2].sections[1].points = { { x = 0, z = -14 }, { x = 0, z = 40 } }   -- its header in A's trailer
+    local r = Lab.runMany(c, { traffic = false })
+    lu.assertFalse(r.passed)
+    lu.assertStrContains(table.concat(r.failures, "; "), "vehicle B touched A at t=")
+end
+
+function TestLabMany:testTheCommandLineRunsSeveralVehicles()
+    local Json = require("Json")
+    local path = os.tmpname()
+    if package.config:sub(1, 1) == "\\" and path:sub(1, 1) == "\\" then
+        path = (os.getenv("TEMP") or ".") .. path
+    end
+    local f = assert(io.open(path, "wb"))
+    f:write(Json.encode(twoOnAStraight()))
+    f:close()
+    local exe = (os.getenv("LOCALAPPDATA") or "") .. "/Programs/LuaJIT/bin/luajit.exe"
+    local probe = io.open(exe, "rb")
+    if probe then probe:close() else exe = "luajit" end
+    local cmd = '"' .. exe .. '" "' .. LAB .. '/run.lua" "' .. path .. '"'
+    if package.config:sub(1, 1) == "\\" then cmd = '"' .. cmd .. '"' end
+    local pipe = io.popen(cmd)
+    local out = pipe:read("*a")
+    pipe:close()
+    os.remove(path)
+    local r = Json.decode(out)
+    lu.assertNil(r.error, r.error)
+    lu.assertEquals(#r.vehicles, 2)
+    lu.assertTrue(#r.vehicles[2].course.sections[1].points > 10)
+    lu.assertEquals(r.vehicles[2].samples[1].ahead, 1)
+    lu.assertNotNil(r.metrics.minGapMargin)
+    lu.assertNotNil(r.metrics.breaches)
+end

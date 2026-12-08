@@ -221,3 +221,72 @@ function TestDriverRealRigs:testBackingTooTightABendItStaysBelowTheJointsLimit()
         lu.assertTrue(res.art <= limit - 4, string.format("articulation %.1f deg, the limit %d deg", res.art, limit))
     end
 end
+
+---------------------------------------------------------------------------------------------------------------------
+-- features/following.feature: Traffic gives each driver a speed cap (rule A); the driver keeps to it
+
+TestDriverSpeedCap = {}
+
+function TestDriverSpeedCap:testItDrivesNoFasterThanTheCapAndStopsForACapOfZero()
+    local rig = Vehicles.rig({ x = 0, z = 0, yaw = 0 })
+    local c = Course.new({ { points = { { x = 0, z = 0 }, { x = 0, z = 300 } } } })
+    local d = Driver.new(rig, c, { speed = 5 })
+    local t, prev, hardest = 0, 0, 0
+    while t < 40 do
+        local cap = t >= 10 and (t < 20 and 2 or 0) or nil
+        local cmd = d:update(DT, { pose = rig:pose(), trailer = rig:trailerPose(), speedCap = cap })
+        if cap then
+            lu.assertTrue(cmd.speed <= cap + 1e-9, string.format("t=%.2f: %.2f m/s > cap %.2f", t, cmd.speed, cap))
+        end
+        rig:step(DT, cmd)
+        hardest = math.max(hardest, (prev - rig.speed) / DT)
+        prev = rig.speed
+        t = t + DT
+        if t > 9.9 and t < 10 then lu.assertAlmostEquals(rig.speed, 5, 0.05) end
+        if t > 18 and t < 20 then lu.assertAlmostEquals(rig.speed, 2, 0.01) end
+    end
+    lu.assertTrue(rig.speed < 0.01, "a cap of 0 stops it")
+    lu.assertFalse(d:isFinished(), "standing on the way, not at its end")
+    lu.assertTrue(hardest <= rig.deceleration + 1e-6, "never beyond the vehicle's deceleration")
+end
+
+function TestDriverSpeedCap:testWithoutACapNothingChanges()
+    local function drive(cap)
+        local rig = Vehicles.rig({ x = 0, z = 0, yaw = 0 })
+        local c = Course.new({ { points = arc(0, -20, 20, 0, math.rad(180)) } })
+        local d = Driver.new(rig, c, { speed = 4 })
+        for _ = 1, 400 do
+            rig:step(DT, d:update(DT, { pose = rig:pose(), trailer = rig:trailerPose(), speedCap = cap }))
+        end
+        return rig.x, rig.z
+    end
+    local x1, z1 = drive(nil)
+    local x2, z2 = drive(100)
+    lu.assertAlmostEquals(x1, x2, 1e-9)
+    lu.assertAlmostEquals(z1, z2, 1e-9)
+end
+
+function TestDriverSpeedCap:testTheSpeedProfileIsPrecomputedAndAsBefore()
+    -- per frame only constant work (the user, 2026-12-08: 50 vehicles at once): the speed for curves and the end of
+    -- the section comes from a profile worked out once per section; it is the same as looking over every point ahead
+    local rig = Vehicles.rig({ x = 0, z = 0, yaw = 0 })
+    local pts = arc(0, -15, 15, 0, math.rad(150))
+    for i = 1, 40 do table.insert(pts, { x = pts[#pts].x + 1, z = pts[#pts].z }) end
+    local c = Course.new({ { points = pts } })
+    local d = Driver.new(rig, c, { speed = 6, lateralAcceleration = 1.2, deceleration = 1.0 })
+    local sec = c.sections[1]
+    local function reference(s, vMax)
+        local v = vMax
+        for _, p in ipairs(sec.points) do
+            if p.s >= s and math.abs(p.curvature) > 1e-6 then
+                v = math.min(v, math.sqrt(1.2 / math.abs(p.curvature) + 2 * 1.0 * (p.s - s)))
+            end
+        end
+        local remaining = math.max(0, sec.length - s - d.endTolerance)
+        v = math.min(v, math.sqrt(2 * 1.0 * remaining))
+        return math.max(v, remaining > 0.5 and d.creepSpeed or 0)
+    end
+    for s = 0, sec.length, 0.37 do
+        lu.assertAlmostEquals(d:speedAt(sec, s, 6), reference(s, 6), 1e-6)
+    end
+end
