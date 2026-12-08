@@ -159,9 +159,9 @@ const TRACTOR_SIZES = {
   axion960:  { front: 4.28, rear: 1.22, width: 2.8,  hitch: 0.745 },
 };
 const TRAILER_SIZES = {
-  simple:    { axles: [6.0], front: 4.5, rear: 5.5, width: 3 },
-  cargos750: { axles: [6.206, 7.734], length: 10.205, width: 2.75 },
-  cargos760: { axles: [5.805, 7.352, 8.880], length: 11.401, width: 2.75 },
+  simple:    { axles: [6.0], front: 4.5, rear: 5.5, width: 3, bar: 1.5, barWidth: 0.4 },
+  cargos750: { axles: [6.206, 7.734], length: 10.205, width: 2.75, bar: 1.8, barWidth: 0.6 },
+  cargos760: { axles: [5.805, 7.352, 8.880], length: 11.401, width: 2.75, bar: 1.81, barWidth: 0.6 },
 };
 //--- the selected rig: { tractor {front, rear, width, hitch}, trailer {drawbar, front, rear, width} }; the trailer's
 //--- pivot (where its box is measured from) is sum(d^2) / sum(d) behind the hitch, as Vehicles.trailer()
@@ -169,7 +169,9 @@ function rigSizes() {
   const tractor = TRACTOR_SIZES[$('tractor').value] || TRACTOR_SIZES.simple;
   const t = TRAILER_SIZES[$('trailer').value] || TRAILER_SIZES.simple;
   const drawbar = t.axles.reduce((a, d) => a + d * d, 0) / t.axles.reduce((a, d) => a + d, 0);
-  return { tractor, trailer: { drawbar, front: t.front ?? drawbar, rear: t.rear ?? t.length - drawbar, width: t.width } };
+  // the body starts `bar` m behind the hitch; the drawbar (narrow, barWidth) reaches from the hitch to it
+  return { tractor, trailer: { drawbar, front: t.front ?? drawbar - t.bar, rear: t.rear ?? t.length - drawbar,
+                               width: t.width, bar: t.bar, barWidth: t.barWidth } };
 }
 
 function current() { return S.sections[S.sections.length - 1]; }
@@ -576,6 +578,7 @@ function draw() {
       const { tractor: tr, trailer: tl } = rigSizes(), back = tr.hitch + tl.drawbar;
       outlineBox(p.x, p.z, p.yaw, tr.width, tr.front, tr.rear, color);
       outlineBox(p.x - fx * back, p.z - fz * back, p.yaw, tl.width, tl.front, tl.rear, color);
+      outlineBox(p.x - fx * tr.hitch, p.z - fz * tr.hitch, p.yaw, tl.barWidth, 0, tl.bar, color);
     } else {
       outlineBox(p.x, p.z, p.yaw, 3.3, 1.5, 6.5, color);
       outlineBox(p.x + fx * 2.5, p.z + fz * 2.5, p.yaw, 7.5, 1.5, 0, color);
@@ -635,9 +638,15 @@ function draw() {
   const d = r.dims;
   if (r.vehicle === 'rig') {
     const hx = s.x - Math.sin(s.yaw) * d.hitchOffset, hz = s.z - Math.cos(s.yaw) * d.hitchOffset;
-    polyline([{ x: hx, z: hz }, { x: s.tx, z: s.tz }], '#333', 1.5);
+    // the drawbar: from the hitch along the trailer to its body (a part of its own, asked for by the user)
+    box(hx, hz, s.tyaw, d.towbarWidth ?? 0.4, 0, d.towbarLength ?? 1.5, '#7a5d10', '#3d2e08');
     box(s.tx, s.tz, s.tyaw, d.trailerWidth, d.trailerFront, d.trailerRear, '#e2b84a', '#7a5d10');
+
     box(s.x, s.z, s.yaw, d.tractorWidth, d.tractorFront, d.tractorRear, '#2e7d32', '#14451a');
+    // the hitch (seen through the tractor) and the drawbar's front part under it
+    polyline([{ x: hx, z: hz }, { x: hx - Math.sin(s.tyaw) * 1.5, z: hz - Math.cos(s.tyaw) * 1.5 }], '#3d2e08', 2);
+    ctx.fillStyle = '#ffd54a'; ctx.strokeStyle = '#111'; ctx.lineWidth = 1.5 * devicePixelRatio;
+    ctx.beginPath(); ctx.arc(X(hx), Y(hz), Math.max(3, 0.25 * cam.scale) * devicePixelRatio, 0, 7); ctx.fill(); ctx.stroke();
     // the wheels (asked for by the user: which way they point) where they are and as big as they are: the trailer's
     // axles turned by the forced steering, the tractor's rear axle, its front axle steered (defaults: the old rig)
     const t = { x: s.tx, z: s.tz };

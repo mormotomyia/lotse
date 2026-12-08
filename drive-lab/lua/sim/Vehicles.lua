@@ -17,6 +17,7 @@ decided 2026-12-08: general, any wagon only other numbers; features/trailers.fea
             `rate`; reversing it goes to 0 unless `backwards`; below 0.25 km/h it stays. Wheel i turns
             clamp(A x steerScale_i, -rotMax_i, rotMax_i) (WheelPhysics.updateSteeringAngle).
   length    m from the hitch to its rear end (or front / rear round its pivot), width
+  drawbar   { length (m from the hitch to the body's front), width }: a narrow part of its own (the user, 2026-12-08)
 The trailer turns so that its tyres' side slip balances about the hitch (equal tyres, no inertia): moved by the
 hitch u along and v across itself, it turns sum(d_i (v - u tan delta_i)) / sum(d_i^2). One fixed axle: the tractrix.
 Its pivot, the point that does not slip sideways with the axles straight, is sum(d_i^2) / sum(d_i) behind the hitch
@@ -164,6 +165,9 @@ Vehicles.TRAILERS = {
         axles = { { distance = 6.206 }, { distance = 7.734, steerScale = -0.7, rotMax = math.rad(15) } },
         steering = { startSpeed = 0, endSpeed = 90, backwards = false },
         length = 10.205, width = 2.75, track = 2.1, tyreRadius = 0.7038, tyreWidth = 0.71,
+        -- cargos750.i3d: the drawbar's hinge z 2.016 (2.09 m behind the eye), the body's front (unloadingCol)
+        -- z 2.29: 1.8 m behind the hitch; the drawbar's width is not in the files: an A-frame about 0.6 m
+        drawbar = { length = 1.8, width = 0.6 },
     },
     -- Claas Cargos 760 (cargos/cargos760.xml): 3 axles, front steered with the turn (scale 0.2, 20 deg), middle
     -- fixed, rear against it (-0.7, 15 deg); hitch z +5.251, wheels z -0.554, -2.101, -3.629, size 11.5 x 2.75
@@ -173,6 +177,8 @@ Vehicles.TRAILERS = {
                   { distance = 8.880, steerScale = -0.7, rotMax = math.rad(15) } },
         steering = { startSpeed = 0, endSpeed = 90, backwards = false },
         length = 11.401, width = 2.75, track = 2.1, tyreRadius = 0.7038, tyreWidth = 0.71,
+        -- cargos760.i3d: drawbar hinge z 3.162 (2.09 m behind the eye), the body's front z 3.44: 1.81 m behind
+        drawbar = { length = 1.81, width = 0.6 },
     },
 }
 
@@ -188,9 +194,11 @@ function Vehicles.trailer(spec)
     for k, v in pairs(GAME_STEERING) do steering[k] = v end
     for k, v in pairs(t.steering or {}) do steering[k] = v end
     local pivot = sd2 / sd
-    local front = t.front or (t.length and pivot) or pivot
+    local bar = t.drawbar and t.drawbar.length or (t.front and pivot - t.front) or 1.5
+    local front = t.front or (pivot - bar)
     local rear = t.rear or (t.length and t.length - pivot) or 2
     return { axles = axles, steering = steering, pivot = pivot, front = front, rear = rear, width = t.width or 3,
+             towbarLength = bar, towbarWidth = t.drawbar and t.drawbar.width or 0.4,
              track = t.track or 2.4, tyreRadius = t.tyreRadius or 0.6, tyreWidth = t.tyreWidth or 0.5,
              name = type(spec) == "string" and spec or t.name }
 end
@@ -213,6 +221,7 @@ function Vehicles.rig(pose, params)
     self.drawbarLength = t.pivot
     self.trailerFront, self.trailerRear, self.trailerWidth = t.front, t.rear, t.width
     self.trailerTrack, self.trailerTyreRadius, self.trailerTyreWidth = t.track, t.tyreRadius, t.tyreWidth
+    self.towbarLength, self.towbarWidth = t.towbarLength, t.towbarWidth
     self.axleAngle = pose.axleAngle or 0        -- A: the forced steering's angle (before each wheel's scale)
     self.trailerYaw = self.yaw - (pose.articulation or 0)
     local hx, hz = self:hitch()
@@ -314,8 +323,10 @@ function Rig:trailerPose()
 end
 
 function Rig:outline()
+    local hx, hz = self:hitch()
     return { box(self.x, self.z, self.yaw, self.tractorFront, self.tractorRear, self.tractorWidth),
-             box(self.tx, self.tz, self.trailerYaw, self.trailerFront, self.trailerRear, self.trailerWidth) }
+             box(self.tx, self.tz, self.trailerYaw, self.trailerFront, self.trailerRear, self.trailerWidth),
+             box(hx, hz, self.trailerYaw, 0, self.towbarLength, self.towbarWidth) }
 end
 
 ---------------------------------------------------------------------------------------------------------------------

@@ -57,7 +57,7 @@ function TestLab:testEveryMomentShowsTheSweptPathOfItsSteeringHeld()
             lu.assertTrue(#s.preview.forward > 2, "forwards")
             lu.assertTrue(#s.preview.backward > 2, "backwards")
             -- each step: the outline boxes' corners
-            lu.assertEquals(#s.preview.forward[1], 2, "tractor and trailer")
+            lu.assertEquals(#s.preview.forward[1], 3, "tractor, trailer, drawbar")
             lu.assertEquals(#s.preview.forward[1][1], 8, "4 corners x, z")
             lu.assertNotNil(s.preview.backwardJackknifes, "whether the backwards preview ends jackknifing")
         end

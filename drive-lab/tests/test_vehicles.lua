@@ -74,7 +74,7 @@ end
 function TestVehicles:testOutlinesForCollisionsAndTheDrawing()
     local rig = Vehicles.rig({ x = 0, z = 0, yaw = 0 })
     local boxes = rig:outline()
-    lu.assertEquals(#boxes, 2, "tractor and trailer")
+    lu.assertEquals(#boxes, 3, "tractor, trailer and its drawbar")
     local h = Vehicles.chopper({ x = 0, z = 0, yaw = 0 })
     lu.assertEquals(#h:outline(), 2, "body and header")
     lu.assertAlmostEquals(h:outline()[2].width, h.headerWidth, 1e-9)
@@ -183,4 +183,28 @@ function TestVehicles:testTheUsersTractors()
         drive(rig, { curvature = 1, speed = 1 }, 5)
         lu.assertAlmostEquals(rig:curvature(), 1 / e.radius, 1e-6, name .. ": full lock")
     end
+end
+
+function TestVehicles:testTheTrailerHasANarrowDrawbarAndItsBodyBehind()
+    -- asked for by the user (2026-12-08): the drawbar must be drawn; it is narrow, the body starts behind it
+    -- (Cargos 750 i3d: drawbar hinge 2.09 m behind the eye, the body's front 1.8 m behind it)
+    local rig = Vehicles.rig({ x = 0, z = 0, yaw = 0 }, { tractor = "fendt1050", trailer = "cargos750" })
+    local boxes = rig:outline()
+    local body, bar = boxes[2], boxes[3]
+    local hz = rig.z - rig.hitchOffset
+    lu.assertAlmostEquals(body.z + body.front, hz - 1.8, 1e-6, "the body's front 1.8 m behind the hitch")
+    lu.assertAlmostEquals(body.z - body.rear, hz - 10.205, 1e-6, "its rear end")
+    lu.assertAlmostEquals(body.width, 2.75, 1e-9)
+    lu.assertAlmostEquals(bar.z + bar.front, hz, 1e-6, "the drawbar from the hitch")
+    lu.assertAlmostEquals(bar.z - bar.rear, hz - 1.8, 1e-6, "to the body")
+    lu.assertTrue(bar.width < 1, "narrow")
+    -- folded 45 degrees the tractor's corner is beside the drawbar, not inside the trailer's body
+    local folded = Vehicles.rig({ x = 0, z = 0, yaw = 0, articulation = math.rad(45) },
+        { tractor = "fendt1050", trailer = "cargos750" })
+    local b = folded:outline()[2]
+    local fx, fz = math.sin(b.yaw), math.cos(b.yaw)
+    -- the tractor's rear corner on the inside of the fold (left side: +x)
+    local cx, cz = folded.x + folded.tractorWidth / 2, folded.z - folded.tractorRear
+    local along = (cx - b.x) * fx + (cz - b.z) * fz
+    lu.assertTrue(along > b.front, "ahead of the body's front")
 end
