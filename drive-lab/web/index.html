@@ -40,6 +40,10 @@
   #fleet .veh.sel { border-color: var(--ink); background: #f7f5ef; }
   #fleet .veh .what { flex: 1; color: var(--muted); font-size: 12px; }
   #fleet .veh button { padding: 2px 6px; font-size: 12px; }
+  #scenarios .group { margin: 8px 0 2px; font-weight: 600; font-size: 12px; }
+  #scenarios .sc { display: block; width: 100%; text-align: left; margin: 2px 0; padding: 4px 6px; font-size: 12px; }
+  #scenarios .sc.on { outline: 2px solid #1f6fd1; }
+  #scenarioInfo { margin-top: 6px; }
   #vehEdit { border-left: 3px solid var(--line); padding-left: 8px; margin-top: 4px; }
   input[type=color] { width: 34px; height: 24px; padding: 0 2px; border: 1px solid var(--line); border-radius: 4px; }
   #player { flex-wrap: wrap; }
@@ -55,6 +59,11 @@
 <aside>
   <h1>Fahrschule</h1>
   <div class="hint">Kurs zeichnen, fahren lassen, nachmessen.</div>
+
+  <h2>Szenarien</h2>
+  <div class="hint">Ein Klick lädt ein Szenario, fährt es und spielt es ab.</div>
+  <div id="scenarios"></div>
+  <div id="scenarioInfo" class="hint"></div>
 
   <h2>Fahrzeuge</h2>
   <div id="fleet"></div>
@@ -1143,6 +1152,62 @@ function tick(ts) {
 async function listSaved() {
   const names = await fetch('/challenges').then(r => r.json()).catch(() => []);
   $('saved').innerHTML = names.map(n => `<option>${n}</option>`).join('');
+  renderScenarios(names);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// the scenarios to watch (asked for by the user 2026-12-08: "du machst mir Sachen", one click, no building): the saved
+// challenges by lesson, each a button that loads it, drives it and plays it
+const LESSONS = [
+  { prefix: 's1-', title: 'Lektion 1 – Fahren (vorwärts, rückwärts, Hindernisse)' },
+  { prefix: 'l2-', title: 'Lektion 2 – Hintereinander fahren (Regel A: Abstand)' },
+];
+const SCENE_WORDS = { 'waves': 'Wellen', 'tight-waves': 'Enge Wellen', 'wavy-lane': 'Wellengasse',
+  'waves-backwards': 'Wellen rückwärts', 'slalom': 'Slalom', 'reverse-park': 'Rückwärts einparken' };
+const RIG_WORDS = { 'rig': 'einfaches Gespann', 'chopper': 'Häcksler', 'fendt1050-cargos750': 'Fendt 1050 + Cargos 750',
+  'fendt1050-cargos760': 'Fendt 1050 + Cargos 760', 'axion960-cargos760': 'Axion 960 + Cargos 760' };
+//--- a readable title from a file name like s1-3-tight-waves-fendt1050-cargos750 or l2-1-aufholen
+function sceneTitle(name) {
+  const m = name.match(/^[a-z]\d+-(\d+[a-z]?)-(.*)$/);
+  if (!m) return name;
+  let rest = m[2], rig = '';
+  for (const k of Object.keys(RIG_WORDS)) if (rest.endsWith('-' + k)) { rig = RIG_WORDS[k]; rest = rest.slice(0, -k.length - 1); break; }
+  const what = SCENE_WORDS[rest] || rest.replace(/-/g, ' ').replace(/^./, c => c.toUpperCase());
+  return `${m[1]}. ${what}` + (rig ? ` · ${rig}` : '');
+}
+function renderScenarios(names) {
+  let h = '';
+  const used = new Set();
+  LESSONS.forEach(L => {
+    const mine = names.filter(n => n.startsWith(L.prefix));
+    if (!mine.length) return;
+    h += `<div class="group">${esc(L.title)}</div>`;
+    mine.forEach(n => { used.add(n); h += `<button class="sc" data-n="${esc(n)}">${esc(sceneTitle(n))}</button>`; });
+  });
+  const own = names.filter(n => !used.has(n));
+  if (own.length) {
+    h += '<div class="group">Eigene</div>';
+    own.forEach(n => { h += `<button class="sc" data-n="${esc(n)}">${esc(n)}</button>`; });
+  }
+  $('scenarios').innerHTML = h;
+  $('scenarios').querySelectorAll('.sc').forEach(b => b.onclick = () => openScenario(b.dataset.n));
+}
+async function openScenario(name) {
+  $('scenarios').querySelectorAll('.sc').forEach(b => b.classList.toggle('on', b.dataset.n === name));
+  $('scenarioInfo').textContent = 'lädt und fährt …';
+  const c = await fetch('/challenges/' + name).then(r => r.json());
+  setChallenge(c);
+  $('name').value = name; $('saved').value = name;
+  $('description').textContent = c.description || '';
+  // a planned challenge: plan it again (as the tests do), then drive
+  const v = F.list[F.sel];
+  if (F.list.length === 1 && v.planned && v.start && v.goal) await $('plan').onclick();
+  await $('run').onclick();
+  const ok = S.run && !S.run.error;
+  $('scenarioInfo').innerHTML = `<b>${esc(sceneTitle(name))}</b><br>${esc(c.description || '')}` +
+    (ok ? `<br><span class="${S.run.passed ? 'ok' : 'bad'}">${S.run.passed ? 'bestanden' : 'nicht bestanden'}</span>` +
+          ' – Einzelheiten unter „Fahren“.' : '');
+  if (ok && !S.playing) $('play').click();
 }
 $('save').onclick = async () => {
   const name = $('name').value.trim();
