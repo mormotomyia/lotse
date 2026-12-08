@@ -1,0 +1,142 @@
+--[[
+Driver: drives a course as exactly as the vehicle allows (decided by the user 2026-12-08: "you must be able to drive
+it perfectly"). Forwards the vehicle's reference point (tractor: the middle of its rear axle; chopper: the middle of
+its front axle) follows the course; backwards with a trailer the trailer's axle follows the course, steered by the
+articulation as a driver does it. At a cusp it stops and changes direction. Closed loop with the lab's vehicles.
+]]
+local lu = require("luaunit")
+local Vehicles = require("sim.Vehicles")
+local Course = require("drive.Course")
+local Driver = require("drive.Driver")
+
+local DT = 0.05
+
+--- drives the course; per section the worst distance of the point that should be on it, the worst articulation
+local function run(vehicle, course, seconds, opts)
+    local d = Driver.new(vehicle, course, opts)
+    local worst, worstArt, maxSpeed, t = {}, 0, 0, 0
+    while t < (seconds or 300) and not d:isFinished() do
+        local state = { pose = vehicle:pose(), trailer = vehicle.trailerPose and vehicle:trailerPose() or nil }
+        local cmd = d:update(DT, state)
+        vehicle:step(DT, cmd)
+        t = t + DT
+        local i = d:sectionIndex()
+        local sec = course.sections[i]
+        if sec then
+            local p = (sec.reverse and vehicle.trailerPose) and vehicle:trailerPose() or vehicle:pose()
+            local q = Course.project(sec, p.x, p.z)
+            -- only once it is on its way along the section (not the very start of a cusp, not before its start)
+            if q.s > 1 and q.s < sec.length - 0.5 then
+                worst[i] = math.max(worst[i] or 0, math.abs(q.lateral))
+            end
+        end
+        if vehicle.articulation then worstArt = math.max(worstArt, math.abs(vehicle:articulation())) end
+        maxSpeed = math.max(maxSpeed, math.abs(vehicle.speed))
+    end
+    return { finished = d:isFinished(), worst = worst, art = math.deg(worstArt), time = t, maxSpeed = maxSpeed }
+end
+
+local function arc(cx, cz, r, a0, a1, step)
+    local pts = {}
+    local n = math.ceil(math.abs(a1 - a0) / math.rad(step or 2))
+    for k = 0, n do
+        local a = a0 + (a1 - a0) * k / n
+        table.insert(pts, { x = cx + r * math.sin(a), z = cz + r * math.cos(a) })
+    end
+    return pts
+end
+
+TestDriver = {}
+
+function TestDriver:testStraightOnTheLine()
+    local rig = Vehicles.rig({ x = 0, z = 0, yaw = 0 })
+    local c = Course.new({ { points = { { x = 0, z = 0 }, { x = 0, z = 60 } } } })
+    local r = run(rig, c)
+    lu.assertTrue(r.finished)
+    lu.assertTrue(r.worst[1] <= 0.05, string.format("%.2f m", r.worst[1]))
+    lu.assertAlmostEquals(rig.z, 60, 0.3, "stops at the end")
+end
+
+function TestDriver:testStartingBesideTheCourseItGetsOntoItWithoutOvershooting()
+    local rig = Vehicles.rig({ x = 1.5, z = 0, yaw = 0 })
+    local c = Course.new({ { points = { { x = 0, z = 0 }, { x = 0, z = 80 } } } })
+    local d = Driver.new(rig, c)
+    local crossed, overshoot = false, 0
+    for _ = 1, 30 / DT do
+        rig:step(DT, d:update(DT, { pose = rig:pose(), trailer = rig:trailerPose() }))
+        if rig.x < 0 then crossed = true; overshoot = math.max(overshoot, -rig.x) end
+    end
+    lu.assertTrue(math.abs(rig.x) < 0.1, string.format("on the course after 30 s: %.2f m", rig.x))
+    lu.assertTrue(overshoot < 0.3, string.format("overshoot %.2f m", overshoot))
+end
+
+function TestDriver:testRoundACircleItStaysOnTheCourse()
+    local rig = Vehicles.rig({ x = 0, z = 0, yaw = math.rad(90) })
+    -- a left turn of radius 20 from facing +x: centre at (0, -20)... facing +x the left is -z
+    local c = Course.new({ { points = arc(0, -20, 20, 0, math.rad(180)) } })
+    lu.assertAlmostEquals(c.sections[1].points[1].yaw, math.rad(90), 0.05)
+    local r = run(rig, c)
+    lu.assertTrue(r.finished)
+    lu.assertTrue(r.worst[1] <= 0.15, string.format("%.2f m off the circle", r.worst[1]))
+end
+
+function TestDriver:testAnSCurve()
+    local pts = arc(15, 0, 15, math.rad(-90), math.rad(0))         -- from (0, 0) facing +z, right turn
+    for _, p in ipairs(arc(15, 30, 15, math.rad(180), math.rad(90))) do table.insert(pts, p) end   -- then left
+    local rig = Vehicles.rig({ x = 0, z = 0, yaw = 0 })
+    local c = Course.new({ { points = pts } })
+    local r = run(rig, c)
+    lu.assertTrue(r.finished)
+    lu.assertTrue(r.worst[1] <= 0.3, string.format("%.2f m", r.worst[1]))
+end
+
+function TestDriver:testBackingUpStraightTheTrailerStaysOnTheLine()
+    local rig = Vehicles.rig({ x = 0, z = 7.5, yaw = 0 })          -- the trailer's axle at (0, 0)
+    local c = Course.new({ { reverse = true, points = { { x = 0, z = 0 }, { x = 0, z = -30 } } } })
+    local r = run(rig, c)
+    lu.assertTrue(r.finished)
+    lu.assertTrue(r.worst[1] <= 0.2, string.format("trailer %.2f m off", r.worst[1]))
+    lu.assertTrue(r.art <= 15, string.format("articulation %.0f deg", r.art))
+    lu.assertAlmostEquals(rig:trailerPose().z, -30, 0.5)
+    lu.assertTrue(r.maxSpeed <= 10 / 3.6 + 1e-6, "backing up at most 10 km/h")
+end
+
+function TestDriver:testBackingUpRoundABendTheTrailerFollowsIt()
+    -- the trailer backs from (0, 0) travelling -z round a right bend of radius 15 (in its direction of travel)
+    local rig = Vehicles.rig({ x = 0, z = 7.5, yaw = 0 })
+    local pts = arc(-15, 0, 15, math.rad(90), math.rad(180))         -- from (0, 0) going -z, bending to -x
+    table.insert(pts, { x = -25, z = -15 })
+    local c = Course.new({ { reverse = true, points = pts } })
+    local r = run(rig, c)
+    lu.assertTrue(r.finished)
+    lu.assertFalse(rig:isJackknifed())
+    lu.assertTrue(r.worst[1] <= 0.5, string.format("trailer %.2f m off the bend", r.worst[1]))
+end
+
+function TestDriver:testForwardsThenBackAtACusp()
+    local rig = Vehicles.rig({ x = 0, z = 0, yaw = 0 })
+    local c = Course.new({
+        { points = { { x = 0, z = 0 }, { x = 0, z = 30 } } },
+        { reverse = true, points = { { x = 0, z = 30 - 7.5 }, { x = 0, z = 5 } } },   -- the trailer backs
+    })
+    local r = run(rig, c)
+    lu.assertTrue(r.finished)
+    lu.assertTrue(r.worst[1] <= 0.1 and r.worst[2] <= 0.2,
+            string.format("%.2f / %.2f m", r.worst[1] or -1, r.worst[2] or -1))
+    lu.assertAlmostEquals(rig:trailerPose().z, 5, 0.5)
+end
+
+function TestDriver:testTheChopperFollowsACircleWithItsFrontAxle()
+    local h = Vehicles.chopper({ x = 0, z = 0, yaw = math.rad(90) })
+    local c = Course.new({ { points = arc(0, -25, 25, 0, math.rad(180)) } })
+    local r = run(h, c)
+    lu.assertTrue(r.finished)
+    lu.assertTrue(r.worst[1] <= 0.15, string.format("%.2f m", r.worst[1]))
+end
+
+function TestDriver:testItSlowsDownForCurvesAndForTheEnd()
+    local rig = Vehicles.rig({ x = 0, z = 0, yaw = math.rad(90) })
+    local c = Course.new({ { points = arc(0, -10, 10, 0, math.rad(180)) } })
+    local r = run(rig, c, 300, { speed = 8, lateralAcceleration = 1.0 })
+    lu.assertTrue(r.maxSpeed <= math.sqrt(1.0 * 10) + 0.3, string.format("%.1f m/s on a 10 m circle", r.maxSpeed))
+end
