@@ -49,6 +49,23 @@
   <div class="row"><label>vorwärts</label><input id="speed" type="number" step="0.5" value="3"><label>m/s</label></div>
   <div class="row"><label>rückwärts</label><input id="reverseSpeed" type="number" step="0.1" value="1.5"><label>m/s</label></div>
 
+  <h2>Werkzeug</h2>
+  <div class="row">
+    <button class="tool on" data-tool="course">Kurs (K)</button>
+    <button class="tool" data-tool="obstacle">Hindernis (H)</button>
+  </div>
+  <div class="row">
+    <button class="tool" data-tool="start">Start (S)</button>
+    <button class="tool" data-tool="goal">Ziel (Z)</button>
+    <button class="tool" data-tool="waypoint">Zwischenpunkt (W)</button>
+  </div>
+  <div class="hint" id="toolHint"></div>
+
+  <h2>Weg planen</h2>
+  <div class="row"><label>Abstand zu Hindernissen</label><input id="gap" type="number" step="0.1" value="1"><label>m</label></div>
+  <div class="row"><button id="plan">Weg planen (P)</button><button id="clearPlan">Plan verwerfen</button></div>
+  <div id="planInfo" class="hint"></div>
+
   <h2>Kurs</h2>
   <div class="row">
     <button id="modeFwd" class="on">Vorwärts zeichnen</button>
@@ -97,7 +114,9 @@
 <script>
 // ---------------------------------------------------------------------------------------------------------------
 // state: the drawn sections (world m: x right, z up), the last run
-const S = { sections: [{ reverse: false, anchors: [] }], mode: false, run: null, idx: 0, playing: false, sel: null };
+const S = { sections: [{ reverse: false, anchors: [] }], mode: false, run: null, idx: 0, playing: false, sel: null,
+            tool: 'course', obstacles: [], poly: null, start: null, goal: null, waypoints: [], planned: null,
+            selObs: null, selWp: null };
 const cam = { x: 0, z: 0, scale: 6 };      // world point at the canvas centre, pixels per m
 const view = document.getElementById('view'), ctx = view.getContext('2d');
 const $ = id => document.getElementById(id);
@@ -178,7 +197,11 @@ function undo() {
   S.sel = null; draw();
 }
 $('undo').onclick = undo;
-$('clear').onclick = () => { S.sections = [{ reverse: S.mode, anchors: [] }]; S.sel = null; S.run = null; $('result').innerHTML = ''; $('player').style.display = 'none'; draw(); };
+$('clear').onclick = () => {
+  S.sections = [{ reverse: S.mode, anchors: [] }]; S.sel = null; S.run = null; S.planned = null;
+  S.obstacles = []; S.poly = null; S.start = null; S.goal = null; S.waypoints = []; S.selObs = null; S.selWp = null;
+  $('result').innerHTML = ''; $('planInfo').textContent = ''; $('player').style.display = 'none'; draw();
+};
 
 //--- what is under the mouse: a handle of the selected anchor, an anchor, or nothing
 function hit(px, py) {
@@ -203,6 +226,8 @@ view.addEventListener('mousedown', e => {
   const r = view.getBoundingClientRect();
   const px = e.clientX - r.left, py = e.clientY - r.top, w = toWorld(px, py);
   if (e.button !== 0) { drag = { kind: 'pan', x: e.clientX, z: e.clientY, cx: cam.x, cz: cam.z }; return; }
+  if (S.tool !== 'course') { toolDown(w, px, py); draw(); return; }
+  dropPlan();
   const h = hit(px, py);
   if (h) {
     S.sel = { section: h.section, index: h.index, anchor: h.anchor };
@@ -223,6 +248,12 @@ window.addEventListener('mousemove', e => {
   }
   const r = view.getBoundingClientRect();
   const w = toWorld(e.clientX - r.left, e.clientY - r.top);
+  if (drag.kind === 'pose') {
+    const p = S[drag.which], dx = w.x - p.x, dz = w.z - p.z;
+    if (Math.hypot(dx, dz) > 1) p.yaw = Math.round(Math.atan2(dx, dz) / (Math.PI / 72)) * (Math.PI / 72);
+    draw(); return;
+  }
+  if (drag.kind === 'wp') { drag.wp.x = rnd(w.x); drag.wp.z = rnd(w.z); draw(); return; }
   const a = drag.anchor;
   if (drag.kind === 'anchor') {
     const dx = w.x - drag.last.x, dz = w.z - drag.last.z;
@@ -242,21 +273,109 @@ window.addEventListener('mouseup', () => {
   }
   drag = null; draw();
 });
+//--- obstacles (free polygons), start and goal (position, dragged: heading), waypoints
+const TOOL_HINT = {
+  course: 'Kurs zeichnen (siehe unten).',
+  obstacle: 'Klicks setzen die Ecken eines Hindernisses; Klick auf die erste Ecke oder Enter schließt es. Esc bricht ab. Klick in ein Hindernis wählt es, Entf löscht es.',
+  start: 'Klicken: wo das Fahrzeug steht; dabei ziehen: wohin es schaut.',
+  goal: 'Klicken: wo es hin soll; dabei ziehen: wohin es dort schauen soll.',
+  waypoint: 'Klick setzt einen Zwischenpunkt (der Reihe nach), ziehen verschiebt ihn, Entf löscht den gewählten.',
+};
+function setTool(t) {
+  if (S.poly && t !== 'obstacle') closePoly();
+  S.tool = t;
+  document.querySelectorAll('.tool').forEach(b => b.classList.toggle('on', b.dataset.tool === t));
+  $('toolHint').textContent = TOOL_HINT[t]; draw();
+}
+document.querySelectorAll('.tool').forEach(b => b.onclick = () => setTool(b.dataset.tool));
+function insidePoly(x, z, poly) {
+  let c = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const a = poly[i], b = poly[j];
+    if ((a.z > z) !== (b.z > z) && x < (b.x - a.x) * (z - a.z) / (b.z - a.z) + a.x) c = !c;
+  }
+  return c;
+}
+function closePoly() {
+  if (S.poly && S.poly.length >= 3) { S.obstacles.push(S.poly); dropPlan(); }
+  S.poly = null; draw();
+}
+function toolDown(w, px, py) {
+  const p = { x: rnd(w.x), z: rnd(w.z) };
+  const near = (q) => Math.hypot(X(q.x) - px * devicePixelRatio, Y(q.z) - py * devicePixelRatio) <= 8 * devicePixelRatio;
+  if (S.tool === 'obstacle') {
+    if (S.poly && S.poly.length >= 3 && near(S.poly[0])) { closePoly(); return; }
+    if (!S.poly) {
+      const i = S.obstacles.findIndex(o => insidePoly(w.x, w.z, o));
+      if (i >= 0) { S.selObs = i; return; }
+      S.selObs = null; S.poly = [p]; return;
+    }
+    S.poly.push(p); return;
+  }
+  if (S.tool === 'start' || S.tool === 'goal') {
+    const old = S[S.tool];
+    S[S.tool] = { x: p.x, z: p.z, yaw: old ? old.yaw : 0 };
+    dropPlan();
+    drag = { kind: 'pose', which: S.tool }; return;
+  }
+  if (S.tool === 'waypoint') {
+    const i = S.waypoints.findIndex(near);
+    if (i >= 0) { S.selWp = i; drag = { kind: 'wp', wp: S.waypoints[i] }; dropPlan(); return; }
+    S.waypoints.push(p); S.selWp = S.waypoints.length - 1; drag = { kind: 'wp', wp: p }; dropPlan();
+  }
+}
 window.addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
   const k = e.key.toLowerCase();
-  if (k === 'r') setMode(true);
-  else if (k === 'f') setMode(false);
-  else if (e.key === 'Backspace') { e.preventDefault(); undo(); }
-  else if (e.key === 'Delete' && S.sel) {
-    const sec = S.sections[S.sel.section];
-    sec.anchors.splice(S.sel.index, 1);
-    if (sec.anchors.length === 0 && S.sections.length > 1) S.sections.splice(S.sel.section, 1);
-    S.sel = null; draw();
+  if (k === 'k') setTool('course');
+  else if (k === 'h') setTool('obstacle');
+  else if (k === 's') setTool('start');
+  else if (k === 'z') setTool('goal');
+  else if (k === 'w') setTool('waypoint');
+  else if (k === 'p') $('plan').click();
+  else if (k === 'r') { setTool('course'); setMode(true); }
+  else if (k === 'f') { setTool('course'); setMode(false); }
+  else if (e.key === 'Backspace') {
+    e.preventDefault();
+    if (S.tool === 'obstacle' && S.poly) { S.poly.pop(); if (S.poly.length === 0) S.poly = null; draw(); }
+    else if (S.tool === 'waypoint' && S.waypoints.length) { S.waypoints.pop(); dropPlan(); draw(); }
+    else if (S.tool === 'course') undo();
   }
-  else if (e.key === 'Escape') { S.sel = null; draw(); }
-  else if (e.key === 'Enter') { $('run').click(); }
+  else if (e.key === 'Delete') {
+    if (S.tool === 'obstacle' && S.selObs !== null) { S.obstacles.splice(S.selObs, 1); S.selObs = null; dropPlan(); }
+    else if (S.tool === 'waypoint' && S.selWp !== null) { S.waypoints.splice(S.selWp, 1); S.selWp = null; dropPlan(); }
+    else if (S.sel) {
+      const sec = S.sections[S.sel.section];
+      sec.anchors.splice(S.sel.index, 1);
+      if (sec.anchors.length === 0 && S.sections.length > 1) S.sections.splice(S.sel.section, 1);
+      S.sel = null;
+    }
+    draw();
+  }
+  else if (e.key === 'Escape') { S.sel = null; S.poly = null; S.selObs = null; S.selWp = null; draw(); }
+  else if (e.key === 'Enter') { if (S.tool === 'obstacle' && S.poly) closePoly(); else $('run').click(); }
 });
+
+//--- the planner (decided by the user: automatic, through the waypoints in their order)
+$('plan').onclick = async () => {
+  if (!S.start || !S.goal) { $('planInfo').innerHTML = '<span class="fail">Erst Start (S) und Ziel (Z) setzen.</span>'; return; }
+  $('planInfo').textContent = 'plant …';
+  const task = { vehicle: $('vehicle').value, start: S.start, goal: S.goal, waypoints: S.waypoints,
+                 obstacles: S.obstacles, gap: num('gap') ?? 1 };
+  const res = await fetch('/plan', { method: 'POST', body: JSON.stringify(task) }).then(r => r.json());
+  if (res.error || !res.sections) {
+    S.planned = null;
+    $('planInfo').innerHTML = '<span class="fail">' + (res.error || ('Kein Weg: ' + res.reason)) + '</span>';
+  } else {
+    S.planned = res.sections; S.run = null; $('player').style.display = 'none';
+    const rev = res.sections.filter(s => s.reverse).length;
+    $('planInfo').textContent = `Weg ${res.length.toFixed(0)} m, ${res.sections.length} Abschnitt(e)` +
+      (rev ? `, davon ${rev} rückwärts` : '') + ` · gerechnet in ${res.seconds.toFixed(1)} s (${res.expansions} Schritte)`;
+  }
+  draw();
+};
+function dropPlan() { if (S.planned) { S.planned = null; $('planInfo').textContent = ''; } }
+$('clearPlan').onclick = () => { S.planned = null; $('planInfo').textContent = ''; draw(); };
 view.addEventListener('wheel', e => {
   e.preventDefault();
   const r = view.getBoundingClientRect();
@@ -274,10 +393,17 @@ function challenge() {
   const put = (k, id) => { const v = num(id); if (v !== undefined) limits[k] = v; };
   put('lateral', 'limLateral'); put('trailerLateral', 'limTrailer'); put('articulation', 'limArt');
   put('endPosition', 'limEnd'); put('endHeading', 'limEndHeading'); put('maxTime', 'limTime');
-  // anchors (with handles) to draw it again, points (the curves sampled) for the driving logic
-  return { vehicle: $('vehicle').value, speed: num('speed'), reverseSpeed: num('reverseSpeed'), roundCorners: num('round'),
-           sections: S.sections.filter(s => s.anchors.length >= 2)
-                               .map(s => ({ reverse: s.reverse, anchors: s.anchors, points: sample(s) })), limits };
+  // anchors (with handles) to draw it again, points (the curves sampled) for the driving logic; a planned way is
+  // driven instead of the drawn course, from the start pose
+  const drawn = S.sections.filter(s => s.anchors.length >= 2)
+                          .map(s => ({ reverse: s.reverse, anchors: s.anchors, points: sample(s) }));
+  const c = { vehicle: $('vehicle').value, speed: num('speed'), reverseSpeed: num('reverseSpeed'), roundCorners: num('round'),
+              drawn, sections: S.planned || drawn, limits, obstacles: S.obstacles, waypoints: S.waypoints,
+              gap: num('gap') ?? 1, planned: S.planned };
+  if (S.start) c.startPose = S.start;
+  if (S.goal) c.goal = S.goal;
+  if (S.planned && S.start) c.start = S.start;
+  return c;
 }
 function setChallenge(c) {
   $('vehicle').value = c.vehicle || 'rig';
@@ -287,17 +413,23 @@ function setChallenge(c) {
   const L = c.limits || {};
   $('limLateral').value = L.lateral ?? ''; $('limTrailer').value = L.trailerLateral ?? ''; $('limArt').value = L.articulation ?? '';
   $('limEnd').value = L.endPosition ?? ''; $('limEndHeading').value = L.endHeading ?? ''; $('limTime').value = L.maxTime ?? '';
-  S.sections = (c.sections || []).map(s => ({ reverse: !!s.reverse,
+  S.sections = (c.drawn || c.sections || []).filter(s => s.anchors || !c.planned).map(s => ({ reverse: !!s.reverse,
     anchors: s.anchors ? s.anchors.map(a => ({ ...a })) : s.points.map(p => anchor(p.x, p.z)) }));
   if (S.sections.length === 0) S.sections = [{ reverse: false, anchors: [] }];
   S.sel = null;
+  S.obstacles = (c.obstacles || []).map(o => o.map(p => ({ x: p.x, z: p.z })));
+  S.start = c.startPose || c.start || null; S.goal = c.goal || null;
+  S.waypoints = (c.waypoints || []).map(p => ({ x: p.x, z: p.z }));
+  S.planned = c.planned || null;
+  if (c.gap !== undefined) $('gap').value = c.gap;
+  S.poly = null; S.selObs = null; S.selWp = null; $('planInfo').textContent = '';
   S.mode = current().reverse; updateModeButtons();
   S.run = null; $('player').style.display = 'none'; $('result').innerHTML = ''; fit(); draw();
 }
 
 $('run').onclick = async () => {
   const c = challenge();
-  if (c.sections.length === 0) { $('result').innerHTML = '<span class="fail">Erst einen Kurs zeichnen (mindestens 2 Punkte).</span>'; return; }
+  if (c.sections.length === 0) { $('result').innerHTML = '<span class="fail">Erst einen Kurs zeichnen oder einen Weg planen.</span>'; return; }
   $('result').textContent = 'fährt …';
   const res = await fetch('/run', { method: 'POST', body: JSON.stringify(c) }).then(r => r.json());
   if (res.error) { $('result').innerHTML = '<span class="fail">Fehler: ' + res.error + '</span>'; return; }
@@ -333,6 +465,10 @@ function box(x, z, yaw, w, front, rear, fill, stroke) {
   if (stroke) { ctx.lineWidth = 1.5 / k; ctx.strokeStyle = stroke; ctx.strokeRect(-w / 2, -front, w, front + rear); }
   ctx.restore();
 }
+function outlineBox(x, z, yaw, w, front, rear, color) {
+  ctx.save(); ctx.translate(X(x), Y(z)); ctx.rotate(yaw); const k = cam.scale * devicePixelRatio; ctx.scale(k, k);
+  ctx.lineWidth = 2 / k; ctx.strokeStyle = color; ctx.strokeRect(-w / 2, -front, w, front + rear); ctx.restore();
+}
 function polyline(pts, color, width, dash) {
   if (pts.length < 2) return;
   ctx.beginPath(); ctx.moveTo(X(pts[0].x), Y(pts[0].z));
@@ -359,6 +495,41 @@ function draw() {
   if (!view.width) return;
   ctx.clearRect(0, 0, view.width, view.height);
   grid();
+  // obstacles, the one being drawn
+  S.obstacles.forEach((o, i) => {
+    ctx.beginPath(); o.forEach((p, k) => k ? ctx.lineTo(X(p.x), Y(p.z)) : ctx.moveTo(X(p.x), Y(p.z))); ctx.closePath();
+    ctx.fillStyle = i === S.selObs ? '#b5654f99' : '#8d8a80aa'; ctx.fill();
+    ctx.strokeStyle = '#5b584f'; ctx.lineWidth = 1.5 * devicePixelRatio; ctx.stroke();
+  });
+  if (S.poly) {
+    polyline(S.poly, '#5b584f', 1.5, [5, 4]);
+    S.poly.forEach((p, k) => { ctx.fillStyle = '#5b584f'; ctx.beginPath(); ctx.arc(X(p.x), Y(p.z), (k ? 3 : 5) * devicePixelRatio, 0, 7); ctx.fill(); });
+  }
+  // start and goal: the vehicle's outline there, an arrow where it faces
+  const pose = (p, color, dash) => {
+    if (!p) return;
+    const fx = Math.sin(p.yaw), fz = Math.cos(p.yaw);
+    ctx.setLineDash(dash || []);
+    if ($('vehicle').value === 'rig') {
+      outlineBox(p.x, p.z, p.yaw, 3, 4, 2, color);
+      outlineBox(p.x - fx * 7.5, p.z - fz * 7.5, p.yaw, 3, 4.5, 5.5, color);
+    } else {
+      outlineBox(p.x, p.z, p.yaw, 3.3, 1.5, 6.5, color);
+      outlineBox(p.x + fx * 2.5, p.z + fz * 2.5, p.yaw, 7.5, 1.5, 0, color);
+    }
+    ctx.setLineDash([]);
+    polyline([{ x: p.x, z: p.z }, { x: p.x + fx * 8, z: p.z + fz * 8 }], color, 2.5);
+  };
+  pose(S.start, '#1e8a4c'); pose(S.goal, '#c0392b', [5, 4]);
+  S.waypoints.forEach((p, i) => {
+    ctx.fillStyle = i === S.selWp ? '#fff' : '#6a3d9a'; ctx.strokeStyle = '#6a3d9a'; ctx.lineWidth = 2 * devicePixelRatio;
+    ctx.beginPath(); ctx.arc(X(p.x), Y(p.z), 7 * devicePixelRatio, 0, 7); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = i === S.selWp ? '#6a3d9a' : '#fff'; ctx.font = `bold ${10 * devicePixelRatio}px system-ui`;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(String(i + 1), X(p.x), Y(p.z));
+    ctx.textAlign = 'start'; ctx.textBaseline = 'alphabetic';
+  });
+  // the planned way
+  if (S.planned && !S.run) S.planned.forEach(s => polyline(s.points, s.reverse ? '#d1661f' : '#1f6fd1', 3));
   // the drawn course: its curves, its anchors, the selected anchor's handles
   S.sections.forEach((s, si) => {
     const col = s.reverse ? '#d1661f' : '#1f6fd1';
@@ -409,7 +580,8 @@ function draw() {
     + ` · ${(Math.abs(s.speed) * 3.6).toFixed(1)} km/h${s.speed < -0.05 ? ' rückwärts' : ''}`;
 }
 function fit() {
-  const pts = S.sections.flatMap(s => s.anchors);
+  const pts = S.sections.flatMap(s => s.anchors).concat(S.obstacles.flat(), S.waypoints,
+    S.start ? [S.start] : [], S.goal ? [S.goal] : []);
   if (pts.length === 0) return;
   const xs = pts.map(p => p.x), zs = pts.map(p => p.z);
   cam.x = (Math.min(...xs) + Math.max(...xs)) / 2; cam.z = (Math.min(...zs) + Math.max(...zs)) / 2;
@@ -458,7 +630,7 @@ $('load').onclick = async () => {
 $('vehicle').onchange = draw;
 
 window.addEventListener('resize', resize);
-resize(); listSaved();
+resize(); listSaved(); setTool('course');
 </script>
 </body>
 </html>

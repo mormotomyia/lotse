@@ -36,14 +36,14 @@ function Resolve-WebFile([string]$web, [string]$path) {
     return $null
 }
 
-# runs one challenge (JSON text) with LuaJIT, the run as JSON text
-function Invoke-LabRun([string]$lua, [string]$lab, [string]$challenge) {
+# runs one challenge (JSON text) with LuaJIT (run.lua, or the script given, e.g. plan.lua), its answer as JSON text
+function Invoke-LabRun([string]$lua, [string]$lab, [string]$challenge, [string]$script = 'run.lua') {
     $tmp = [System.IO.Path]::GetTempFileName()
     try {
         [System.IO.File]::WriteAllText($tmp, $challenge, (New-Object System.Text.UTF8Encoding($false)))
         $psi = New-Object System.Diagnostics.ProcessStartInfo
         $psi.FileName = $lua
-        $psi.Arguments = '"' + (Join-Path $lab 'run.lua') + '" "' + $tmp + '"'
+        $psi.Arguments = '"' + (Join-Path $lab $script) + '" "' + $tmp + '"'
         $psi.UseShellExecute = $false
         $psi.RedirectStandardOutput = $true
         $psi.RedirectStandardError = $true

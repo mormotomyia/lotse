@@ -48,3 +48,24 @@ function TestCli:testBrokenInputComesBackAsAnError()
     local r = Json.decode(runCli('{"vehicle": '))
     lu.assertNotNil(r.error)
 end
+
+function TestCli:testPlanningComesBackAsJson()
+    local saved = runCli
+    local out = (function()
+        local path = os.tmpname()
+        if package.config:sub(1, 1) == "\\" and path:sub(1, 1) == "\\" then path = (os.getenv("TEMP") or ".") .. path end
+        local f = assert(io.open(path, "wb"))
+        f:write('{"vehicle":"rig","start":{"x":0,"z":0,"yaw":0},"goal":{"x":0,"z":40,"yaw":0},"obstacles":[]}')
+        f:close()
+        local cmd = '"' .. luajit() .. '" "' .. LAB .. '/plan.lua" "' .. path .. '"'
+        if package.config:sub(1, 1) == "\\" then cmd = '"' .. cmd .. '"' end
+        local pipe = io.popen(cmd)
+        local o = pipe:read("*a")
+        pipe:close()
+        os.remove(path)
+        return o
+    end)()
+    local r = Json.decode(out)
+    lu.assertNotNil(r.sections, out:sub(1, 200))
+    lu.assertTrue(#r.sections[1].points > 10)
+end

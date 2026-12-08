@@ -28,3 +28,12 @@ Describe 'Invoke-LabRun' {
         $out | Should Match '"finished":true'
     }
 }
+
+Describe 'Invoke-LabRun with plan.lua' {
+    $lua = Find-LuaJit
+    $lab = Split-Path -Parent $here
+    It 'plans a way' {
+        $out = Invoke-LabRun $lua $lab '{"vehicle":"rig","start":{"x":0,"z":0,"yaw":0},"goal":{"x":0,"z":30,"yaw":0}}' 'plan.lua'
+        $out | Should Match '"sections"'
+    }
+}

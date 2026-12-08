@@ -3,6 +3,7 @@
 # Serves drive-lab/web, runs challenges with LuaJIT and keeps the user's challenges in drive-lab/challenges.
 #   GET  /                      web/index.html (and every other file of web/)
 #   POST /run                   body: a challenge (JSON) -> the run (JSON, from drive-lab/run.lua)
+#   POST /plan                  body: start, goal, waypoints, obstacles, gap (JSON) -> the way (drive-lab/plan.lua)
 #   GET  /challenges            the names of the saved challenges (JSON array)
 #   GET  /challenges/<name>     one challenge
 #   POST /challenges/<name>     save one (name: letters, digits, - and _)
@@ -51,6 +52,8 @@ while ($listener.IsListening) {
         }
         if ($req.HttpMethod -eq 'POST' -and $path -eq '/run') {
             SendText $ctx 200 'application/json' (Invoke-LabRun $lua $lab $body)
+        } elseif ($req.HttpMethod -eq 'POST' -and $path -eq '/plan') {
+            SendText $ctx 200 'application/json' (Invoke-LabRun $lua $lab $body 'plan.lua')
         } elseif ($req.HttpMethod -eq 'GET' -and $path -eq '/challenges') {
             $names = @(Get-ChildItem $challenges -Filter '*.json' | ForEach-Object { '"' + $_.BaseName + '"' })
             SendText $ctx 200 'application/json' ('[' + ($names -join ',') + ']')
