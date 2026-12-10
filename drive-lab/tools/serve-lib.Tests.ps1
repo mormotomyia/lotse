@@ -162,3 +162,111 @@ Describe 'check.lua through Invoke-LabFile' {
         $out | Should Not Match '^{"error"'
     }
 }
+
+# ---------------------------------------------------------------------------------------------------------------
+# the network editor: a snapshot of the network per editing session, edit.lua replaying the page's operations,
+# saving into drive-lab/networks only
+
+Describe 'Get-EditRoute' {
+    It 'maps the editor routes (POST only)' {
+        (Get-EditRoute 'POST' '/edit/start').action | Should Be 'start'
+        (Get-EditRoute 'POST' '/edit').action | Should Be 'edit'
+        (Get-EditRoute 'POST' '/edit/xml').action | Should Be 'xml'
+        $r = Get-EditRoute 'POST' '/networks/my-net_2'
+        $r.action | Should Be 'save'
+        $r.name | Should Be 'my-net_2'
+    }
+    It 'knows nothing else' {
+        Get-EditRoute 'GET' '/edit' | Should Be $null
+        Get-EditRoute 'GET' '/networks/x' | Should Be $null
+        Get-EditRoute 'POST' '/edit/other' | Should Be $null
+        Get-EditRoute 'POST' '/networks' | Should Be $null
+    }
+}
+
+Describe 'Test-EditToken' {
+    It 'takes 16 hex digits only' {
+        Test-EditToken 'a1b2c3d4e5f60718' | Should Be $true
+        Test-EditToken '..\a1b2c3d4e5f6' | Should Be $false
+        Test-EditToken 'A1B2C3D4E5F60718' | Should Be $false
+        Test-EditToken '' | Should Be $false
+        Test-EditToken $null | Should Be $false
+    }
+}
+
+Describe 'New-EditSnapshot and Resolve-EditSnapshot' {
+    $games = Join-Path $TestDrive 'games'
+    New-Item -ItemType Directory (Join-Path $games 'savegame3') | Out-Null
+    $orig = Join-Path $games 'savegame3\AutoDrive_config.xml'
+    [System.IO.File]::WriteAllText($orig, '<AutoDrive><MapName>m</MapName></AutoDrive>')
+    $list = @([pscustomobject]@{ id = 'savegame3'; label = 'savegame3 (m)'; source = 'savegame'; path = $orig })
+    $editDir = Join-Path $TestDrive 'edits'
+    It 'copies a listed network into the edit folder and gives its token' {
+        $t = New-EditSnapshot $list 'savegame3' $editDir
+        Test-EditToken $t | Should Be $true
+        $file = Resolve-EditSnapshot $editDir $t
+        $file | Should Be (Join-Path $editDir "$t.xml")
+        [System.IO.File]::ReadAllText($file) | Should Be '<AutoDrive><MapName>m</MapName></AutoDrive>'
+    }
+    It 'the copy stays when the original changes (the game saving)' {
+        $t = New-EditSnapshot $list 'savegame3' $editDir
+        [System.IO.File]::WriteAllText($orig, '<AutoDrive>changed</AutoDrive>')
+        [System.IO.File]::ReadAllText((Resolve-EditSnapshot $editDir $t)) | Should Match '<MapName>m</MapName>'
+    }
+    It 'refuses ids not listed and tokens that are no tokens or unknown' {
+        New-EditSnapshot $list '..\secret' $editDir | Should Be $null
+        Resolve-EditSnapshot $editDir '..\..\x' | Should Be $null
+        Resolve-EditSnapshot $editDir '0000000000000000' | Should Be $null
+    }
+}
+
+Describe 'Invoke-LabEdit (edit.lua)' {
+    $lua = Find-LuaJit
+    $lab = Split-Path -Parent $here
+    $net = Join-Path $TestDrive 'net.xml'
+    [System.IO.File]::WriteAllText($net, ('<AutoDrive><MapName>t</MapName><setting>1</setting><waypoints><id>1,2</id><x>0,0</x><y>0,0</y><z>0,30</z>' +
+                                          '<out>2;-1</out><incoming>-1;1</incoming><flags>0,0</flags></waypoints></AutoDrive>'))
+    It 'replays the operations and gives the network as JSON' {
+        $out = Invoke-LabEdit $lua $lab $net '{"check":true,"ops":[{"op":"marker","id":2,"name":"Ziel"}]}'
+        $out | Should Match '"nodes"'
+        $out | Should Match '"name":"Ziel"'
+        $out | Should Match '"findings"'
+    }
+    It 'writes the edited network to a file when asked' {
+        $file = Join-Path $TestDrive 'out.xml'
+        $out = Invoke-LabEdit $lua $lab $net '{"ops":[{"op":"delete","nodes":[1]}]}' $file
+        $out | Should Match '"saved":true'
+        [System.IO.File]::ReadAllText($file) | Should Match '<setting>1</setting>'
+        [System.IO.File]::ReadAllText($file) | Should Match '<id>1</id>'
+    }
+}
+
+Describe 'Save-EditedNetwork' {
+    $lua = Find-LuaJit
+    $lab = Split-Path -Parent $here
+    $net = Join-Path $TestDrive 'base.xml'
+    [System.IO.File]::WriteAllText($net, ('<AutoDrive><MapName>t</MapName><waypoints><id>1,2</id><x>0,0</x><y>0,0</y><z>0,30</z>' +
+                                          '<out>2;-1</out><incoming>-1;1</incoming><flags>0,0</flags></waypoints></AutoDrive>'))
+    $labNets = Join-Path $TestDrive 'networks'
+    New-Item -ItemType Directory $labNets | Out-Null
+    It 'writes drive-lab/networks/<name>.xml' {
+        $r = Save-EditedNetwork $lua $lab $net '{"ops":[]}' $labNets 'mein-netz' $false
+        $r.status | Should Be 200
+        Test-Path (Join-Path $labNets 'mein-netz.xml') | Should Be $true
+        [System.IO.File]::ReadAllText((Join-Path $labNets 'mein-netz.xml')) | Should Match '<waypoints>'
+    }
+    It 'does not overwrite unless asked' {
+        (Save-EditedNetwork $lua $lab $net '{"ops":[]}' $labNets 'mein-netz' $false).status | Should Be 409
+        (Save-EditedNetwork $lua $lab $net '{"ops":[]}' $labNets 'mein-netz' $true).status | Should Be 200
+    }
+    It 'refuses names that are paths' {
+        (Save-EditedNetwork $lua $lab $net '{"ops":[]}' $labNets '..\savegame3\AutoDrive_config' $true).status | Should Be 400
+        (Save-EditedNetwork $lua $lab $net '{"ops":[]}' $labNets 'a/b' $true).status | Should Be 400
+        Test-Path (Join-Path $TestDrive 'savegame3') | Should Be $false
+    }
+    It 'writes nothing when the edit fails' {
+        $r = Save-EditedNetwork $lua $lab (Join-Path $TestDrive 'missing.xml') '{"ops":[]}' $labNets 'kaputt' $false
+        $r.status | Should Be 500
+        Test-Path (Join-Path $labNets 'kaputt.xml') | Should Be $false
+    }
+}

@@ -133,3 +133,118 @@ function Get-NetworkRoute([string]$path) {
     if ($path -match '^/check/(.+)$') { return [pscustomobject]@{ script = 'check.lua'; id = $Matches[1] } }
     return $null
 }
+
+# ---------------------------------------------------------------------------------------------------------------
+# the network editor (asked for by the user 2026-12-10): the page keeps a list of operations; every change replays
+# them in Lua (drive-lab/edit.lua, network.ADEdit) on a snapshot of the network taken when editing starts (a copy:
+# the game may save its file meanwhile). Saved networks go to drive-lab/networks only, never to a savegame folder.
+
+# the editor's routes: POST /edit/start, POST /edit, POST /edit/xml, POST /networks/<name>; $null for anything else
+function Get-EditRoute([string]$method, [string]$path) {
+    if ($method -ne 'POST') { return $null }
+    if ($path -eq '/edit/start') { return [pscustomobject]@{ action = 'start'; name = $null } }
+    if ($path -eq '/edit') { return [pscustomobject]@{ action = 'edit'; name = $null } }
+    if ($path -eq '/edit/xml') { return [pscustomobject]@{ action = 'xml'; name = $null } }
+    if ($path -match '^/networks/(.+)$') { return [pscustomobject]@{ action = 'save'; name = $Matches[1] } }
+    return $null
+}
+
+# an editing session's token: 16 lowercase hex digits (it names the snapshot's file)
+function Test-EditToken([string]$token) {
+    return [bool]($token -cmatch '^[0-9a-f]{16}$')
+}
+
+# a snapshot of a listed network (by id) in $editDir as <token>.xml; its token, $null for an id not listed.
+# Snapshots older than a day are cleared away.
+function New-EditSnapshot($list, [string]$id, [string]$editDir) {
+    $file = Resolve-NetworkFile $list $id
+    if (-not $file) { return $null }
+    New-Item -ItemType Directory -Force $editDir | Out-Null
+    Get-ChildItem $editDir -File -Filter '*.xml' | Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-1) } |
+        Remove-Item -ErrorAction SilentlyContinue
+    $bytes = New-Object byte[] 8
+    (New-Object System.Security.Cryptography.RNGCryptoServiceProvider).GetBytes($bytes)
+    $token = -join ($bytes | ForEach-Object { $_.ToString('x2') })
+    # read with sharing: the game may have the file open
+    $fs = New-Object System.IO.FileStream($file, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read,
+                                          [System.IO.FileShare]'ReadWrite, Delete')
+    try {
+        $ms = New-Object System.IO.MemoryStream
+        $fs.CopyTo($ms)
+        [System.IO.File]::WriteAllBytes((Join-Path $editDir "$token.xml"), $ms.ToArray())
+    } finally {
+        $fs.Close()
+    }
+    return $token
+}
+
+# the snapshot file of a token, $null unless the token is one and its file exists
+function Resolve-EditSnapshot([string]$editDir, [string]$token) {
+    if (-not (Test-EditToken $token)) { return $null }
+    $file = Join-Path $editDir "$token.xml"
+    if (Test-Path $file -PathType Leaf) { return $file }
+    return $null
+}
+
+# runs a lab script with LuaJIT on files given as arguments, its output (JSON text); a script that fails without
+# output: { "error": its stderr }
+function Invoke-LabArgs([string]$lua, [string]$lab, [string]$script, [string[]]$files) {
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $lua
+    $psi.Arguments = (@('"' + (Join-Path $lab $script) + '"') + @($files | ForEach-Object { '"' + $_ + '"' })) -join ' '
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.StandardOutputEncoding = [System.Text.Encoding]::UTF8
+    $p = [System.Diagnostics.Process]::Start($psi)
+    $errTask = $p.StandardError.ReadToEndAsync()
+    $out = $p.StandardOutput.ReadToEnd()
+    $p.WaitForExit()
+    $err = $errTask.Result
+    if ($p.ExitCode -ne 0 -and -not $out) {
+        return '{"error":' + (ConvertTo-Json -Compress $err) + '}'
+    }
+    return $out
+}
+
+# edit.lua on a network file with a request (JSON text: { ops, check, info }); with $outFile the edited network is
+# written there as AutoDrive XML
+function Invoke-LabEdit([string]$lua, [string]$lab, [string]$network, [string]$request, [string]$outFile = '') {
+    $tmp = [System.IO.Path]::GetTempFileName()
+    try {
+        [System.IO.File]::WriteAllText($tmp, $request, (New-Object System.Text.UTF8Encoding($false)))
+        $files = @($network, $tmp)
+        if ($outFile) { $files += $outFile }
+        return Invoke-LabArgs $lua $lab 'edit.lua' $files
+    } finally {
+        Remove-Item $tmp -ErrorAction SilentlyContinue
+    }
+}
+
+# "Speichern als": the edited network (snapshot + request) as drive-lab/networks/<name>.xml. { status, body }:
+# 400 a name that is not plain (letters, digits, - and _), 409 it exists and $overwrite is not set, 500 the edit failed
+# (nothing written), 200 saved
+function Save-EditedNetwork([string]$lua, [string]$lab, [string]$network, [string]$request, [string]$labNetworks,
+                            [string]$name, [bool]$overwrite) {
+    if (-not (Test-ChallengeName $name)) { return [pscustomobject]@{ status = 400; body = '{"error":"Name: Buchstaben, Ziffern, - und _"}' } }
+    $root = [System.IO.Path]::GetFullPath($labNetworks)
+    $target = [System.IO.Path]::GetFullPath((Join-Path $root "$name.xml"))
+    if (-not $target.StartsWith($root, [System.StringComparison]::OrdinalIgnoreCase)) {
+        return [pscustomobject]@{ status = 400; body = '{"error":"Name: kein Pfad"}' }
+    }
+    if ((Test-Path $target) -and -not $overwrite) {
+        return [pscustomobject]@{ status = 409; body = '{"error":"exists"}' }
+    }
+    $tmp = Join-Path $root ".$name.saving"
+    try {
+        $out = Invoke-LabEdit $lua $lab $network $request $tmp
+        if ($out -notmatch '"saved":true' -or -not (Test-Path $tmp)) {
+            if (-not $out) { $out = '{"error":"nichts geschrieben"}' }
+            return [pscustomobject]@{ status = 500; body = $out }
+        }
+        Move-Item -Force $tmp $target
+        return [pscustomobject]@{ status = 200; body = $out }
+    } finally {
+        Remove-Item $tmp -ErrorAction SilentlyContinue
+    }
+}

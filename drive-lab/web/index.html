@@ -81,6 +81,18 @@
   #chkLegend .k { white-space: nowrap; }
   .sym.arrow::before { content: ''; position: absolute; left: 5px; top: 1px; border-left: 7px solid currentColor;
                        border-top: 4px solid transparent; border-bottom: 4px solid transparent; }
+  /* the network editor (Netz bearbeiten) */
+  #edPanel { border-left: 3px solid #e0b84a; padding-left: 8px; margin-top: 4px; }
+  #edPanel select { max-width: 200px; }
+  .edTool.on { outline: 2px solid #e0b84a; }
+  #edSel { margin: 6px 0; padding: 6px; background: #f7f5ef; border-radius: 6px; font-size: 12px; }
+  #edSel:empty { display: none; }
+  #edSel button { padding: 3px 7px; font-size: 12px; margin: 2px 2px 0 0; }
+  #edSel input[type=text] { width: 120px; }
+  #edWarn .w { font-size: 12px; padding: 2px 4px; border-radius: 4px; cursor: pointer; color: #9a4a00; }
+  #edWarn .w:hover { background: #f3f1ea; }
+  #edWarn .e { font-size: 12px; color: var(--bad); font-weight: 600; }
+  #chkList .edFix { padding: 2px 6px; font-size: 11px; margin-top: 3px; }
 </style>
 </head>
 <body>
@@ -101,6 +113,42 @@
     <label><input type="checkbox" id="chkInfos"> Hinweise zeigen</label></div>
   <div id="chkInfo" class="hint"></div>
   <div id="chkList"></div>
+
+  <h2>Netz bearbeiten</h2>
+  <div class="row"><button id="edOn">Netz bearbeiten</button><button id="edOff" style="display:none">Bearbeiten beenden</button></div>
+  <div id="edPanel" style="display:none">
+    <div class="hint" id="edBase"></div>
+    <div class="row">
+      <button class="edTool on" data-t="select">Auswählen (A)</button>
+      <button class="edTool" data-t="road">Straße zeichnen (D)</button>
+    </div>
+    <div id="edRoadOpts">
+      <div class="row"><label>Art</label><select id="edLanes">
+        <option value="2">zwei Spuren (je Richtung eine)</option>
+        <option value="1">Einbahn (in Zeichenrichtung)</option>
+        <option value="dual">eine Spur, beide Richtungen</option></select></div>
+      <div class="row"><label>Spurabstand</label><input id="edSpacing" type="number" step="0.1" min="2" max="12" value="5.4"><label>m</label>
+        <span class="hint" id="edSpacingHint"></span></div>
+      <div class="row"><label>Mindestradius</label><input id="edRadius" type="number" step="0.5" min="3" value="11"><label>m</label></div>
+      <div class="row"><label>Flags</label><select id="edFlags">
+        <option value="0">0 – eigener Weg</option><option value="2">2 – Verkehrssystem</option></select></div>
+      <div class="row"><button id="edCommit" class="primary">Straße übernehmen (Enter)</button><button id="edDiscard">Verwerfen (Esc)</button></div>
+      <div class="hint" id="edRoadInfo"></div>
+    </div>
+    <div id="edSel"></div>
+    <div class="row"><button id="edUndo">↶ Rückgängig</button><button id="edRedo">↷ Wiederholen</button></div>
+    <div id="edStatus" class="hint"></div>
+    <div id="edWarn"></div>
+    <div class="row"><input id="edName" type="text" placeholder="Name" style="width:140px"><button id="edSave">Speichern als …</button></div>
+    <div class="row"><button id="edDownload">Herunterladen</button></div>
+    <div class="hint" id="edSaved"></div>
+    <div class="hint" style="margin-top:6px"><b>Auswählen</b>: Klick auf Punkt oder Verbindung; Punkt ziehen verschiebt ihn;
+      Umschalt+Klick wählt mehrere Punkte. <b>Entf</b> löscht.<br>
+      <b>Straße</b>: Klicks setzen Punkte, ziehen formt die Kurve (Anfasser wie beim Kurs). Anfang und Ende nahe am Netz
+      rasten ein (grüner Ring) und werden angeschlossen, <b>Alt</b> verhindert das. Rot: enger als der Mindestradius.
+      <b>Enter</b> übernimmt, <b>Esc</b> verwirft, <b>⌫</b> letzter Punkt.<br>
+      <b>Strg+Z</b> / <b>Strg+Y</b>: rückgängig / wiederholen. Gearbeitet wird an einer Kopie; die Spieldatei bleibt unberührt.</div>
+  </div>
 
   <h2>Fahrzeuge</h2>
   <div id="fleet"></div>
@@ -503,6 +551,7 @@ view.addEventListener('mousedown', e => {
   const r = view.getBoundingClientRect();
   const px = e.clientX - r.left, py = e.clientY - r.top, w = toWorld(px, py);
   if (e.button !== 0) { drag = { kind: 'pan', x: e.clientX, z: e.clientY, cx: cam.x, cz: cam.z }; return; }
+  if (ED.on) { edDown(e, w, px, py); return; }      // the network editor has the left button while it is on
   if (S.tool !== 'course') { toolDown(w, px, py); draw(); return; }
   if (F.list.length > 1 && leaderOf(F.list[F.sel])) {
     // it drove another's way: drawing gives it its own (asked for by the user: a third vehicle could not get a course)
@@ -613,6 +662,7 @@ function toolDown(w, px, py) {
 }
 window.addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+  if (ED.on && edKey(e)) return;
   const k = e.key.toLowerCase();
   if (k === 'k') setTool('course');
   else if (k === 'h') setTool('obstacle');
@@ -919,6 +969,7 @@ function draw() {
   grid();
   drawNetwork();      // the AutoDrive road network: under everything else
   drawChecks();       // its network check's findings: above the network
+  drawEdit();         // the network editor: nodes, selection, the road being drawn
   // obstacles, the one being drawn
   S.obstacles.forEach((o, i) => {
     ctx.beginPath(); o.forEach((p, k) => k ? ctx.lineTo(X(p.x), Y(p.z)) : ctx.moveTo(X(p.x), Y(p.z))); ctx.closePath();
@@ -1575,6 +1626,7 @@ function renderChecks() {
       html += `<div class="f${i === CHK.sel ? ' sel' : ''}" data-i="${i}">${chkSvg(f.kind, CHK_SEV[f.severity])}<div>` +
         `${esc(f.text)}${f.fix ? `<br><span class="fx">→ ${esc(f.fix)}</span>` : ''}` +
         `<br><span class="at">x ${de(f.x, 0)}, z ${de(f.z, 0)} · Punkt ${f.nodes[0]}${f.nodes.length > 1 ? ` (+${f.nodes.length - 1})` : ''}</span>` +
+        (ED.on && ED_FIXABLE[f.kind] ? `<br><button class="edFix" data-i="${i}">Ecke reparieren</button>` : '') +
         `</div></div>`;
     }
     html += '</details>';
@@ -1610,6 +1662,8 @@ function chkSelect(i) {
   draw();
 }
 $('chkList').onclick = e => {
+  const fix = e.target.closest('.edFix');
+  if (fix) { edRepair(CHK.data.findings[+fix.dataset.i].nodes); return; }
   const el = e.target.closest('.f');
   if (el) chkSelect(+el.dataset.i);
 };
@@ -1619,6 +1673,7 @@ $('chkInfos').onchange = () => {
   renderChecks(); draw();
 };
 $('chkRun').onclick = async () => {
+  if (ED.on) { edRefresh(); return; }      // while editing: the edited network, checked after every change anyway
   const id = $('netSel').value;
   if (!id) return;
   if (NET.id !== id || !NET.shown || !NET.data) await $('netShow').onclick();
@@ -1646,6 +1701,608 @@ $('chkRun').onclick = async () => {
 $('netSel').addEventListener('change', () => {
   if (CHK.data && CHK.id !== $('netSel').value) { CHK.data = null; CHK.id = null; CHK.sel = null; renderChecks(); draw(); }
 });
+
+// ---------------------------------------------------------------------------------------------------------------
+// the network editor ("Netz bearbeiten", asked for by the user 2026-12-10: AutoDrive's own editor draws only where
+// the vehicle stands, and imprecisely). Roads are drawn anywhere as Bezier curves (as the course), one-way, two lanes
+// or one lane both ways; their ends join the network; nodes are moved, deleted, linked; markers set; tight corners
+// repaired. The page keeps the list of operations; every change sends it to the server, which replays it in Lua
+// (drive-lab/edit.lua, network.ADEdit) on a snapshot of the network and checks the result (ADCheck): the check list
+// and its symbols are the edited network's. Undo = one operation fewer. Saving: into drive-lab/networks, or a download.
+const ED_FIXABLE = { radius: 1, kink: 1, zigzag: 1, speed: 1 };      // the findings "Ecke reparieren" is offered for
+const ED_SNAP = 3, ED_CELL = 20;      // m: a road's end this near the network joins it; the hit grid's cell
+const ED = { on: false, base: null, token: null, ops: [], redo: [], savedOps: 0, tool: 'select', sel: null,
+             road: null, roadSel: null, drag: null, busy: false, again: false, info: true, nodeAt: new Map(),
+             adj: new Map(), grid: new Map(), segGrid: new Map(), hover: null, warnings: [], spacingSet: false };
+
+//--- the edited network as the server sent it: grids to find nodes and links under the mouse
+function edIndex(d) {
+  ED.nodeAt = new Map(d.nodes.map(n => [n.id, n]));
+  ED.grid = new Map(); ED.segGrid = new Map(); ED.adj = new Map();
+  const key = (cx, cz) => cx + ':' + cz;
+  for (const n of d.nodes) {
+    const k = key(Math.floor(n.x / ED_CELL), Math.floor(n.z / ED_CELL));
+    (ED.grid.get(k) || ED.grid.set(k, []).get(k)).push(n);
+  }
+  for (const e of d.edges) {
+    const a = ED.nodeAt.get(e.a), b = ED.nodeAt.get(e.b);
+    if (!a || !b) continue;
+    const s = { a, b, kind: e.kind };
+    (ED.adj.get(a.id) || ED.adj.set(a.id, []).get(a.id)).push(s);
+    (ED.adj.get(b.id) || ED.adj.set(b.id, []).get(b.id)).push(s);
+    for (let cx = Math.floor(Math.min(a.x, b.x) / ED_CELL); cx <= Math.floor(Math.max(a.x, b.x) / ED_CELL); cx++)
+      for (let cz = Math.floor(Math.min(a.z, b.z) / ED_CELL); cz <= Math.floor(Math.max(a.z, b.z) / ED_CELL); cz++) {
+        const k = key(cx, cz);
+        (ED.segGrid.get(k) || ED.segGrid.set(k, []).get(k)).push(s);
+      }
+  }
+}
+function edEachCell(grid, x, z, r, fn) {
+  for (let cx = Math.floor((x - r) / ED_CELL); cx <= Math.floor((x + r) / ED_CELL); cx++)
+    for (let cz = Math.floor((z - r) / ED_CELL); cz <= Math.floor((z + r) / ED_CELL); cz++)
+      for (const v of grid.get(cx + ':' + cz) || []) fn(v);
+}
+function edNearestNode(x, z, r) {
+  let best = null, bd = r;
+  edEachCell(ED.grid, x, z, r, n => { const d = Math.hypot(n.x - x, n.z - z); if (d <= bd) { bd = d; best = n; } });
+  return best;
+}
+function edProject(x, z, a, b) {
+  const dx = b.x - a.x, dz = b.z - a.z, l2 = dx * dx + dz * dz;
+  const t = l2 > 0 ? Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / l2)) : 0;
+  const px = a.x + dx * t, pz = a.z + dz * t;
+  return { x: px, z: pz, t, d: Math.hypot(px - x, pz - z) };
+}
+function edNearestSeg(x, z, r) {
+  let best = null, bd = r;
+  edEachCell(ED.segGrid, x, z, r, s => { const p = edProject(x, z, s.a, s.b); if (p.d <= bd) { bd = p.d; best = { s, p }; } });
+  return best;
+}
+//--- where a road's end at w joins: a node, else a point of a link; with two lanes the middle of the road there
+//--- (the other direction 2..12 m beside it). null with Alt, or nothing near
+function edSnap(w, alt) {
+  if (alt || !NET.data) return null;
+  const r = Math.max(ED_SNAP, 10 / cam.scale);
+  let snap = null, dir = null;
+  const n = edNearestNode(w.x, w.z, r);
+  if (n) {
+    snap = { node: n.id, x: n.x, z: n.z };
+    const s = (ED.adj.get(n.id) || []).find(q => q.kind === 'one') || (ED.adj.get(n.id) || [])[0];
+    if (s) dir = s;
+  } else {
+    const q = edNearestSeg(w.x, w.z, r);
+    if (q) { snap = { edge: [q.s.a.id, q.s.b.id], x: q.p.x, z: q.p.z }; dir = q.s; }
+  }
+  if (!snap) return null;
+  if ($('edLanes').value === '2' && dir && dir.kind === 'one') {
+    // the road's middle: the nearest lane running the other way beside it
+    const ux = dir.b.x - dir.a.x, uz = dir.b.z - dir.a.z, ul = Math.hypot(ux, uz) || 1;
+    let best = null, bd = 12;
+    edEachCell(ED.segGrid, snap.x, snap.z, 12, s => {
+      if (s.kind !== 'one' || s === dir) return;
+      const vx = s.b.x - s.a.x, vz = s.b.z - s.a.z, vl = Math.hypot(vx, vz) || 1;
+      if ((ux * vx + uz * vz) / (ul * vl) > -0.94) return;
+      const p = edProject(snap.x, snap.z, s.a, s.b);
+      if (p.d >= 2 && p.d < bd) { bd = p.d; best = p; }
+    });
+    if (best) { snap.x = (snap.x + best.x) / 2; snap.z = (snap.z + best.z) / 2; snap.centre = true; }
+  }
+  return snap;
+}
+
+//--- a polyline resampled every step m; its points moved sideways by d m (> 0: left; facing +z the left is +x)
+function edResample(pts, step) {
+  if (pts.length < 2) return pts.slice();
+  const out = [{ x: pts[0].x, z: pts[0].z }];
+  let carry = 0;
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1], b = pts[i], l = Math.hypot(b.x - a.x, b.z - a.z);
+    let pos = step - carry;
+    while (pos <= l) { const f = l > 0 ? pos / l : 0; out.push({ x: a.x + (b.x - a.x) * f, z: a.z + (b.z - a.z) * f }); pos += step; }
+    carry = l - (pos - step);
+  }
+  const last = pts[pts.length - 1];
+  if (Math.hypot(out[out.length - 1].x - last.x, out[out.length - 1].z - last.z) > 1e-6) out.push({ x: last.x, z: last.z });
+  return out;
+}
+function edOffset(pts, d) {
+  return pts.map((p, i) => {
+    const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)];
+    const l = Math.hypot(b.x - a.x, b.z - a.z) || 1, tx = (b.x - a.x) / l, tz = (b.z - a.z) / l;
+    return { x: p.x + tz * d, z: p.z - tx * d };
+  });
+}
+//--- the radius at each point: the circle through the points 1.5 m before and after (as the Lua side measures it)
+function edRadii(pts) {
+  const k = 3;      // points 0.5 m apart
+  return pts.map((p, i) => {
+    const a = pts[i - k], c = pts[i + k];
+    if (!a || !c) return Infinity;
+    const abx = p.x - a.x, abz = p.z - a.z, acx = c.x - a.x, acz = c.z - a.z, cross = abx * acz - abz * acx;
+    if (Math.abs(cross) < 1e-9) return Infinity;
+    return Math.hypot(c.x - p.x, c.z - p.z) * Math.hypot(acx, acz) * Math.hypot(abx, abz) / (2 * Math.abs(cross));
+  });
+}
+//--- the road being drawn: its lanes (points 0.5 m apart, in driving order) and their radius
+function edRoadLanes() {
+  const R = ED.road;
+  if (!R || R.anchors.length < 2) return [];
+  const centre = edResample(sample(R), 0.5);
+  const kind = $('edLanes').value, s = num('edSpacing') || 5.4;
+  const lanes = kind === '2' ? [edOffset(centre, -s / 2), edOffset(centre, s / 2).reverse()] : [centre];
+  return lanes.map(pts => ({ pts, radii: edRadii(pts) }));
+}
+
+//--- the server: the operations replayed, the network and its check back (only one request at a time: changes made
+//--- meanwhile are sent right after)
+async function edRefresh() {
+  if (!ED.token) return;
+  if (ED.busy) { ED.again = true; return; }
+  ED.busy = true;
+  $('edStatus').textContent = 'rechnet …';
+  try {
+    do {
+      ED.again = false;
+      const ops = ED.ops.slice();
+      const d = await fetch('/edit', { method: 'POST', body: JSON.stringify({ token: ED.token, ops, check: true, info: ED.info }) })
+        .then(r => r.json()).catch(e => ({ error: String(e) }));
+      if (!ED.on) return;
+      if (!ED.again) edShow(d, ops);
+    } while (ED.again);
+  } finally { ED.busy = false; }
+}
+function edShow(d, ops) {
+  if (d.error || !d.nodes) { $('edStatus').innerHTML = '<span class="fail">Fehler: ' + esc(d.error || 'keine Antwort') + '</span>'; return; }
+  ED.info = false;
+  if (d.spacing && !ED.spacingSet) {
+    ED.spacingSet = true;
+    $('edSpacing').value = (Math.round(d.spacing * 10) / 10).toFixed(1);
+    $('edSpacingHint').textContent = `(im Netz gemessen: ${de(d.spacing)} m)`;
+  }
+  const res = d.results || [];
+  // a change that cannot be made changed nothing: it is taken off the list again
+  const last = res[res.length - 1];
+  let failed = null;
+  if (last && last.error && ops.length === ED.ops.length) { failed = last.error; ED.ops.pop(); }
+  const view0 = { ...cam };
+  setNetwork(d, 'edit:' + ED.base);
+  Object.assign(cam, view0);      // the view stays where the user works
+  edIndex(d);
+  // the check of the edited network: the list and the map as for any network
+  CHK.id = NET.id; CHK.data = { findings: d.check ? d.check.findings : [], summary: d.check ? d.check.summary : {}, seconds: d.seconds };
+  CHK.sel = null; CHK.nodeAt = ED.nodeAt;
+  CHK.adj = new Map();
+  for (const e of d.edges) {
+    if (!CHK.adj.has(e.a)) CHK.adj.set(e.a, []);
+    if (!CHK.adj.has(e.b)) CHK.adj.set(e.b, []);
+    CHK.adj.get(e.a).push(e.b); CHK.adj.get(e.b).push(e.a);
+  }
+  renderChecks();
+  // the selection: what is still there
+  if (ED.sel && ED.sel.kind === 'node' && !ED.nodeAt.has(ED.sel.id)) ED.sel = null;
+  if (ED.sel && ED.sel.kind === 'nodes') { ED.sel.ids = ED.sel.ids.filter(id => ED.nodeAt.has(id)); if (!ED.sel.ids.length) ED.sel = null; }
+  if (ED.sel && ED.sel.kind === 'edge') {
+    const s = (ED.adj.get(ED.sel.a) || []).find(q => (q.a.id === ED.sel.a && q.b.id === ED.sel.b) || (q.a.id === ED.sel.b && q.b.id === ED.sel.a));
+    if (s) Object.assign(ED.sel, { a: s.a.id, b: s.b.id, ekind: s.kind }); else ED.sel = null;
+  }
+  ED.warnings = (last && !failed && ops.length ? last.warnings : []) || [];
+  let html = failed ? `<div class="e">Nicht möglich: ${esc(failed)}</div>` : '';
+  ED.warnings.forEach((w, i) => { html += `<div class="w" data-i="${i}">⚠ ${esc(w.text || '')}</div>`; });
+  $('edWarn').innerHTML = html;
+  edStatus(d);
+  edRenderSel(); draw();
+}
+function edStatus(d) {
+  const n = ED.ops.length, unsaved = n !== ED.savedOps;
+  $('edStatus').textContent = `${n} Änderung${n === 1 ? '' : 'en'}` + (unsaved && n ? ' (nicht gespeichert)' : '') +
+    (d && d.seconds !== undefined ? ` · gerechnet und geprüft in ${de(d.seconds)} s` : '');
+  $('edUndo').disabled = !n; $('edRedo').disabled = !ED.redo.length;
+}
+$('edWarn').onclick = e => {
+  const el = e.target.closest('.w');
+  if (!el) return;
+  const w = ED.warnings[+el.dataset.i];
+  if (w && w.x !== undefined) { cam.x = w.x; cam.z = w.z; cam.scale = Math.max(cam.scale, 6); draw(); }
+};
+function edPush(op) { ED.ops.push(op); ED.redo = []; edStatus(); edRefresh(); }
+function edUndo() { if (!ED.ops.length) return; ED.redo.push(ED.ops.pop()); edStatus(); edRefresh(); }
+function edRedo() { if (!ED.redo.length) return; ED.ops.push(ED.redo.pop()); edStatus(); edRefresh(); }
+$('edUndo').onclick = edUndo; $('edRedo').onclick = edRedo;
+function edRepair(nodes) { edPush({ op: 'repair', nodes: nodes.slice(), radius: num('edRadius') || 11 }); }
+
+//--- on and off
+$('edOn').onclick = async () => {
+  const id = $('netSel').value;
+  if (!id) return;
+  if (NET.id !== id || !NET.data) await $('netShow').onclick();
+  const r = await fetch('/edit/start', { method: 'POST', body: JSON.stringify({ base: id }) }).then(x => x.json()).catch(e => ({ error: String(e) }));
+  if (!r.token) { $('netInfo').innerHTML = '<span class="fail">Bearbeiten nicht möglich: ' + esc(r.error || '') + '</span>'; return; }
+  Object.assign(ED, { on: true, base: id, token: r.token, ops: [], redo: [], savedOps: 0, sel: null, road: null, roadSel: null,
+                      info: true, spacingSet: false, warnings: [] });
+  const label = (NET.list.find(n => n.id === id) || {}).label || id;
+  $('edBase').textContent = `Kopie von „${label}“`;
+  $('edPanel').style.display = ''; $('edOn').style.display = 'none'; $('edOff').style.display = '';
+  $('netSel').disabled = true; $('netShow').disabled = true;
+  $('edWarn').innerHTML = ''; $('edSaved').textContent = '';
+  edSetTool('select');
+  edRefresh();
+};
+$('edOff').onclick = async () => {
+  if (ED.ops.length !== ED.savedOps && !confirm('Die Änderungen sind nicht gespeichert. Trotzdem beenden?')) return;
+  ED.on = false; ED.token = null; ED.road = null; ED.sel = null;
+  $('edPanel').style.display = 'none'; $('edOn').style.display = ''; $('edOff').style.display = 'none';
+  $('netSel').disabled = false; $('netShow').disabled = false;
+  CHK.data = null; CHK.id = null; CHK.sel = null; renderChecks();
+  $('netSel').value = ED.base;
+  NET.id = null;
+  const view0 = { ...cam };
+  await $('netShow').onclick();
+  Object.assign(cam, view0); draw();
+};
+window.addEventListener('beforeunload', e => { if (ED.on && ED.ops.length !== ED.savedOps) { e.preventDefault(); e.returnValue = ''; } });
+
+//--- tools
+function edSetTool(t) {
+  // (a road being drawn stays for when the road tool comes back)
+  ED.tool = t; ED.hover = null;
+  if (t === 'road' && !ED.road) ED.road = { anchors: [] };
+  document.querySelectorAll('.edTool').forEach(b => b.classList.toggle('on', b.dataset.t === t));
+  $('edRoadOpts').style.display = t === 'road' ? '' : 'none';
+  edRenderSel(); edRoadInfo(); draw();
+}
+document.querySelectorAll('.edTool').forEach(b => b.onclick = () => edSetTool(b.dataset.t));
+['edLanes', 'edSpacing', 'edRadius'].forEach(id => $(id).addEventListener('input', () => {
+  if (ED.road) { const a = ED.road.anchors; [a[0], a[a.length - 1]].forEach(x => { if (x && x.snap) edResnap(x); }); }
+  edRoadInfo(); draw();
+}));
+function edResnap(a) {
+  const s = edSnap({ x: a.snap.x0 ?? a.x, z: a.snap.z0 ?? a.z }, false);
+  if (!s) return;
+  const dx = s.x - a.x, dz = s.z - a.z;
+  a.x += dx; a.z += dz; a.ix += dx; a.iz += dz; a.ox += dx; a.oz += dz;
+  a.snap = { ...s, x0: a.snap.x0, z0: a.snap.z0 };
+}
+
+//--- the road: committed as one operation (the server makes its nodes and joins)
+function edCommitRoad() {
+  const R = ED.road;
+  if (!R || R.anchors.length < 2) return;
+  const r2 = v => Math.round(v * 100) / 100;
+  const a = R.anchors, kind = $('edLanes').value;
+  const op = { op: 'road', anchors: a.map(p => ({ x: r2(p.x), z: r2(p.z), ix: r2(p.ix), iz: r2(p.iz), ox: r2(p.ox), oz: r2(p.oz) })),
+               lanes: kind === '2' ? 2 : 1, dual: kind === 'dual', spacing: num('edSpacing') || 5.4,
+               minRadius: num('edRadius') || 11, flags: +$('edFlags').value,
+               start: { connect: !!a[0].snap }, end: { connect: !!a[a.length - 1].snap } };
+  ED.road = { anchors: [] }; ED.roadSel = null;
+  edRoadInfo();
+  edPush(op);
+}
+$('edCommit').onclick = edCommitRoad;
+$('edDiscard').onclick = () => { if (ED.road) { ED.road = { anchors: [] }; ED.roadSel = null; edRoadInfo(); draw(); } };
+function edRoadInfo() {
+  const el = $('edRoadInfo');
+  if (!ED.road || ED.road.anchors.length < 2) { el.textContent = ED.tool === 'road' ? 'Klick setzt den ersten Punkt.' : ''; return; }
+  const lanes = edRoadLanes(), minR = num('edRadius') || 11;
+  let len = 0; const c = lanes[0].pts;
+  for (let i = 1; i < c.length; i++) len += Math.hypot(c[i].x - c[i - 1].x, c[i].z - c[i - 1].z);
+  const least = Math.min(...lanes.map(l => Math.min(...l.radii)));
+  const a = ED.road.anchors;
+  el.innerHTML = `${de(len, 0)} m · engste Kurve ` + (isFinite(least) ? `<span class="${least < minR ? 'bad' : 'ok'}">${de(least)} m</span>` : 'gerade') +
+    ` · Anfang ${a[0].snap ? '<span class="ok">angeschlossen</span>' : 'frei'} · Ende ${a[a.length - 1].snap ? '<span class="ok">angeschlossen</span>' : 'frei'}`;
+}
+
+//--- the selection's panel: what it is, what can be done with it
+const ED_KIND = { one: 'Einbahn', dual: 'beide Richtungen', reverse: 'rückwärts zu fahren' };
+function edRenderSel() {
+  const el = $('edSel'), s = ED.sel;
+  if (!ED.on || !s || ED.tool !== 'select') { el.innerHTML = ''; return; }
+  if (s.kind === 'node') {
+    const n = ED.nodeAt.get(s.id);
+    if (!n) { el.innerHTML = ''; return; }
+    const m = (NET.data.markers || []).find(q => q.id === n.id);
+    el.innerHTML = `<b>Punkt ${n.id}</b> · x ${de(n.x)}, z ${de(n.z)} · Flags ${n.flags}` +
+      `<div class="row"><label>Ziel</label><input id="edMk" type="text" value="${esc(m ? m.name : '')}" placeholder="Name">` +
+      `<button id="edMkSet">${m ? 'Umbenennen' : 'Ziel setzen'}</button>${m ? '<button id="edMkDel">Ziel entfernen</button>' : ''}</div>` +
+      `<button id="edDel">Punkt löschen (Entf)</button><button id="edFixSel">Ecke reparieren</button>`;
+    $('edMkSet').onclick = () => { const name = $('edMk').value.trim(); if (name) edPush({ op: 'marker', id: n.id, name }); };
+    $('edMk').onkeydown = e => { if (e.key === 'Enter') $('edMkSet').click(); };
+    if (m) $('edMkDel').onclick = () => edPush({ op: 'unmarker', id: n.id });
+    $('edDel').onclick = edDelete;
+    $('edFixSel').onclick = () => edRepair([n.id]);
+  } else if (s.kind === 'nodes') {
+    el.innerHTML = `<b>${s.ids.length} Punkte</b> gewählt (Umschalt+Klick: dazu / weg)<br>` +
+      `<button id="edFixSel">Ecke reparieren</button><button id="edDel">Löschen (Entf)</button>` +
+      (s.ids.length === 2 ? '<button id="edLink">verbinden (Einbahn)</button>' : '');
+    $('edFixSel').onclick = () => edRepair(s.ids);
+    $('edDel').onclick = edDelete;
+    if (s.ids.length === 2) $('edLink').onclick = () => edPush({ op: 'link', a: s.ids[0], b: s.ids[1], kind: 'one' });
+  } else {
+    const { a, b, ekind } = s;
+    el.innerHTML = `<b>Verbindung ${a} → ${b}</b> · ${ED_KIND[ekind] || ekind}<br>` +
+      `<button data-k="one">Einbahn ${a} → ${b}</button><button data-k="back">Einbahn ${b} → ${a}</button>` +
+      `<button data-k="dual">beide Richtungen</button><button data-k="reverse">rückwärts ${a} → ${b}</button><br>` +
+      `<button id="edSplit">Punkt einfügen</button><button id="edDel">Verbindung löschen (Entf)</button>`;
+    el.querySelectorAll('button[data-k]').forEach(btn => btn.onclick = () => {
+      const k = btn.dataset.k;
+      edPush(k === 'back' ? { op: 'edgeKind', a: b, b: a, kind: 'one' } : { op: 'edgeKind', a, b, kind: k });
+      if (k === 'back') Object.assign(ED.sel, { a: b, b: a });
+    });
+    $('edSplit').onclick = () => {
+      const A = ED.nodeAt.get(a), B = ED.nodeAt.get(b);
+      edPush({ op: 'split', a, b, x: (A.x + B.x) / 2, z: (A.z + B.z) / 2 });
+    };
+    $('edDel').onclick = edDelete;
+  }
+}
+function edDelete() {
+  const s = ED.sel;
+  if (!s) return;
+  if (s.kind === 'node') edPush({ op: 'delete', nodes: [s.id] });
+  else if (s.kind === 'nodes') edPush({ op: 'delete', nodes: s.ids.slice() });
+  else edPush({ op: 'deleteEdge', a: s.a, b: s.b });
+  ED.sel = null; edRenderSel();
+}
+
+//--- the mouse (left button; the right one pans as always)
+function edDown(e, w, px, py) {
+  const dpr = devicePixelRatio;
+  const near = (x, z, r = 7) => Math.hypot(X(x) - px * dpr, Y(z) - py * dpr) <= r * dpr;
+  if (ED.tool === 'road') {
+    const R = ED.road || (ED.road = { anchors: [] });
+    const sel = ED.roadSel;
+    if (sel) {
+      if (near(sel.ox, sel.oz) && (sel.ox !== sel.x || sel.oz !== sel.z)) { ED.drag = { kind: 'out', anchor: sel }; return; }
+      if (near(sel.ix, sel.iz) && (sel.ix !== sel.x || sel.iz !== sel.z)) { ED.drag = { kind: 'in', anchor: sel }; return; }
+    }
+    const hitA = R.anchors.find(a => near(a.x, a.z));
+    if (hitA) { ED.roadSel = hitA; ED.drag = { kind: 'anchor', anchor: hitA, last: w }; draw(); return; }
+    // a new point at the end; the first one (and later the last one) joins the network when near it
+    const snap = edSnap(w, e.altKey);
+    const p = snap ? { x: snap.x, z: snap.z } : { x: w.x, z: w.z };
+    const a = anchor(p.x, p.z);
+    a.snap = snap ? { ...snap, x0: w.x, z0: w.z } : null;
+    R.anchors.push(a);
+    ED.roadSel = a;
+    ED.drag = { kind: 'out', anchor: a, fresh: true };
+    edRoadInfo(); draw();
+    return;
+  }
+  // select: a node (drag moves it), else a link, else nothing
+  const r = 8 / cam.scale;
+  const n = edNearestNode(w.x, w.z, Math.max(0.5, r));
+  if (n) {
+    if (e.shiftKey) {
+      const ids = ED.sel && ED.sel.kind === 'nodes' ? ED.sel.ids : ED.sel && ED.sel.kind === 'node' ? [ED.sel.id] : [];
+      const i = ids.indexOf(n.id);
+      if (i >= 0) ids.splice(i, 1); else ids.push(n.id);
+      ED.sel = ids.length ? { kind: 'nodes', ids } : null;
+    } else {
+      ED.sel = { kind: 'node', id: n.id };
+      ED.drag = { kind: 'node', id: n.id, x: n.x, z: n.z, moved: false, sx: px, sy: py };
+    }
+  } else {
+    const q = edNearestSeg(w.x, w.z, Math.max(0.5, 6 / cam.scale));
+    ED.sel = q ? { kind: 'edge', a: q.s.a.id, b: q.s.b.id, ekind: q.s.kind } : null;
+  }
+  edRenderSel(); draw();
+}
+window.addEventListener('mousemove', e => {
+  if (!ED.on) return;
+  const r = view.getBoundingClientRect();
+  const px = e.clientX - r.left, py = e.clientY - r.top, w = toWorld(px, py);
+  const d = ED.drag;
+  if (!d) {
+    // the road tool shows where a click would join the network
+    if (ED.tool === 'road' && px >= 0 && py >= 0 && px <= r.width && py <= r.height) {
+      const h = edSnap(w, e.altKey);
+      if ((h && (!ED.hover || h.x !== ED.hover.x || h.z !== ED.hover.z)) || (!h && ED.hover)) { ED.hover = h; drawSoon(); }
+    }
+    return;
+  }
+  if (d.kind === 'node') {
+    if (!d.moved && Math.hypot(px - d.sx, py - d.sy) < 3) return;
+    d.moved = true; d.x = w.x; d.z = w.z; drawSoon(); return;
+  }
+  const a = d.anchor;
+  if (d.kind === 'anchor') {
+    let dx = w.x - d.last.x, dz = w.z - d.last.z;
+    d.last = w;
+    const R = ED.road, isEnd = a === R.anchors[0] || a === R.anchors[R.anchors.length - 1];
+    if (isEnd) {
+      // an end dragged: it joins where it is let go near the network
+      const free = { x: (a.snap ? a.snap.x0 : a.x) + dx, z: (a.snap ? a.snap.z0 : a.z) + dz };
+      const s = edSnap(free, e.altKey);
+      const target = s || free;
+      dx = target.x - a.x; dz = target.z - a.z;
+      a.snap = s ? { ...s, x0: free.x, z0: free.z } : null;
+    }
+    a.x += dx; a.z += dz; a.ix += dx; a.iz += dz; a.ox += dx; a.oz += dz;
+  } else {
+    const [hx, hz, ox, oz] = d.kind === 'out' ? ['ox', 'oz', 'ix', 'iz'] : ['ix', 'iz', 'ox', 'oz'];
+    a[hx] = w.x; a[hz] = w.z;
+    if (!e.altKey) { a[ox] = 2 * a.x - w.x; a[oz] = 2 * a.z - w.z; }
+  }
+  edRoadInfo(); drawSoon();
+});
+window.addEventListener('mouseup', () => {
+  if (!ED.on || !ED.drag) return;
+  const d = ED.drag;
+  ED.drag = null;
+  if (d.kind === 'node' && d.moved) {
+    const r2 = v => Math.round(v * 100) / 100;
+    edPush({ op: 'move', id: d.id, x: r2(d.x), z: r2(d.z) });
+    // shown where it was let go until the server's answer comes
+    const n = ED.nodeAt.get(d.id); if (n) { n.x = d.x; n.z = d.z; }
+  }
+  draw();
+});
+
+//--- keys while editing; true when the key was the editor's
+function edKey(e) {
+  const k = e.key.toLowerCase();
+  if ((e.ctrlKey || e.metaKey) && (k === 'z' || k === 'y')) {
+    e.preventDefault();
+    if (k === 'y' || e.shiftKey) edRedo(); else edUndo();
+    return true;
+  }
+  if (e.ctrlKey || e.metaKey) return false;
+  if (k === 'a') { edSetTool('select'); return true; }
+  if (k === 'd') { edSetTool('road'); return true; }
+  if (e.key === 'Enter') { if (ED.tool === 'road') edCommitRoad(); return true; }
+  if (e.key === 'Escape') {
+    if (ED.tool === 'road' && ED.road && ED.road.anchors.length) { ED.road = { anchors: [] }; ED.roadSel = null; edRoadInfo(); }
+    else { ED.sel = null; edRenderSel(); }
+    draw(); return true;
+  }
+  if (e.key === 'Backspace') {
+    e.preventDefault();
+    if (ED.tool === 'road' && ED.road && ED.road.anchors.length) { ED.road.anchors.pop(); ED.roadSel = null; edRoadInfo(); draw(); }
+    return true;
+  }
+  if (e.key === 'Delete') { if (ED.tool === 'select') edDelete(); return true; }
+  return false;
+}
+
+//--- drawing: the nodes (zoomed in), the selection, a node being moved, the road being drawn, where it would join
+function drawEdit() {
+  if (!ED.on || !NET.data || NET.id !== 'edit:' + ED.base) return;
+  const dpr = devicePixelRatio, k = cam.scale * dpr;
+  const ox = view.width / 2 - cam.x * k, oz = view.height / 2 - cam.z * k;
+  const P = (x, z) => [ox + x * k, oz + z * k];
+  const inView = (x, z) => { const [px, py] = P(x, z); return px > -20 && py > -20 && px < view.width + 20 && py < view.height + 20; };
+  // the nodes: small dots once there is room for them
+  if (cam.scale >= 1.5) {
+    const r = Math.min(4, 1 + cam.scale * 0.25) * dpr;
+    ctx.beginPath();
+    for (const n of NET.data.nodes) {
+      if (!inView(n.x, n.z)) continue;
+      const [px, py] = P(n.x, n.z);
+      ctx.moveTo(px + r, py); ctx.arc(px, py, r, 0, 2 * Math.PI);
+    }
+    ctx.fillStyle = '#fff'; ctx.fill(); ctx.strokeStyle = '#6f6c64'; ctx.lineWidth = 1 * dpr; ctx.stroke();
+  }
+  // the selection
+  const ring = (x, z, r, color, width = 2.5) => {
+    const [px, py] = P(x, z);
+    ctx.beginPath(); ctx.arc(px, py, r * dpr, 0, 2 * Math.PI);
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = (width + 3) * dpr; ctx.stroke();
+    ctx.strokeStyle = color; ctx.lineWidth = width * dpr; ctx.stroke();
+  };
+  const s = ED.sel;
+  if (s && ED.tool === 'select') {
+    if (s.kind === 'edge') {
+      const a = ED.nodeAt.get(s.a), b = ED.nodeAt.get(s.b);
+      if (a && b) {
+        ctx.beginPath(); ctx.moveTo(...P(a.x, a.z)); ctx.lineTo(...P(b.x, b.z));
+        ctx.strokeStyle = '#fff'; ctx.lineWidth = 8 * dpr; ctx.stroke();
+        ctx.strokeStyle = '#e0a000'; ctx.lineWidth = 4 * dpr; ctx.stroke();
+      }
+    }
+    const ids = s.kind === 'node' ? [s.id] : s.kind === 'nodes' ? s.ids : [];
+    for (const id of ids) { const n = ED.nodeAt.get(id); if (n) ring(n.x, n.z, 7, '#e0a000'); }
+  }
+  // a node being moved: its links from where it is now
+  const d = ED.drag;
+  if (d && d.kind === 'node' && d.moved) {
+    ctx.beginPath();
+    for (const q of ED.adj.get(d.id) || []) {
+      const o = q.a.id === d.id ? q.b : q.a;
+      ctx.moveTo(...P(d.x, d.z)); ctx.lineTo(...P(o.x, o.z));
+    }
+    ctx.strokeStyle = '#e0a000'; ctx.lineWidth = 2.5 * dpr; ctx.setLineDash([6 * dpr, 4 * dpr]); ctx.stroke(); ctx.setLineDash([]);
+    ring(d.x, d.z, 6, '#e0a000');
+  }
+  // the last change's warnings
+  for (const w of ED.warnings) {
+    if (w.x === undefined || !inView(w.x, w.z)) continue;
+    const [px, py] = P(w.x, w.z), r = 8 * dpr;
+    ctx.beginPath(); ctx.moveTo(px, py - r); ctx.lineTo(px + r, py + r * 0.8); ctx.lineTo(px - r, py + r * 0.8); ctx.closePath();
+    ctx.fillStyle = '#ef6c00'; ctx.fill(); ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5 * dpr; ctx.stroke();
+    ctx.fillStyle = '#fff'; ctx.font = `bold ${10 * dpr}px system-ui`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('!', px, py + 2 * dpr); ctx.textAlign = 'start'; ctx.textBaseline = 'alphabetic';
+  }
+  if (ED.tool !== 'road') return;
+  // where a click joins the network
+  if (ED.hover && !ED.drag) ring(ED.hover.x, ED.hover.z, 9, '#1e8a4c', 2);
+  const R = ED.road;
+  if (!R) return;
+  const minR = num('edRadius') || 11;
+  // the lanes: blue, red where tighter than the minimum radius; arrows the way they are driven
+  let worst = null;
+  for (const lane of edRoadLanes()) {
+    const pts = lane.pts, rad = lane.radii;
+    for (const bad of [false, true]) {
+      ctx.beginPath();
+      for (let i = 1; i < pts.length; i++) {
+        if ((rad[i] < minR) !== bad) continue;
+        ctx.moveTo(...P(pts[i - 1].x, pts[i - 1].z)); ctx.lineTo(...P(pts[i].x, pts[i].z));
+      }
+      ctx.strokeStyle = bad ? '#c62828' : '#1f6fd1'; ctx.lineWidth = (bad ? 4 : 2.5) * dpr; ctx.stroke();
+    }
+    rad.forEach((v, i) => { if (v < minR && (!worst || v < worst.r)) worst = { r: v, x: pts[i].x, z: pts[i].z }; });
+    const every = Math.max(4, Math.round(40 / cam.scale / 0.5));      // an arrow every ~40 px
+    ctx.beginPath();
+    for (let i = every; i < pts.length - 1; i += every) {
+      const a = pts[i - 1], b = pts[i + 1], l = Math.hypot(b.x - a.x, b.z - a.z) || 1, ux = (b.x - a.x) / l, uz = (b.z - a.z) / l;
+      const [px, py] = P(pts[i].x, pts[i].z), h = 5 * dpr;
+      ctx.moveTo(px + ux * h, py + uz * h); ctx.lineTo(px - ux * h - uz * h * 0.6, py - uz * h + ux * h * 0.6);
+      ctx.lineTo(px - ux * h + uz * h * 0.6, py - uz * h - ux * h * 0.6); ctx.closePath();
+    }
+    ctx.fillStyle = '#1f6fd1'; ctx.fill();
+  }
+  if (worst) {
+    const [px, py] = P(worst.x, worst.z);
+    const t = `R ${de(worst.r)} m (mind. ${de(minR, 0)})`;
+    ctx.font = `bold ${12 * dpr}px system-ui`; ctx.lineJoin = 'round';
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 4 * dpr; ctx.strokeText(t, px + 10 * dpr, py - 10 * dpr);
+    ctx.fillStyle = '#c62828'; ctx.fillText(t, px + 10 * dpr, py - 10 * dpr); ctx.lineJoin = 'miter';
+  }
+  // the centre line, the points, the selected point's handles, the joining ends
+  if (R.anchors.length >= 2) polyline(sample(R), '#1f6fd188', 1, [4, 4]);
+  R.anchors.forEach((a, i) => {
+    const sel = a === ED.roadSel, [px, py] = P(a.x, a.z);
+    ctx.fillStyle = sel ? '#fff' : '#1f6fd1'; ctx.strokeStyle = '#1f6fd1'; ctx.lineWidth = 2 * dpr;
+    ctx.beginPath(); ctx.arc(px, py, (i === 0 ? 5 : 4) * dpr, 0, 7); ctx.fill(); ctx.stroke();
+    if (a.snap && (i === 0 || i === R.anchors.length - 1)) ring(a.x, a.z, 10, '#1e8a4c', 2.5);
+  });
+  const a = ED.roadSel;
+  if (a) for (const [hx, hz] of [['ix', 'iz'], ['ox', 'oz']]) {
+    if (a[hx] === a.x && a[hz] === a.z) continue;
+    polyline([{ x: a.x, z: a.z }, { x: a[hx], z: a[hz] }], '#555', 1);
+    const [px, py] = P(a[hx], a[hz]), q = 4 * dpr;
+    ctx.fillStyle = '#fff'; ctx.strokeStyle = '#555'; ctx.lineWidth = 1.5 * dpr;
+    ctx.fillRect(px - q, py - q, 2 * q, 2 * q); ctx.strokeRect(px - q, py - q, 2 * q, 2 * q);
+  }
+}
+
+//--- saving: into drive-lab/networks (then it is in the list), or as a download
+$('edSave').onclick = async () => {
+  const name = $('edName').value.trim();
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(name)) { alert('Name: Buchstaben, Ziffern, - und _'); return; }
+  const send = overwrite => fetch('/networks/' + name, { method: 'POST', body: JSON.stringify({ token: ED.token, ops: ED.ops, overwrite }) })
+    .then(async r => ({ status: r.status, body: await r.json().catch(() => ({})) }));
+  let r = await send(false);
+  if (r.status === 409) {
+    if (!confirm(`„${name}“ gibt es schon unter drive-lab/networks. Überschreiben?`)) return;
+    r = await send(true);
+  }
+  if (r.status !== 200) { $('edSaved').innerHTML = '<span class="fail">Nicht gespeichert: ' + esc(r.body.error || r.status) + '</span>'; return; }
+  ED.savedOps = ED.ops.length;
+  $('edSaved').innerHTML = `Gespeichert als <b>drive-lab: ${esc(name)}</b> (${r.body.nodes} Punkte, Nummern lückenlos wie AutoDrive sie braucht).`;
+  await listNetworks();
+  $('netSel').value = ED.base;
+  edStatus();
+};
+$('edDownload').onclick = async () => {
+  const r = await fetch('/edit/xml', { method: 'POST', body: JSON.stringify({ token: ED.token, ops: ED.ops }) });
+  if (!r.ok) { $('edSaved').innerHTML = '<span class="fail">Herunterladen ging nicht: ' + esc(await r.text()) + '</span>'; return; }
+  const url = URL.createObjectURL(await r.blob());
+  const a = document.createElement('a');
+  a.href = url; a.download = ($('edName').value.trim() || 'AutoDrive_config') + '.xml';
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
+
 
 // ---------------------------------------------------------------------------------------------------------------
 // playing the run
