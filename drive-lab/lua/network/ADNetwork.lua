@@ -1530,4 +1530,254 @@ function ADNetwork.conflictBox(area, p, q, D)
     return box or nil
 end
 
+--- the same as ADNetwork.conflictBox (same results, same cache), faster: each polyline split into chunks of 8
+--- segments with a circle round each, so only the segments near a point are looked at (lesson 4: a box worked out
+--- the first time during a run took up to 4.5 ms on the user's network)
+local CB_CHUNK = 8
+
+local function chunksOf(Q)
+    local ch = Q._chunks
+    if ch then return ch end
+    ch = {}
+    local n = #Q
+    local k0 = 2
+    while k0 <= n do
+        local k1 = min(n, k0 + CB_CHUNK - 1)
+        local minX, maxX, minZ, maxZ = huge, -huge, huge, -huge
+        for k = k0 - 1, k1 do
+            local x, z = Q[k][1], Q[k][2]
+            if x < minX then minX = x end
+            if x > maxX then maxX = x end
+            if z < minZ then minZ = z end
+            if z > maxZ then maxZ = z end
+        end
+        ch[#ch + 1] = { (minX + maxX) / 2, (minZ + maxZ) / 2, sqrt((maxX - minX) ^ 2 + (maxZ - minZ) ^ 2) / 2, k0, k1 }
+        k0 = k1 + 1
+    end
+    Q._chunks = ch
+    return ch
+end
+
+local function nearFast(px, pz, ux, uz, Q, D, D2)
+    local ch = chunksOf(Q)
+    for c = 1, #ch do
+        local C = ch[c]
+        local ex, ez, er = px - C[1], pz - C[2], C[3] + D
+        if ex * ex + ez * ez <= er * er then
+            for k = C[4], C[5] do
+                local ax, az, bx, bz = Q[k - 1][1], Q[k - 1][2], Q[k][1], Q[k][2]
+                local dx, dz = bx - ax, bz - az
+                local l2 = dx * dx + dz * dz
+                local t = l2 > 0 and ((px - ax) * dx + (pz - az) * dz) / l2 or 0
+                if t < 0 then t = 0 elseif t > 1 then t = 1 end
+                local fx, fz = ax + dx * t - px, az + dz * t - pz
+                if fx * fx + fz * fz < D2 then
+                    local l = sqrt(l2)
+                    if l < 1e-9 or (ux * dx + uz * dz) / l > -0.7 then return true end
+                end
+            end
+        end
+    end
+    return false
+end
+
+function ADNetwork.conflictBoxFast(area, p, q, D)
+    if p.approach == q.approach then return nil end
+    local key = p.id * 4096 + q.id
+    local byD = area.boxes[key]
+    local dk = floor(D * 10 + 0.5)
+    if byD == nil then
+        byD = {}
+        area.boxes[key] = byD
+    end
+    local hit = byD[dk]
+    if hit ~= nil then return hit or nil end
+    local shared = p.exit[1] == q.exit[1] and p.exit[2] == q.exit[2]
+    local D2 = D * D
+    local function range(p, q)
+        local P, T = p.poly, p.trace
+        local lo, hi
+        for i = 1, #P do
+            local px, pz = P[i][1], P[i][2]
+            local j = i < #P and i + 1 or i - 1
+            local ux, uz = unit((P[j][1] - px) * (j > i and 1 or -1), (P[j][2] - pz) * (j > i and 1 or -1))
+            if nearFast(px, pz, ux, uz, q.poly, D, D2) or nearFast(px, pz, ux, uz, q.trace, D, D2)
+                    or nearFast(T[i][1], T[i][2], ux, uz, q.poly, D, D2)
+                    or nearFast(T[i][1], T[i][2], ux, uz, q.trace, D, D2) then
+                local d = P[i][3]
+                if lo == nil or d < lo then lo = d end
+                if hi == nil or d > hi then hi = d end
+            end
+        end
+        return lo, hi
+    end
+    local a0, a1 = range(p, q)
+    local b0, b1 = range(q, p)
+    local box = false
+    if a0 and b0 then
+        box = { a0 = a0, a1 = shared and p.length or a1, b0 = b0, b1 = shared and q.length or b1, shared = shared }
+    end
+    byD[dk] = box
+    return box or nil
+end
+
+---------------------------------------------------------------------------------------------------------------------
+-- fast routes (lesson 4, many vehicles on the user's network): the same costs and turn rule as ADNetwork.route
+-- (AutoDrive's own search), found by A* (lower bound: the straight line at the top speed, maxSpeed km/h), so only
+-- the states towards the goal are expanded; in time slices if wanted (a job), so no frame waits for a long search.
+--
+--   AD.findRoute(g, from, to, opts)  -> as ADNetwork.route, or nil; opts as route's and
+--                                       prev: the node it came from (the start's turns as prepareWayPoints allows)
+--                                       forbid: { [prev * KEY + node] = { [next] = true } }: turns it must not take
+--                                       (corners a vehicle cannot drive)
+--   job = AD.routeJob(g, from, to, opts); job:run(maxExpanded) -> true when done; job.result (nil: no route),
+--   job.expanded (states so far)
+---------------------------------------------------------------------------------------------------------------------
+
+local RouteJob = {}
+RouteJob.__index = RouteJob
+
+function ADNetwork.routeJob(g, from, to, opts)
+    opts = opts or {}
+    local job = setmetatable({ g = g, from = from, to = to, factor = opts.subPrioFactor or ADNetwork.SUB_PRIO_FACTOR,
+                               detour = opts.mapMarkerDetour or 0, maxSpeed = opts.maxSpeed or 30, forbid = opts.forbid,
+                               best = {}, parent = {}, hc = {}, hk = {}, hn = 0, expanded = 0, done = false },
+                             RouteJob)
+    local byId = g.byId
+    local goal = byId[to]
+    if byId[from] == nil or goal == nil or (opts.prev and byId[opts.prev] == nil) then
+        job.done = true
+        return job
+    end
+    job.gx, job.gz, job.v = goal.x, goal.z, job.maxSpeed / 3.6
+    if job.detour > 0 then
+        job.added = {}
+        for _, m in ipairs(g.markers) do job.added[m.id] = job.detour end
+    end
+    local startKey = (opts.prev or 0) * KEY + from
+    job.startKey = startKey
+    job.best[startKey] = 0
+    job:push(job:h(byId[from]), startKey)
+    return job
+end
+
+--- the lower bound of the cost from node n to the goal
+function RouteJob:h(n)
+    local dx, dz = n.x - self.gx, n.z - self.gz
+    return sqrt(dx * dx + dz * dz) / self.v
+end
+
+function RouteJob:push(c, k)
+    local hc, hk = self.hc, self.hk
+    local n = self.hn + 1
+    self.hn = n
+    while n > 1 do
+        local p = floor(n / 2)
+        if hc[p] <= c then break end
+        hc[n], hk[n] = hc[p], hk[p]
+        n = p
+    end
+    hc[n], hk[n] = c, k
+end
+
+function RouteJob:pop()
+    local hc, hk = self.hc, self.hk
+    local n = self.hn
+    local topC, topK = hc[1], hk[1]
+    local lc, lk = hc[n], hk[n]
+    hc[n], hk[n] = nil, nil
+    n = n - 1
+    self.hn = n
+    if n > 0 then
+        local i = 1
+        while true do
+            local l = 2 * i
+            if l > n then break end
+            local r = l + 1
+            if r <= n and hc[r] < hc[l] then l = r end
+            if hc[l] >= lc then break end
+            hc[i], hk[i] = hc[l], hk[l]
+            i = l
+        end
+        hc[i], hk[i] = lc, lk
+    end
+    return topC, topK
+end
+
+--- expands at most maxExpanded states (all: nil); true when done (job.result the route, or nil: none)
+function RouteJob:run(maxExpanded)
+    if self.done then return true end
+    local g, byId, best, parent = self.g, self.g.byId, self.best, self.parent
+    local to, factor, added, maxSpeed = self.to, self.factor, self.added, self.maxSpeed
+    local budget = maxExpanded or huge
+    while self.hn > 0 do
+        if budget <= 0 then return false end
+        local f, key = self:pop()
+        local nodeId = key % KEY
+        local cost = best[key]
+        local n = byId[nodeId]
+        -- (stale heap entries: their f is above the state's best f now)
+        if f <= cost + self:h(n) + 1e-9 then
+            budget = budget - 1
+            self.expanded = self.expanded + 1
+            if nodeId == to then
+                self:finish(key)
+                return true
+            end
+            local prevId = (key - nodeId) / KEY
+            local prev = prevId > 0 and byId[prevId] or nil
+            local fb = self.forbid and self.forbid[key]
+            for _, oid in ipairs(transit(g, n, prev and prevId or nil)) do
+                local o = byId[oid]
+                if o ~= n and not (fb and fb[oid]) then
+                    local t = driveTime(n, o, prev, maxSpeed)
+                    local fct = isSubPrio(o) and factor or 1
+                    local c = cost + (t + (added and added[oid] or 0)) * fct
+                    local k = nodeId * KEY + oid
+                    local b = best[k]
+                    if b == nil or c < b then
+                        best[k] = c
+                        parent[k] = key
+                        self:push(c + self:h(o), k)
+                    end
+                end
+            end
+        end
+    end
+    self.done = true
+    return true
+end
+
+function RouteJob:finish(goalKey)
+    local byId, parent = self.g.byId, self.parent
+    local rev = {}
+    local k = goalKey
+    while k ~= nil do
+        rev[#rev + 1] = k % KEY
+        if k == self.startKey then break end
+        k = parent[k]
+    end
+    local nodes, points, length = {}, {}, 0
+    for i = #rev, 1, -1 do
+        local n = byId[rev[i]]
+        nodes[#nodes + 1] = n.id
+        points[#points + 1] = { x = n.x, z = n.z }
+        if #points > 1 then
+            local p = points[#points - 1]
+            length = length + sqrt((n.x - p.x) ^ 2 + (n.z - p.z) ^ 2)
+        end
+    end
+    self.result = { nodes = nodes, points = points, length = length, cost = self.best[goalKey],
+                    expanded = self.expanded }
+    self.done = true
+    -- (the search's tables are not needed any more)
+    self.best, self.parent, self.hc, self.hk, self.hn = nil, nil, nil, nil, 0
+end
+
+function ADNetwork.findRoute(g, from, to, opts)
+    local job = ADNetwork.routeJob(g, from, to, opts)
+    job:run()
+    return job.result
+end
+
 return ADNetwork

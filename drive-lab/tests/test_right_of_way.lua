@@ -333,9 +333,10 @@ end
 
 function TestRightOfWayComparison:testTwoWithCrossTrafficOnlyBeforeTheAreaWorks()
     assertClean("2-a", compare("l3-7-kreuzung-2-a"))
-    -- (b): the left-turners wait on their arcs, across the lanes of the cross traffic: deadlock
+    -- (b): the left-turners wait on their arcs, across the lanes of the cross traffic: a deadlock (or, since the
+    -- oncoming rule of lesson 4, they go and their trailers touch the cross traffic waiting inside the crossing)
     local b = compare("l3-7-kreuzung-2-b")
-    lu.assertTrue(b.deadlock, "2-b deadlocks")
+    lu.assertTrue(b.deadlock or b.touched > 0 or b.breaches > 0, "2-b breaks the rules")
     lu.assertNotNil(b.c.open)
 end
 
@@ -356,7 +357,7 @@ function TestRightOfWayComparison:testFourAQueueOfLeftTurnersOnlyBeforeTheAreaWo
     lu.assertTrue(times.G1 < times.L1, "G1 before L1")
     local b = compare("l3-7-kreuzung-4-b")
     lu.assertTrue(b.deadlock, "4-b deadlocks")
-    lu.assertTrue(b.touched > 0, "4-b: L1 and G1 meet in the middle")
+    lu.assertTrue(b.touched > 0 or b.breaches > 0, "4-b: L1 and G1 meet in the middle")
 end
 
 ---------------------------------------------------------------------------------------------------------------------

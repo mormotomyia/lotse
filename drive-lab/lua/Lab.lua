@@ -35,6 +35,7 @@ local Driver = require("drive.Driver")
 local Obstacles = require("world.Obstacles")
 local Traffic = require("traffic.Traffic")
 local Junctions = require("traffic.Junctions")
+local Fleet = require("traffic.Fleet")
 local AD = require("network.ADNetwork")
 
 local Lab = {}
@@ -66,9 +67,9 @@ local function corners(b)
     return out
 end
 
-local function makeVehicle(kind, pose, trailer, tractor)
+local function makeVehicle(kind, pose, trailer, tractor, params)
     if kind == "chopper" then
-        return Vehicles.chopper(pose)
+        return Vehicles.chopper(pose, params)
     end
     return Vehicles.rig(pose, { trailer = trailer, tractor = tractor })
 end
@@ -150,7 +151,7 @@ Recorder.__index = Recorder
 
 local function newRecorder(kind, course, challenge, v, driver)
     return setmetatable({ kind = kind, course = course, challenge = challenge, v = v, driver = driver, worst = {},
-                          worstArt = 0, hints = {}, minClearance = huge, maxSpeed = 0 }, Recorder)
+                          worstAt = {}, worstArt = 0, hints = {}, minClearance = huge, maxSpeed = 0 }, Recorder)
 end
 
 --- this moment: the section it is on and the point of it that should be on the course, projected (or nil)
@@ -163,7 +164,11 @@ function Recorder:observe(obstacles)
         q = Course.project(sec, p.x, p.z, self.hints[idx] or 1)
         self.hints[idx] = q.index
         if q.s > 1 and q.s < sec.length - 0.5 then
-            self.worst[idx] = max(self.worst[idx] or 0, abs(q.lateral))
+            local l = abs(q.lateral)
+            if l > (self.worst[idx] or 0) then
+                self.worst[idx] = l
+                if self.tour then self.worstAt[idx] = { x = q.x, z = q.z } end
+            end
         end
     end
     if obstacles.grid then
@@ -173,6 +178,24 @@ function Recorder:observe(obstacles)
     self.worstArt = max(self.worstArt, art)
     self.maxSpeed = max(self.maxSpeed, abs(v.speed))
     return idx, q
+end
+
+--- a tour: the leg driven so far is done (its worst lateral and where into the leg's record), the next one starts
+function Recorder:closeLeg()
+    local leg = self.leg
+    if leg == nil then return end
+    local worst, at, rev = 0, nil, false
+    for i, l in pairs(self.worst) do
+        if l > worst then worst, at, rev = l, self.worstAt[i], self.course.sections[i].reverse end
+    end
+    leg.worstLateral, leg.worstLateralReverse = worst, rev
+    if at then leg.worstLateralX, leg.worstLateralZ = at.x, at.z end
+    self.leg = nil
+end
+
+function Recorder:newLeg(course, leg)
+    self:closeLeg()
+    self.course, self.hints, self.worst, self.worstAt, self.leg = course, {}, {}, {}, leg
 end
 
 function Recorder:sample(t, idx)
@@ -222,7 +245,9 @@ function Recorder:finish(t, maxTime)
     local finished = self.driver:isFinished()
     local failures = {}
     local L = challenge.limits or {}
-    if not finished then table.insert(failures, string.format("not finished within %.0f s", maxTime)) end
+    if not finished and not self.tour then
+        table.insert(failures, string.format("not finished within %.0f s", maxTime))
+    end
     if metrics.jackknifed then table.insert(failures, "the trailer jackknifed") end
     if metrics.minClearance and metrics.minClearance < 0 then
         table.insert(failures, string.format("touched an obstacle (%.2f m into it)", -metrics.minClearance))
@@ -306,7 +331,31 @@ Lab.MANY = {
     sideMargin = 0.5,       -- m each side of the corridor
     judgeStep = 0.1,        -- m between the judge's cross-sections of the corridor
     judgeReach = 80,        -- m beyond rule A's gap the judge looks for who is ahead (the gap shown)
+    oncomingCos = -0.97,    -- a part of another facing within 14 deg of against me is oncoming: on my way only
+                            -- within my own width (proposed lesson 4: the map's lanes are 3.0 - 3.5 m apart)
+    foldedHeaderWidth = 3.0,-- m: a chopper's header folded for the road (challenge vehicle "header": "folded")
+    courseStep = 2,         -- m between the points of a tour's courses in the result (compact: thinned)
+    standReport = 30,       -- s: a vehicle on its way standing this long is reported (result.stands)
+    deadlockTime = 120,     -- s: standing this long on its way counts as a deadlock
+    gcStep = 0,             -- (timed runs: before the mod's part of each frame the collector's debt is paid, outside
+                            -- the mod's time; see runMany)
 }
+
+--- a course with its points thinned to every `step` m (for the result: the page draws it)
+function Lab.thinCourse(course, step)
+    local out = { sections = {}, length = course.length }
+    for i, sec in ipairs(course.sections) do
+        local pts, nextS = {}, 0
+        for k, p in ipairs(sec.points) do
+            if p.s >= nextS - 1e-9 or k == #sec.points then
+                pts[#pts + 1] = { x = math.floor(p.x * 100 + 0.5) / 100, z = math.floor(p.z * 100 + 0.5) / 100, s = p.s }
+                nextS = p.s + step
+            end
+        end
+        out.sections[i] = { reverse = sec.reverse, length = sec.length, points = pts }
+    end
+    return out
+end
 
 --- a wall-clock in seconds, as fine as the machine has (QueryPerformanceCounter on Windows), for the mod's time
 Lab.clock = os.clock
@@ -327,6 +376,14 @@ do
         end
     end
 end
+
+-- LuaJIT's room for compiled code. Its defaults (maxtrace 1000, maxmcode 512 KB) are too small for one process that
+-- runs the lab's judge, the physics, the tests and the mod: once full, LuaJIT throws away every compiled trace and
+-- compiles them again (measured 2026-12-10: 31 flushes in three 40 s runs of TestTrafficLoad, the mod's time per
+-- frame 0.43 instead of 0.24 ms, a third of the process's time in the JIT compiler). With room enough each trace is
+-- compiled once. (The game's own settings are not the lab's: there the mod's code shares the room with the game's.)
+Lab.JIT_OPTIONS = { "maxtrace=30000", "maxmcode=32768" }
+if jit and jit.opt then jit.opt.start(unpack(Lab.JIT_OPTIONS)) end
 
 --- rule A's gap for speed v and deceleration d (the judge's own)
 local function requiredGap(v, d)
@@ -440,6 +497,10 @@ local function judgeGap(course, idx, q, front, hw, others, reach)
             local ux, uz = dx / len, dz / len
             ux0, uz0 = ux, uz
             local nx, nz = uz * hw, -ux * hw
+            -- (a part of another facing me, oncoming on its own lane: on my way only within my own width; proposed
+            -- lesson 4, the user's roads have their lanes 3.0 - 3.5 m apart)
+            local hwOwn = hw - Lab.MANY.sideMargin
+            local mx, mz = uz * hwOwn, -ux * hwOwn
             while nextS <= s0 + len do
                 if nextS > reach then return nil end
                 local f = nextS - s0
@@ -449,7 +510,10 @@ local function judgeGap(course, idx, q, front, hw, others, reach)
                     local lim = hw + o.shape.r
                     if ex * ex + ez * ez <= lim * lim then
                         for _, b in ipairs(o.shape.boxes) do
-                            if segmentTouchesBox(cx + nx, cz + nz, cx - nx, cz - nz, b) then
+                            local onc = sin(b.yaw) * ux + cos(b.yaw) * uz < Lab.MANY.oncomingCos
+                            local ex, ez = nx, nz
+                            if onc then ex, ez = mx, mz end
+                            if segmentTouchesBox(cx + ex, cz + ez, cx - ex, cz - ez, b) then
                                 return nextS - front, o.index
                             end
                         end
@@ -515,10 +579,27 @@ On a road network (lesson 3): challenge.network = "networks/<name>.xml" (relativ
 lines before the junction areas, default) or "merge" (today's, before every merge). Each vehicle's result then has
 junctions: its passages through junction areas (traffic.Junctions.log: arrivedAt, waitFrom, waitTo, wentAt, leftAt,
 waitedFor, the stop line).
+Tours (lesson 4, the user's real network): a vehicle with tour = { markers } and route = { from, prev } (where it
+stands and the node it came from) drives to the markers in turn for ever (traffic.Fleet plans each leg: the mod's
+work, timed; its first leg here before the run; its sections are not used); challenge.dwell (s or { lo, hi }: at each
+marker), planBudget (units per frame), maxCut (m); a chopper's "header": "folded" (Lab.MANY.foldedHeaderWidth).
+Its result then has arrivals { marker, node, t, left }, legs (Lab.legSummaries: where to, when, the corners cut, the
+worst lateral deviation and where), skipped markers; metrics.jackknifeAt. The run's result: stands (vehicles that
+stood on their way for standReport s or more: when, where, who they waited for), deadlocks (deadlockTime s or more:
+also failures), metrics.planning (plans, ms per plan, frames, units). Output options (challenge.output or opts):
+compact = true (samples rounded, without the parts for the swept path; junction logs only where it waited; legs
+without their node lists), sampleEvery, courseStep (m between the points of a tour's courses in the result).
+opts.timing also gives metrics.modTime.worst (ms, the worst frame), first (ms, the first frame: LuaJIT compiles the
+mod's code then, measured 2026-12-10 on the real network 7 ms cold, 2 ms warm), worstLater (ms, the worst frame after
+the first), over2ms / over5ms (frames), planningPerFrame,
+planningWorst; before the mod's part of each frame the garbage collector's debt (from the lab's own garbage) is paid
+outside the mod's time (gcStep), the collection the mod's own garbage causes is in it.
 ]]
 function Lab.runMany(challenge, opts)
     local o = {}
     for k, val in pairs(Lab.DEFAULTS) do o[k] = val end
+    o.courseStep = Lab.MANY.courseStep
+    for k, val in pairs(challenge.output or {}) do o[k] = val end      -- (what the page asks for: compact, ...)
     for k, val in pairs(opts or {}) do o[k] = val end
     local maxTime = challenge.maxTime or o.maxTime
     local obstacles = Obstacles.new(challenge.obstacles or {})
@@ -531,47 +612,111 @@ function Lab.runMany(challenge, opts)
             traffic:setNetwork(g, AD.junctionAreas(g, { mode = challenge.junctionMode or "area" }))
         end
     end
+    -- tours (lesson 4): the mod plans each leg (traffic.Fleet); the first one here, before the run
+    local fleet
+    for _, spec in ipairs(challenge.vehicles) do
+        if g and spec.tour and fleet == nil then
+            fleet = Fleet.new(g, nil, { budget = challenge.planBudget or o.planBudget, dwell = challenge.dwell,
+                                        maxCut = challenge.maxCut, clock = Lab.clock,
+                                        areas = traffic and traffic.network and traffic.network.areas })
+        end
+    end
+    local setupStart = Lab.clock()
     local all = {}
     for i, spec in ipairs(challenge.vehicles) do
         local kind = spec.vehicle or "rig"
-        local course = Course.new(spec.sections, { roundCorners = spec.roundCorners })
-        local v = makeVehicle(kind, startPose(spec, course), spec.trailer, spec.tractor)
+        local params
+        if kind == "chopper" and spec.header == "folded" then params = { headerWidth = Lab.MANY.foldedHeaderWidth } end
+        local course, route, member
+        if fleet and spec.tour then
+            local probe = makeVehicle(kind, { x = 0, z = 0, yaw = 0 }, spec.trailer, spec.tractor, params)
+            local tour, names = {}, {}
+            for k, name in ipairs(spec.tour) do
+                tour[k] = Lab.routeNode(g, name)
+                names[k] = tostring(name)
+            end
+            member = fleet:add(i, { vehicle = probe, tour = tour, names = names, at = Lab.routeNode(g, spec.route.from),
+                                    prev = spec.route.prev and Lab.routeNode(g, spec.route.prev) or nil,
+                                    dwell = spec.dwell })
+            repeat fleet:planNow(member) until member.state ~= "dwell"
+            assert(member.state == "driving", "vehicle " .. tostring(spec.name or i) .. ": no marker of its tour reachable")
+            course, route = member.course, member.route
+        else
+            course = Course.new(spec.sections, { roundCorners = spec.roundCorners })
+        end
+        local v = makeVehicle(kind, startPose(spec, course), spec.trailer, spec.tractor, params)
         local driver = Driver.new(v, course, { speed = spec.speed, reverseSpeed = spec.reverseSpeed,
-                                               lateralAcceleration = spec.lateralAcceleration })
+                                               lateralAcceleration = spec.lateralAcceleration,
+                                               strictJoint = member ~= nil })
         local rec = newRecorder(kind, course, spec, v, driver)
         rec.index, rec.name, rec.samples = i, spec.name or tostring(i), {}
         rec.startDelay, rec.hold = spec.startDelay or 0, o.holds and o.holds[i]
         all[i] = rec
-        local route
-        if g and spec.route then
+        if member then
+            member.vehicle, member.driver = v, driver
+            -- (its first leg was planned here before the run: its speed profiles too, else all 50 drivers work them out
+            -- in the first frame, 9 ms measured 2026-12-10)
+            driver:prepareProfiles(course)
+            rec.tour, rec.member = true, member
+            rec.legCourses = {}
+            rec:newLeg(course, member.legs[#member.legs])
+            table.insert(rec.legCourses, Lab.thinCourse(course, o.courseStep))
+        elseif g and spec.route then
             local r = AD.route(g, Lab.routeNode(g, spec.route.from), Lab.routeNode(g, spec.route.to))
             assert(r, "vehicle " .. rec.name .. ": no route")
             route = r.nodes
         end
         if traffic then traffic:add(v, driver, route and { route = route } or nil) end
     end
+    local setupTime = Lab.clock() - setupStart
+    if fleet then
+        fleet.traffic = traffic
+    end
+    -- a leg started in the mod's part of the frame (Fleet:update): the lab's records of it (the course thinned for the
+    -- result, the last leg's worst lateral) are made after the mod's part, not in its time (thinning a 4 km course:
+    -- up to 1.5 ms)
+    local legIds, legLegs, legCourses, nLegs = {}, {}, {}, 0
+    if fleet then
+        fleet.onLeg = function(id, leg, course)
+            nLegs = nLegs + 1
+            legIds[nLegs], legLegs[nLegs], legCourses[nLegs] = id, leg, course
+        end
+    end
     local n = #all
     local breaches, breachFailures, touchFailures, touched = {}, {}, {}, {}
     local t, nextSample, frame = 0, 0, 0
     local modTime, timedFrames, level1, checks0 = 0, 0, 0, traffic and traffic.stats.checks or 0
+    local worstFrame, worstFrameT, over2, over5, fleetTime, worstFleet = 0, nil, 0, 0, 0, 0
+    local firstFrame, worstLater = nil, 0
     local cmds, states = {}, {}
     local stuck, stuckSince = false, nil
+    local stands = {}
+    if fleet then fleet.clock = Lab.clock end
 
     local function closeEpisode(rec)
         local e = rec.episode
         if e then
             rec.episode = nil
-            table.insert(breaches, { vehicle = rec.name, t = e.t, gap = e.gap, required = e.required })
+            table.insert(breaches, { vehicle = rec.name, t = e.t, gap = e.gap, required = e.required,
+                                     x = e.x, z = e.z, ahead = e.ahead and all[e.ahead].name or nil })
             table.insert(breachFailures, string.format("vehicle %s at t=%.1f s: gap %.2f m < %.2f m", rec.name, e.t,
                     e.gap, e.required))
         end
+    end
+
+    --- is it on its way (not dwelling at a marker, not planning, not there)
+    local function onItsWay(rec)
+        if rec.frozen or rec.driver:isFinished() then return false end
+        return not rec.tour or rec.member.state == "driving"
     end
 
     while true do
         local allDone = true
         for _, rec in ipairs(all) do
             rec.idx, rec.q = rec:observe(obstacles)
-            if rec.driver:isFinished() then
+            if rec.tour then
+                allDone = false
+            elseif rec.driver:isFinished() then
                 rec.finishedAt = rec.finishedAt or t
             elseif not rec.frozen then
                 allDone = false
@@ -595,8 +740,8 @@ function Lab.runMany(challenge, opts)
                         touched[key] = true
                         local mover, other = all[j], all[i]
                         if abs(all[i].v.speed) > abs(all[j].v.speed) then mover, other = all[i], all[j] end
-                        table.insert(touchFailures, string.format("vehicle %s touched %s at t=%.1f s", mover.name,
-                                other.name, t))
+                        table.insert(touchFailures, string.format("vehicle %s touched %s at t=%.1f s (x %.0f, z %.0f)",
+                                mover.name, other.name, t, mover.v.x, mover.v.z))
                     end
                 end
             end
@@ -630,9 +775,11 @@ function Lab.runMany(challenge, opts)
                 if margin < -1e-9 then
                     local e = rec.episode
                     if e == nil then
-                        rec.episode = { t = t, gap = rec.gap, required = rec.required, worst = -margin }
+                        rec.episode = { t = t, gap = rec.gap, required = rec.required, worst = -margin, x = v.x,
+                                        z = v.z, ahead = rec.ahead }
                     elseif -margin > e.worst then
-                        e.t, e.gap, e.required, e.worst = t, rec.gap, rec.required, -margin
+                        e.t, e.gap, e.required, e.worst, e.x, e.z, e.ahead = t, rec.gap, rec.required, -margin, v.x,
+                                v.z, rec.ahead
                     end
                 else
                     closeEpisode(rec)
@@ -641,16 +788,45 @@ function Lab.runMany(challenge, opts)
                 closeEpisode(rec)
             end
         end
+        -- standing on its way: reported from standReport s on (who it waits for, where)
+        for i, rec in ipairs(all) do
+            if onItsWay(rec) and abs(rec.v.speed) < 0.05 then
+                rec.standSince = rec.standSince or t
+                if t - rec.standSince >= Lab.MANY.standReport then
+                    local st = rec.stand
+                    if st == nil then
+                        st = { vehicle = rec.name, index = i, from = rec.standSince, x = rec.v.x, z = rec.v.z }
+                        rec.stand = st
+                        stands[#stands + 1] = st
+                    end
+                    st.to = t
+                    if traffic then
+                        st.waitsFor = traffic:yieldTo(i) or traffic:ahead(i)
+                        st.junction = traffic:junction(i)
+                    end
+                end
+            else
+                rec.standSince, rec.stand = nil, nil
+            end
+        end
         if t >= nextSample - 1e-9 then
             nextSample = nextSample + o.sampleEvery
             for i, rec in ipairs(all) do
                 local s = rec:sample(t, rec.idx)
-                s.gap, s.requiredGap, s.ahead = rec.gap, rec.required, rec.ahead
+                if o.compact then
+                    s = Lab.compactSample(s)
+                else
+                    s.gap, s.requiredGap = rec.gap, rec.required
+                end
+                s.ahead = rec.ahead
                 if traffic then
-                    s.level, s.cap, s.yieldTo = traffic:level(i), traffic:cap(i), traffic:yieldTo(i)
+                    if not o.compact then s.level, s.cap = traffic:level(i), traffic:cap(i) end
+                    s.yieldTo = traffic:yieldTo(i)
                     -- on the road network: its next junction's state and how far its front is before the stop line
                     s.junction, s.toLine = traffic:junction(i)
+                    if o.compact and s.toLine then s.toLine = math.floor(s.toLine * 10 + 0.5) / 10 end
                 end
+                if rec.tour then s.leg, s.state = #rec.member.legs, rec.member.state end
                 table.insert(rec.samples, s)
             end
         end
@@ -662,6 +838,7 @@ function Lab.runMany(challenge, opts)
             local moving = false
             for _, rec in ipairs(all) do
                 if not rec.driver:isFinished() and math.abs(rec.v.speed) > 0.05 then moving = true end
+                if rec.tour and rec.member.state ~= "driving" and rec.member.state ~= "idle" then moving = true end
             end
             if moving then stuckSince = nil else stuckSince = stuckSince or t end
             if stuckSince and t - stuckSince >= o.stuckTime and t > 1 then
@@ -669,14 +846,28 @@ function Lab.runMany(challenge, opts)
                 break
             end
         end
-        -- the mod: Traffic and the drivers (timed), then the physics
+        -- the mod: the fleet's plans, Traffic and the drivers (timed), then the physics
         for i, rec in ipairs(all) do
             local v = rec.v
             local st = states[i] or {}
             states[i] = st
             st.pose, st.trailer = v:pose(), v.trailerPose and v:trailerPose() or nil
         end
+        -- (the lab's own garbage, the judge's and the samples': the collector's debt from it paid here, outside the
+        -- mod's time; "step" with 0 KB does the work owed and one small step more, it does not run a whole cycle.
+        -- In the mod's part the collector then works at its usual pace for the mod's own garbage: that is the mod's
+        -- cost. (Until 2026-12-10 a 2048 KB step each frame: a whole cycle over the 50-150 MB heap every few frames,
+        -- twice the wall time of a run, and none of the mod's own garbage counted.)
+        if o.timing and o.gcStep ~= false then collectgarbage("step", Lab.MANY.gcStep) end
         local c0 = o.timing and Lab.clock()
+        if fleet then
+            fleet:update(o.dt)
+            if o.timing then
+                local ft = Lab.clock() - c0
+                fleetTime = fleetTime + ft
+                if ft > worstFleet then worstFleet = ft end
+            end
+        end
         if o.beforeTraffic then o.beforeTraffic(frame, traffic) end
         if traffic then traffic:update(o.dt) end
         for i, rec in ipairs(all) do
@@ -687,7 +878,12 @@ function Lab.runMany(challenge, opts)
             cmds[i] = rec.driver:update(o.dt, states[i])
         end
         if o.timing then
-            modTime = modTime + (Lab.clock() - c0)
+            local ft = Lab.clock() - c0
+            modTime = modTime + ft
+            if ft > worstFrame then worstFrame, worstFrameT = ft, t end
+            if firstFrame == nil then firstFrame = ft elseif ft > worstLater then worstLater = ft end
+            if ft > 0.002 then over2 = over2 + 1 end
+            if ft > 0.005 then over5 = over5 + 1 end
             timedFrames = timedFrames + 1
             if traffic then
                 for i = 1, n do
@@ -695,10 +891,20 @@ function Lab.runMany(challenge, opts)
                 end
             end
         end
+        for k = 1, nLegs do
+            local rec = all[legIds[k]]
+            rec:newLeg(legCourses[k], legLegs[k])
+            table.insert(rec.legCourses, Lab.thinCourse(legCourses[k], o.courseStep))
+            legIds[k], legLegs[k], legCourses[k] = nil, nil, nil
+        end
+        nLegs = 0
         for i, rec in ipairs(all) do
             if not rec.frozen then
                 rec.v:step(o.dt, cmds[i])
-                if rec.v.isJackknifed and rec.v:isJackknifed() then rec.frozen = true end
+                if rec.v.isJackknifed and rec.v:isJackknifed() then
+                    rec.frozen = true
+                    rec.jackknife = { t = t, x = rec.v.x, z = rec.v.z }
+                end
             end
         end
         t = t + o.dt
@@ -710,28 +916,115 @@ function Lab.runMany(challenge, opts)
     for _, f in ipairs(breachFailures) do table.insert(failures, f) end
     for _, f in ipairs(touchFailures) do table.insert(failures, f) end
     for i, rec in ipairs(all) do
+        if rec.tour then rec:closeLeg() end
         local metrics, own, done = rec:finish(rec.finishedAt or t, maxTime)
         metrics.minGapMargin = rec.minGapMargin
         if rec.minGapMargin then minGapMargin = math.min(minGapMargin or huge, rec.minGapMargin) end
         finished = finished and done
         for _, f in ipairs(own) do table.insert(failures, "vehicle " .. rec.name .. ": " .. f) end
-        vehicles[i] = { name = rec.name, vehicle = rec.kind, dims = dimsOf(rec.v), course = rec.course,
+        local course = rec.course
+        if rec.tour then
+            course = { sections = {}, length = 0 }
+            for _, c in ipairs(rec.legCourses) do
+                for _, sec in ipairs(c.sections) do course.sections[#course.sections + 1] = sec end
+                course.length = course.length + c.length
+            end
+            metrics.sections = nil
+        end
+        vehicles[i] = { name = rec.name, vehicle = rec.kind, dims = dimsOf(rec.v), course = course,
                         finished = done, metrics = metrics, samples = rec.samples }
-        if traffic and traffic.vehicles[i].passages then
-            vehicles[i].junctions = Junctions.log(traffic.vehicles[i])
+        if rec.jackknife then
+            metrics.jackknifeAt = rec.jackknife
+            if g then metrics.jackknifeAt.node = Lab.nearestNode(g, rec.jackknife.x, rec.jackknife.z) end
+        end
+        if rec.tour then
+            local m = rec.member
+            vehicles[i].arrivals, vehicles[i].skipped = m.arrivals, m.skipped
+            vehicles[i].legs = Lab.legSummaries(g, m.legs, o.compact)
+            if #m.arrivals == 0 then table.insert(failures, "vehicle " .. rec.name .. ": never arrived") end
+        end
+        if traffic and (traffic.vehicles[i].passages or traffic.vehicles[i].history) then
+            vehicles[i].junctions = Junctions.log(traffic.vehicles[i], o.compact)
+        end
+    end
+    -- who stood long on its way, and the deadlocks (standing deadlockTime s or more), with who waited for whom
+    local deadlocks = {}
+    for _, st in ipairs(stands) do
+        st.duration = st.to - st.from
+        st.still = all[st.index].stand == st
+        if st.waitsFor then st.waitsForName = all[st.waitsFor] and all[st.waitsFor].name end
+        if g then st.node = Lab.nearestNode(g, st.x, st.z) end
+        if st.duration >= Lab.MANY.deadlockTime then
+            deadlocks[#deadlocks + 1] = st
+            table.insert(failures, string.format("vehicle %s stood %.0f s at t=%.0f s (x %.0f, z %.0f)%s", st.vehicle,
+                    st.duration, st.from, st.x, st.z, st.waitsForName and (", waiting for " .. st.waitsForName) or ""))
         end
     end
     local metrics = { minGapMargin = minGapMargin, breaches = breaches }
     if o.timing then
         metrics.modTime = { perFrame = timedFrames > 0 and modTime / timedFrames * 1000 or 0, frames = timedFrames,
+                            worst = worstFrame * 1000, worstAt = worstFrameT, over2ms = over2, over5ms = over5,
+                            first = (firstFrame or 0) * 1000, worstLater = worstLater * 1000,
+                            planningPerFrame = timedFrames > 0 and fleetTime / timedFrames * 1000 or 0,
+                            planningWorst = worstFleet * 1000,
                             level1 = timedFrames > 0 and level1 / timedFrames or 0,
                             checksPerFrame = timedFrames > 0 and traffic and (traffic.stats.checks - checks0)
                                     / timedFrames or 0 }
     end
+    if fleet then
+        local s = fleet.stats
+        metrics.planning = { plans = s.plans, routes = s.routes, maxUnitsPerFrame = s.maxUnitsPerFrame,
+                             maxFrames = s.maxFrames, worstMs = s.worstMs, meanMs = s.plans > 0 and s.ms / s.plans or 0,
+                             phases = s.phases,
+                             setupMs = setupTime * 1000 }
+    end
     if stuck then table.insert(failures, string.format("stuck: no one moved for %.0f s (t=%.1f s)", o.stuckTime, t)) end
     return { finished = finished, passed = #failures == 0, failures = failures, time = t, vehicles = vehicles,
-             stuck = stuck,
+             stuck = stuck, stands = stands, deadlocks = deadlocks,
              metrics = metrics }
+end
+
+--- a sample as the page needs it for a big run: rounded, without the swept-path parts
+function Lab.compactSample(s)
+    local function r(v, k) return v and math.floor(v * k + 0.5) / k end
+    return { t = r(s.t, 100), x = r(s.x, 100), z = r(s.z, 100), yaw = r(s.yaw, 1000), speed = r(s.speed, 100),
+             tx = r(s.tx, 100), tz = r(s.tz, 100), tyaw = r(s.tyaw, 1000), articulation = r(s.articulation, 10),
+             section = s.section }
+end
+
+--- the node of the network nearest to (x, z)
+function Lab.nearestNode(g, x, z)
+    local best, bd
+    for _, nd in ipairs(g.nodes) do
+        local d = (nd.x - x) ^ 2 + (nd.z - z) ^ 2
+        if bd == nil or d < bd then best, bd = nd.id, d end
+    end
+    return best
+end
+
+--- a tour's legs for the result: where to, when, how long; its corners cut (the largest and those it could not
+--- drive) and its worst lateral deviation with where
+function Lab.legSummaries(g, legs, compact)
+    local out = {}
+    for i, L in ipairs(legs) do
+        local cuts = {}
+        local worstCut
+        for _, c in ipairs(L.cuts) do
+            if worstCut == nil or c.cut > worstCut.cut then worstCut = c end
+            if not c.drivable or not compact then cuts[#cuts + 1] = c end
+        end
+        if compact and worstCut and worstCut.drivable then cuts[#cuts + 1] = worstCut end
+        local s = { to = L.to, toNode = L.toNode, from = L.from, start = L.start, arrive = L.arrive,
+                    length = L.length, nodes = #L.nodes, maxCut = L.maxCut, undrivable = L.undrivable,
+                    replans = L.replans, reverse = L.reverse, planFrames = L.planFrames, planUnits = L.planUnits,
+                    planMs = L.planMs, cuts = cuts, worstLateral = L.worstLateral,
+                    worstLateralReverse = L.worstLateralReverse, worstLateralX = L.worstLateralX,
+                    worstLateralZ = L.worstLateralZ }
+        if L.worstLateralX and g then s.worstLateralNode = Lab.nearestNode(g, L.worstLateralX, L.worstLateralZ) end
+        if not compact then s.route = L.nodes end
+        out[i] = s
+    end
+    return out
 end
 
 return Lab

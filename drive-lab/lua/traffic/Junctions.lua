@@ -51,6 +51,7 @@ Junctions.DEFAULTS = {
     gapExtra = 1,           -- m on top of rule A's gap
     accelFactor = 0.8,      -- of its acceleration a vehicle is assumed to have through the junction
     arriveWithin = 10,      -- m before the line: there it has arrived (first come)
+    wideOff = 1.0,          -- m its course may be off the area's path before it counts as wide (whole paths conflict)
     log = true,             -- keep each passage's times (for the lab)
 }
 
@@ -103,7 +104,7 @@ end
 -- setup
 
 --- each route node's s on the vehicle's way (the way runs through them: its course was drawn through them)
-local function routeS(run, g, nodes)
+local function routeS(run, g, nodes, tick)
     local xs, zs, ss, n = run.xs, run.zs, run.ss, run.n
     local out = {}
     local k = 1
@@ -124,6 +125,7 @@ local function routeS(run, g, nodes)
             if d < bestD then
                 bestD, bestS, bestK = d, ss[j] + (ss[j + 1] - ss[j]) * u, j
             end
+            if tick then tick() end
             if bestD < 1 and ss[j] > bestS + 20 then break end
         end
         out[i] = bestS
@@ -132,13 +134,60 @@ local function routeS(run, g, nodes)
     return out
 end
 
+Junctions.routeS = routeS
+
+--- is the vehicle wide in this passage: its course (its run from the entry to the exit) more than wideOff m off the
+--- area's path (AutoDrive's line: a corner cut), or turning tighter than its trailer allows (Driver.kJoint, on the road
+--- network: it will swing out), or a chopper turning (its tail swings out). Then the conflict boxes on AutoDrive's
+--- lines do not hold for it (proposed lesson 4).
+local function wideIn(T, r, P)
+    -- a chopper (rear wheels steering) turning swings its tail out, the other way round to a trailer: wide
+    if r.vehicle.kind == "chopper" and P.path.turn ~= "straight" then return true end
+    local run, poly = r.run, P.path.poly
+    local xs, zs, ss, n = run.xs, run.zs, run.ss, run.n
+    local J = T.jparams
+    local kJ = r.driver and r.driver.strictJoint and r.driver.kJoint
+    local k0 = 1
+    while k0 < n and ss[k0] < P.entryS do k0 = k0 + 1 end
+    local last
+    for k = k0, n, 2 do
+        if ss[k] > P.exitS then break end
+        last = k
+        local x, z = xs[k], zs[k]
+        local best = huge
+        for i = 2, #poly do
+            local ax, az = poly[i - 1][1], poly[i - 1][2]
+            local dx, dz = poly[i][1] - ax, poly[i][2] - az
+            local l2 = dx * dx + dz * dz
+            local u = l2 > 1e-12 and ((x - ax) * dx + (z - az) * dz) / l2 or 0
+            if u < 0 then u = 0 elseif u > 1 then u = 1 end
+            local ex, ez = ax + dx * u - x, az + dz * u - z
+            local d = ex * ex + ez * ez
+            if d < best then best = d end
+        end
+        if best > J.wideOff * J.wideOff then return true end
+        if kJ and k > 4 and k + 4 <= n then
+            -- the turn over 2 m each way
+            local ax, az, cx, cz = xs[k - 4], zs[k - 4], xs[k + 4], zs[k + 4]
+            local ab = sqrt((x - ax) ^ 2 + (z - az) ^ 2)
+            local bc = sqrt((cx - x) ^ 2 + (cz - z) ^ 2)
+            local ca = sqrt((ax - cx) ^ 2 + (az - cz) ^ 2)
+            if ab * bc * ca > 1e-9 then
+                local kk = abs(2 * ((x - ax) * (cz - az) - (z - az) * (cx - ax)) / (ab * bc * ca))
+                if kk > kJ * 1.05 then return true end
+            end
+        end
+    end
+    return false
+end
+
 --- the vehicle's passages through the junction areas on its route (once, when it is placed)
 function Junctions.setup(T, r)
     local net = T.network
     if net == nil or r.route == nil or r.passages ~= nil then return end
     local g, areas = net.g, net.areas
     local nodes = r.route
-    local s = routeS(r.run, g, nodes)
+    local s = r.preparedRouteS or routeS(r.run, g, nodes)
     r.routeS = s
     r.passages, r.pi = {}, 1
     local ringEdges = net.ringEdges
@@ -180,6 +229,7 @@ function Junctions.setup(T, r)
                 if P.stopS and ap.stop then
                     P.stopX, P.stopZ = ap.stop.x, ap.stop.z
                 end
+                P.wide = T.jparams.wide ~= false and wideIn(T, r, P) or false
                 table.insert(r.passages, P)
                 local present = T.present[area.id]
                 if present == nil then
@@ -305,7 +355,11 @@ local function free(T, r, P)
         if Q and oid ~= r.id then
             local o = vs[oid]
             if counts(T, r, P, o, Q) then
-                local box = AD.conflictBox(P.area, P.path, Q.path, r.hw + o.hw + T.params.mergeMargin)
+                local box = AD.conflictBoxFast(P.area, P.path, Q.path, r.hw + o.hw + T.params.mergeMargin)
+                if (P.wide or Q.wide) and P.approach ~= Q.approach then
+                    -- one of them wide (off AutoDrive's line): the whole of both paths through the area
+                    box = { a0 = 0, a1 = P.path.length, b0 = 0, b1 = Q.path.length, shared = false }
+                end
                 if box and not clearOf(T, r, P, o, Q, box) then return false, oid end
             end
         end
@@ -384,16 +438,23 @@ function Junctions.covers(T, r, o, s)
 end
 
 --- the vehicle's passages as the lab logs them
-function Junctions.log(r)
+function Junctions.log(r, onlyWaits)
     local out = {}
-    for i, P in ipairs(r.passages or {}) do
+    local all = {}
+    for _, P in ipairs(r.history or {}) do all[#all + 1] = P end       -- (earlier legs of a tour)
+    for _, P in ipairs(r.passages or {}) do all[#all + 1] = P end
+    for _, P in ipairs(all) do
+      if not onlyWaits or P.waitFrom then
+        local i = #out + 1
         local who = {}
         for id in pairs(P.waitedFor or {}) do who[#who + 1] = id end
         table.sort(who)
         out[i] = { area = P.area.id, approach = P.approach, turn = P.path.turn, priority = P.stopS == nil,
                    stopS = P.stopS, entryS = P.entryS, exitS = P.exitS, stopX = P.stopX, stopZ = P.stopZ,
                    arrivedAt = P.arrivedAt, waitFrom = P.waitFrom, waitTo = P.waitTo, wentAt = P.wentAt,
-                   leftAt = P.leftAt, forced = P.forced or false, waitedFor = who, state = P.state }
+                   leftAt = P.leftAt, forced = P.forced or false, waitedFor = who, state = P.state,
+                   wide = P.wide or nil }
+      end
     end
     return out
 end

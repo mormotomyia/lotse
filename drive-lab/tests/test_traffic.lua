@@ -366,6 +366,37 @@ function TestFollowing:testAVehicleBesideTheWayIsNoOneToBrakeFor()
     end
 end
 
+-- Proposed rule (lesson 4, the user's roads have their two lanes only 3.0 - 3.5 m apart): an oncoming vehicle on its
+-- own lane is no one to brake for as long as its outline stays out of my own width (the 0.5 m side margin of rule A's
+-- corridor is not for oncoming traffic); it is on my way once it is in my own width.
+local function oncoming(apart, x0)
+    local north = { name = "north", vehicle = "rig", tractor = "fendt1050", trailer = "cargos760",
+                    sections = straight(0, 0, 120), speed = 4 }
+    local south = { name = "south", vehicle = "rig", tractor = "fendt1050", trailer = "cargos750",
+                    sections = { { points = { { x = apart, z = x0 or 120 }, { x = apart, z = 0 } } } }, speed = 4 }
+    return { vehicles = { north, south }, maxTime = 120 }
+end
+
+function TestFollowing:testAnOncomingVehicleOnTheNeighbouringLaneIsNoOneToBrakeFor()
+    -- the map's lanes 3.2 m apart: a Fendt 1050 is 2.9 m wide, 0.3 m between them as they pass
+    local c = oncoming(3.2)
+    local r = Lab.runMany(c)
+    lu.assertTrue(r.passed, failures(r))
+    -- neither slows down because of the other: as fast as each alone
+    for i, alone in ipairs(c.vehicles) do
+        local solo = Lab.runMany({ vehicles = { alone }, maxTime = 120 })
+        lu.assertAlmostEquals(r.vehicles[i].metrics.time, solo.vehicles[1].metrics.time, 1e-6)
+    end
+end
+
+function TestFollowing:testAnOncomingVehicleInMyOwnWidthIsOnMyWay()
+    -- 2.5 m apart: they would touch; both stop with rule A's gap
+    local r = Lab.runMany(oncoming(2.5), { stuckTime = 10 })
+    lu.assertEquals(#r.metrics.breaches, 0, failures(r))
+    for _, f in ipairs(r.failures) do lu.assertNil(f:find("touched", 1, true), f) end
+    lu.assertTrue(r.stuck)
+end
+
 function TestFollowing:testTheLabCatchesABreachOfRuleA()
     -- Scenario: The lab catches a breach of rule A (a run with the traffic switched off: the rear one drives into the
     -- front one)

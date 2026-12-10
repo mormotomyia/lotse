@@ -72,6 +72,7 @@ local huge, sqrt, max, min, abs, floor = math.huge, math.sqrt, math.max, math.mi
 local sin, cos = math.sin, math.cos
 local key = Grid.key
 local CHUNK = 8             -- segments (4 m) per chunk of a way
+local ONCOMING = -0.97      -- cos: a part of another facing within 14 deg of against me is oncoming (proposed lesson 4)
 
 function Traffic.requiredGap(v, d, p)
     p = p or Traffic.DEFAULTS
@@ -167,7 +168,7 @@ end
 --- the sections from `first` on that are driven in the same direction, as one way: flat arrays of x, z and s,
 --- led in by a straight piece behind the start (the body standing behind it is on it) and led out by one past the
 --- end (its front goes on past the end of its course: whoever stands there is on its way)
-local function buildRun(course, first, leadIn, leadOut)
+local function buildRun(course, first, leadIn, leadOut, tick)
     local sec = course.sections[first]
     local run = { xs = {}, zs = {}, ss = {}, reverse = sec.reverse, first = first, last = first, offset = {} }
     local xs, zs, ss = run.xs, run.zs, run.ss
@@ -189,6 +190,7 @@ local function buildRun(course, first, leadIn, leadOut)
         for k = from, #pts do
             n = n + 1
             xs[n], zs[n], ss[n] = pts[k].x, pts[k].z, base + pts[k].s
+            if tick then tick() end
         end
         base = base + sec.length
         run.last = i
@@ -289,13 +291,18 @@ function Traffic:unregister(r)
 end
 
 --- on a new way (it joins, or the next sections go the other way round): built and published once
-function Traffic:place(r)
+function Traffic:place(r, prepared)
     self:unregister(r)
     local driver = r.driver
     local idx = driver:sectionIndex()
     local sec = r.course.sections[idx]
     geometry(r, sec.reverse)
-    r.run = buildRun(r.course, idx, r.back + 2, r.front + r.params.standstillGap + 2)
+    if prepared and idx == 1 and prepared.course == r.course then
+        r.run = prepared.run
+        r.preparedRouteS = prepared.routeS
+    else
+        r.run = buildRun(r.course, idx, r.back + 2, r.front + r.params.standstillGap + 2)
+    end
     local vMax = sec.reverse and (driver.reverseSpeed or 0) or (driver.speed or 0)
     r.horizon = r.params.leaveFactor * Traffic.requiredGap(max(vMax, abs(r.vehicle.speed)), r.decel, r.params)
             + r.params.horizonExtra
@@ -319,6 +326,50 @@ function Traffic:add(vehicle, driver, opts)
     return id
 end
 
+--- a vehicle on a new way (the next leg of a tour: its driver has the new course already); opts.route: its route on
+--- the road network. Its passages through the junction areas of the old way are left (kept in r.history for the log).
+function Traffic:reroute(id, opts)
+    local r = self.vehicles[id]
+    if r.passages then
+        r.history = r.history or {}
+        for i, P in ipairs(r.passages) do
+            if i >= r.pi then
+                local present = self.present[P.area.id]
+                if present then present[r.id] = nil end
+            end
+            r.history[#r.history + 1] = P
+        end
+    end
+    r.passages, r.pi, r.routeS = nil, nil, nil
+    r.route = opts and opts.route
+    r.net = r.route ~= nil
+    r.course = r.driver.course
+    r.done = false
+    r.hitS, r.lineS = nil, nil
+    self:place(r, opts and opts.prepared)
+    r.preparedRouteS = nil
+end
+
+--- the work of a new way done beforehand (a pure function of the course and the route: the planner does it in its
+--- time slices, so the frame that switches to the new way only swaps it in): its way as one run, each route node's s
+function Traffic:prepareWay(id, course, route, yield, yieldEvery)
+    local r = self.vehicles[id]
+    local sec = course.sections[1]
+    local tmp = { vehicle = r.vehicle, params = r.params }
+    geometry(tmp, sec.reverse)
+    local tick
+    if yield then
+        local every, count = yieldEvery or 2000, 0
+        tick = function()
+            count = count + 1
+            if count >= every then yield(count) count = 0 end
+        end
+    end
+    local run = buildRun(course, 1, tmp.back + 2, tmp.front + r.params.standstillGap + 2, tick)
+    local routeS = route and self.network and Junctions.routeS(run, self.network.g, route, tick) or nil
+    return { course = course, run = run, routeS = routeS, points = run.n }
+end
+
 function Traffic:count()
     return #self.vehicles
 end
@@ -329,23 +380,30 @@ function Traffic:shape(o)
     o.shapeFrame = self.frame
     local boxes = o.vehicle:outline()
     local c, n = o.corners, 0
+    local bdx, bdz = o.bdx, o.bdz
+    if bdx == nil then
+        bdx, bdz = {}, {}
+        o.bdx, o.bdz = bdx, bdz
+    end
     local minX, maxX, minZ, maxZ = huge, -huge, huge, -huge
+    -- (the four corners written out and min / max instead of branches: as a loop with ifs LuaJIT could not compile
+    -- its side traces, "register coalescing too complex", and tried again and again inside the frame)
     for i = 1, #boxes do
         local b = boxes[i]
         local fx, fz = sin(b.yaw), cos(b.yaw)
+        bdx[i], bdz[i] = fx, fz                    -- (which way it faces: oncoming or not)
         local lx, lz = fz, -fx                     -- facing +z the left is +x
         local hw = b.width / 2
-        for j = 1, 4 do
-            local a = (j <= 2) and b.front or -b.rear
-            local w = (j == 1 or j == 4) and hw or -hw
-            local x, z = b.x + fx * a + lx * w, b.z + fz * a + lz * w
-            c[n + 1], c[n + 2] = x, z
-            n = n + 2
-            if x < minX then minX = x end
-            if x > maxX then maxX = x end
-            if z < minZ then minZ = z end
-            if z > maxZ then maxZ = z end
-        end
+        local bx, bz, af, ar, nhw = b.x, b.z, b.front, -b.rear, -hw
+        local x1, z1 = bx + fx * af + lx * hw, bz + fz * af + lz * hw       -- front left
+        local x2, z2 = bx + fx * af + lx * nhw, bz + fz * af + lz * nhw     -- front right
+        local x3, z3 = bx + fx * ar + lx * nhw, bz + fz * ar + lz * nhw     -- rear right
+        local x4, z4 = bx + fx * ar + lx * hw, bz + fz * ar + lz * hw       -- rear left
+        c[n + 1], c[n + 2], c[n + 3], c[n + 4] = x1, z1, x2, z2
+        c[n + 5], c[n + 6], c[n + 7], c[n + 8] = x3, z3, x4, z4
+        n = n + 8
+        minX, maxX = min(minX, x1, x2, x3, x4), max(maxX, x1, x2, x3, x4)
+        minZ, maxZ = min(minZ, z1, z2, z3, z4), max(maxZ, z1, z2, z3, z4)
     end
     o.nCorners = n
     o.cx, o.cz = (minX + maxX) / 2, (minZ + maxZ) / 2
@@ -393,6 +451,8 @@ function Traffic:corridorHit(a, o, limit)
     local run = a.run
     local xs, zs, ss, ccx, ccz, ccr = run.xs, run.zs, run.ss, run.ccx, run.ccz, run.ccr
     local hw, c, nc = a.hw, o.corners, o.nCorners
+    local hwOwn = hw - self.params.sideMargin  -- (oncoming: only its own width, see onc below)
+    local bdx, bdz = o.bdx, o.bdz
     local ocx, ocz = o.cx, o.cz
     local reach = hw + o.cr + 0.3            -- (+ half a segment: they are at most 0.5 m long)
     local lim2 = reach * reach
@@ -414,8 +474,13 @@ function Traffic:corridorHit(a, o, limit)
                     if len > 1e-9 then
                         local ux, uz = dx / len, dz / len
                         local best
+                        local bi = 0
                         for o8 = 0, nc - 8, 8 do
-                            local tmin, tmax = bandRange(x0, z0, ux, uz, hw, c, o8)
+                            -- a part of it facing me (oncoming, its own lane beside mine): on my way only within my
+                            -- own width (proposed lesson 4: the map's lanes are 3.0 - 3.5 m apart)
+                            bi = bi + 1
+                            local onc = ux * bdx[bi] + uz * bdz[bi] < ONCOMING
+                            local tmin, tmax = bandRange(x0, z0, ux, uz, onc and hwOwn or hw, c, o8)
                             if tmin and tmax >= 0 and tmin <= len then
                                 local s = s0 + max(0, tmin)
                                 if best == nil or s < best then best = s end
@@ -430,6 +495,26 @@ function Traffic:corridorHit(a, o, limit)
     return nil
 end
 
+--- do the ways run against each other at their points k (of run ar) and j (of run br)
+--- (plain branches, no and/or chains: called for every close pair of points, it has to stay in compiled code)
+local function oncomingAt(ar, k, br, j)
+    local axs, azs, bxs, bzs = ar.xs, ar.zs, br.xs, br.zs
+    local ux, uz, vx, vz
+    if k < ar.n then
+        ux, uz = axs[k + 1] - axs[k], azs[k + 1] - azs[k]
+    else
+        ux, uz = axs[k] - axs[k - 1], azs[k] - azs[k - 1]
+    end
+    if j < br.n then
+        vx, vz = bxs[j + 1] - bxs[j], bzs[j + 1] - bzs[j]
+    else
+        vx, vz = bxs[j] - bxs[j - 1], bzs[j] - bzs[j - 1]
+    end
+    local d = ux * vx + uz * vz
+    if d >= 0 then return false end
+    return d * d > 0.25 * (ux * ux + uz * uz) * (vx * vx + vz * vz)
+end
+
 --- where a's and b's ways come within both corridors (and mergeMargin) of each other ahead of both: s on a's way
 --- and on b's way, or nil; on a's way no farther than `limit` (s). Chunk circles first, then their points.
 function Traffic:findConflict(a, b, limit)
@@ -441,17 +526,8 @@ function Traffic:findConflict(a, b, limit)
     local aFirst, aLast, bFirst, bLast = a.cur + 1, a.hi, b.cur + 1, b.hi
     local bc0, bc1 = chunkOf(bFirst), chunkOf(bLast)
     limit = limit or huge
-    -- on the road network a lane running the other way (the other half of a two-way road) is no conflict
-    local oncoming
-    if a.net and b.net then
-        oncoming = function(k, j)
-            local k2, j2 = k < ar.n and k + 1 or k - 1, j < br.n and j + 1 or j - 1
-            local ux, uz = (axs[k2] - axs[k]) * (k2 - k), (azs[k2] - azs[k]) * (k2 - k)
-            local vx, vz = (bxs[j2] - bxs[j]) * (j2 - j), (bzs[j2] - bzs[j]) * (j2 - j)
-            local d = ux * vx + uz * vz
-            return d < -0.5 * sqrt((ux * ux + uz * uz) * (vx * vx + vz * vz))
-        end
-    end
+    -- a lane running the other way (the other half of a two-way road) is no conflict: an oncoming one is on my way
+    -- only once it is in my own width (corridorHit; proposed lesson 4); see oncomingAt
     for ca = chunkOf(aFirst), chunkOf(aLast) do
         local ka0 = (ca - 1) * CHUNK + 2
         if ass[ka0 - 1] > limit then return nil end
@@ -468,7 +544,7 @@ function Traffic:findConflict(a, b, limit)
                     if fx * fx + fz * fz <= rr * rr then
                         for j = j0, j1 do
                             local dx, dz = bxs[j] - x, bzs[j] - z
-                            if dx * dx + dz * dz <= D2 and not (oncoming and oncoming(k, j)) then
+                            if dx * dx + dz * dz <= D2 and not oncomingAt(ar, k, br, j) then
                                 if bestK == nil or k < bestK or (k == bestK and j < bestJ) then
                                     bestK, bestJ = k, j
                                 end

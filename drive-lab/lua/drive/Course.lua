@@ -6,7 +6,9 @@ License: GNU General Public License v3.0 or later, see LICENSE.
 What the user draws: sections, each a polyline driven in one direction; where two sections meet the vehicle stops and
 changes direction (a cusp). tests/test_course.lua describes it.
 
-Course.new(sections, { spacing = 0.5, roundCorners = r }) -> { sections = { { reverse, points, length } }, length }
+Course.new(sections, { spacing = 0.5, roundCorners = r, yield, yieldEvery = 2000 })
+    -> { sections = { { reverse, points, length } }, length }
+  yield(points): called every yieldEvery points made (a planner in time slices hands the time on)
   sections[i] = { reverse = bool, points = { {x, z}, ... } }
   points after resampling: { x, z, s (m from the section's start), yaw (direction of travel), curvature (1/m, > 0
   left in the direction of travel) }
@@ -75,8 +77,8 @@ local function rounded(pts, r)
     return out
 end
 
---- resampled every `spacing` m along the polyline
-local function resample(pts, spacing)
+--- resampled every `spacing` m along the polyline (tick(): once per point made, or nil)
+local function resample(pts, spacing, tick)
     local out = { { x = pts[1].x, z = pts[1].z, s = 0 } }
     local s, nextS = 0, spacing
     for i = 2, #pts do
@@ -87,6 +89,7 @@ local function resample(pts, spacing)
                 local f = (nextS - s) / len
                 table.insert(out, { x = a.x + (b.x - a.x) * f, z = a.z + (b.z - a.z) * f, s = nextS })
                 nextS = nextS + spacing
+                if tick then tick() end
             end
             s = s + len
         end
@@ -100,10 +103,11 @@ end
 
 --- heading (direction of travel) and curvature at every point (curvature: from the circle through the points
 --- `reach` m before and after it: drawn arcs are chords, their resampled points are not quite on the circle)
-local function annotate(pts, spacing)
+local function annotate(pts, spacing, tick)
     local n = #pts
     local k = math.max(1, math.floor(1.5 / spacing + 0.5))
     for i = 1, n do
+        if tick then tick() end
         local a = pts[math.max(1, i - 1)]
         local b = pts[math.min(n, i + 1)]
         pts[i].yaw = math.atan2(b.x - a.x, b.z - a.z)
@@ -136,10 +140,18 @@ function Course.new(sections, opts)
     opts = opts or {}
     local spacing = opts.spacing or 0.5
     local course = { sections = {}, length = 0 }
+    local tick
+    if opts.yield then
+        local every, count, yield = opts.yieldEvery or 2000, 0, opts.yield
+        tick = function()
+            count = count + 1
+            if count >= every then yield(count) count = 0 end
+        end
+    end
     for _, sec in ipairs(sections) do
         local pts = rounded(sec.points, opts.roundCorners)
-        local samples, length = resample(pts, spacing)
-        annotate(samples, spacing)
+        local samples, length = resample(pts, spacing, tick)
+        annotate(samples, spacing, tick)
         table.insert(course.sections, { reverse = sec.reverse == true, points = samples, length = length })
         course.length = course.length + length
     end
@@ -154,27 +166,34 @@ function Course.project(section, x, z, hint, window)
         window = window or 40
         from, to = math.max(1, hint - window), math.min(#pts - 1, hint + window)
     end
-    local best
+    -- (the best so far in locals, not a table per better point: this runs for every vehicle every frame)
+    local bestD2, bestI, bestU, bestX, bestZ
     for i = from, math.max(from, to) do
         local a, b = pts[i], pts[i + 1] or pts[i]
-        local dx, dz = b.x - a.x, b.z - a.z
+        local ax, az = a.x, a.z
+        local dx, dz = b.x - ax, b.z - az
         local l2 = dx * dx + dz * dz
-        local u = l2 > 1e-12 and math.max(0, math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / l2)) or 0
-        local px, pz = a.x + dx * u, a.z + dz * u
-        local d2 = (x - px) ^ 2 + (z - pz) ^ 2
-        if best == nil or d2 < best.d2 then
-            best = { d2 = d2, index = i, u = u, px = px, pz = pz }
+        local u = 0
+        if l2 > 1e-12 then
+            u = ((x - ax) * dx + (z - az) * dz) / l2
+            if u < 0 then u = 0 elseif u > 1 then u = 1 end
+        end
+        local px, pz = ax + dx * u, az + dz * u
+        local ex, ez = x - px, z - pz
+        local d2 = ex * ex + ez * ez
+        if bestI == nil or d2 < bestD2 then
+            bestD2, bestI, bestU, bestX, bestZ = d2, i, u, px, pz
         end
     end
-    local a, b = pts[best.index], pts[best.index + 1] or pts[best.index]
+    local a, b = pts[bestI], pts[bestI + 1] or pts[bestI]
     local yaw = math.atan2(b.x - a.x, b.z - a.z)
     if b == a then yaw = a.yaw end
     -- left of the direction of travel: facing +z the left is +x, i.e. (cos yaw, -sin yaw)
     local lx, lz = math.cos(yaw), -math.sin(yaw)
-    local lateral = (x - best.px) * lx + (z - best.pz) * lz
-    local s = a.s + (b.s - a.s) * best.u
-    local curvature = a.curvature + (b.curvature - a.curvature) * best.u
-    return { s = s, lateral = lateral, index = best.index, yaw = yaw, curvature = curvature, x = best.px, z = best.pz }
+    local lateral = (x - bestX) * lx + (z - bestZ) * lz
+    local s = a.s + (b.s - a.s) * bestU
+    local curvature = a.curvature + (b.curvature - a.curvature) * bestU
+    return { s = s, lateral = lateral, index = bestI, yaw = yaw, curvature = curvature, x = bestX, z = bestZ }
 end
 
 --- the curvature of the section at s

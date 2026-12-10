@@ -21,6 +21,10 @@ Backwards with a trailer that is the curvature the trailer shall drive; the arti
 articulation goes there (gainArticulation per metre): it steers the trailer by the articulation. It aims at most at
 the vehicle's joint limit less articulationMargin (Driver.aimLimit): its articulation follows the aim without
 overshooting (measured 2026-12-08), the margin is for the lag of the steering.
+Forwards with a trailer, once its articulation is within jointGuard of the aim (the joint's limit less
+articulationMargin), it steers no tighter towards the limit than the turn that holds the trailer there (kJoint), or
+than its course itself turns (a planned manoeuvre; strictJoint: not even then, on the road network it swings out
+wide where a corner is too tight for it): getting back onto its course it never jackknifes.
 Speed: its speed (backwards reverseSpeed, at most 10 km/h), on curves at most sqrt(lateralAcceleration / curvature)
 for everything within its braking distance ahead, braking with `deceleration` to stand at the end of a section.
 
@@ -49,6 +53,8 @@ Driver.DEFAULTS = {
     trailerGainHeading = 0.4,
     gainArticulation = 0.8,     -- 1/m
     articulationMargin = math.rad(5), -- backwards it aims at most this much below the vehicle's joint limit
+    jointGuard = math.rad(8),   -- forwards: from this much below that aim on, no tighter towards the limit than kJoint
+    strictJoint = false,        -- true: not even when its course turns tighter (on the road network: it swings out)
     endTolerance = 0.15,        -- m before the end of a section that counts as there
     stoppedSpeed = 0.05,        -- m/s
     creepSpeed = 0.3,           -- m/s, the slowest it drives on the way
@@ -92,11 +98,41 @@ function Driver.new(vehicle, course, opts)
     self.hitchOffset = vehicle.hitchOffset
     self.drawbarLength = vehicle.drawbarLength
     self.aimArticulation = rawget(self, "aimArticulation") or Driver.aimLimit(vehicle, self.articulationMargin)
+    if vehicle.kind == "rig" and self.drawbarLength then
+        -- the tractor's curvature whose steady turn holds the trailer at aimArticulation: sin a = k (L + h cos a)
+        local a, L, h = self.aimArticulation, self.drawbarLength, self.hitchOffset or 0
+        self.kJoint = math.sin(a) / (L + h * math.cos(a))
+    end
     self.course = course
     self.index = 1
     self.hint = 1            -- where on the section it is: from its start on (a way may come back over itself)
     self.arrived = false
     return self
+end
+
+--- a new course (the next leg of a tour): driven from its start, as a new driver would. The profiles of its sections
+--- worked out beforehand (prepareProfiles) are kept, the old course's are let go.
+function Driver:setCourse(course)
+    self.course = course
+    self.index, self.hint, self.arrived, self.projected = 1, 1, false, false
+    local old = self.profiles
+    self.profiles = nil
+    if old then
+        for _, sec in ipairs(course.sections) do
+            if old[sec] then
+                self.profiles = self.profiles or {}
+                self.profiles[sec] = old[sec]
+            end
+        end
+    end
+end
+
+--- the profiles of a course it will drive, worked out beforehand (a planner in time slices: tick() once per point,
+--- it may yield there), so the frame that starts the course does not
+function Driver:prepareProfiles(course, tick)
+    for _, sec in ipairs(course.sections) do
+        self:profileOf(sec, sec.reverse and self.reverseSpeed or self.speed, tick)
+    end
 end
 
 function Driver:isFinished()
@@ -112,7 +148,7 @@ local STOP = { curvature = 0, speed = 0 }
 --- the section's speed profile for vMax (worked out once): squared, at each point the speed it may have there for
 --- every curve from there on, braked in time with `deceleration`:
 --- profile[k] = min(vMax^2, lateralAcceleration / |curvature_k|, profile[k + 1] + 2 deceleration (s_k+1 - s_k))
-function Driver:profileOf(sec, vMax)
+function Driver:profileOf(sec, vMax, tick)
     self.profiles = self.profiles or {}
     local byV = self.profiles[sec]
     if byV == nil then
@@ -134,6 +170,7 @@ function Driver:profileOf(sec, vMax)
         if nextS then v2 = math.min(v2, nextV2 + 2 * self.deceleration * (nextS - p.s)) end
         prof[k] = v2
         nextV2, nextS = v2, p.s
+        if tick then tick() end
     end
     byV[vMax] = prof
     return prof
@@ -227,6 +264,20 @@ function Driver:update(dt, state)
     local c = self:steerPoint(sec, q, travelYaw, v, self.gainLateral, self.gainHeading)
     -- backwards the vehicle's curvature is the other way round to the one in its direction of travel
     local k = backing and -c or c
+    if not backing and self.kJoint and trailer and self.kind == "rig" then
+        -- forwards with a trailer near its joint's limit: no tighter towards it than the steady turn at aimArticulation
+        -- (lesson 4: a course that starts beside it, a corner cut where it stood, made it steer at full lock and
+        -- jackknife; further from the limit a tight wave may turn tighter for a moment)
+        -- (a course that itself turns tighter, a planned manoeuvre, is followed: the limit is then its own curvature)
+        local theta = normalise(yaw - (trailer.yaw or math.atan2(trailer.dirX, trailer.dirZ)))
+        if math.abs(theta) >= self.aimArticulation - self.jointGuard and k * theta > 0 then
+            local lim = self.kJoint
+            if not self.strictJoint then
+                lim = math.max(lim, 1.1 * math.abs(Course.curvatureAt(sec, q.s + math.max(0.5, math.abs(v) * self.preview))))
+            end
+            k = clamp(k, -lim, lim)
+        end
+    end
     return { curvature = clamp(k, -kMax, kMax), speed = backing and -v or v }
 end
 

@@ -290,3 +290,37 @@ function TestDriverSpeedCap:testTheSpeedProfileIsPrecomputedAndAsBefore()
         lu.assertAlmostEquals(d:speedAt(sec, s, 6), reference(s, 6), 1e-6)
     end
 end
+
+function TestDriverSpeedCap:testTheProfilesOfANewCourseCanBeWorkedOutBeforehand()
+    -- a course it will drive (a tour's leg, planned beforehand): its profiles worked out beforehand too (tick: once
+    -- per point, a planner in time slices may yield there), so the frame that starts it does not; they are the same
+    -- as worked out on the way
+    local rig = Vehicles.rig({ x = 0, z = 0, yaw = 0 })
+    local first = Course.new({ { points = { { x = 0, z = 0 }, { x = 0, z = 50 } } } })
+    local pts = arc(0, -15, 15, 0, math.rad(150))
+    local nextLeg = Course.new({ { points = pts }, { reverse = true, points = { pts[#pts], { x = pts[#pts].x - 20,
+                                                                                   z = pts[#pts].z } } } })
+    local d = Driver.new(rig, first, { speed = 6, reverseSpeed = 2 })
+    local fresh = Driver.new(rig, nextLeg, { speed = 6, reverseSpeed = 2 })
+    d:update(DT, { pose = rig:pose(), trailer = rig:trailerPose() })      -- (driving its first leg)
+    lu.assertNotNil(d.profiles[first.sections[1]])
+    local ticks = 0
+    d:prepareProfiles(nextLeg, function() ticks = ticks + 1 end)
+    lu.assertTrue(ticks >= #nextLeg.sections[1].points, "ticks once per point: " .. ticks)
+    d:setCourse(nextLeg)
+    local worked = 0
+    local profileOf = Driver.profileOf
+    for i, sec in ipairs(nextLeg.sections) do
+        local vMax = sec.reverse and 2 or 6
+        lu.assertEquals(d:profileOf(sec, vMax), fresh:profileOf(sec, vMax), "section " .. i)
+    end
+    -- nothing left to work out when it drives the new leg
+    d.profileOf = function(self, sec, vMax)
+        if not (self.profiles and self.profiles[sec] and self.profiles[sec][vMax]) then worked = worked + 1 end
+        return profileOf(self, sec, vMax)
+    end
+    d:update(DT, { pose = rig:pose(), trailer = rig:trailerPose() })
+    lu.assertEquals(worked, 0)
+    -- the old course's profiles are let go
+    lu.assertNil(d.profiles[first.sections[1]])
+end

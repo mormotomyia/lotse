@@ -44,6 +44,11 @@ end
 --- a challenge judged and asserted passed (-> true), or, an open one ("open": why it is not solved yet), only noted
 --- through `note` (default: printed) and not run (-> false)
 local function checkChallenge(name, c, note)
+    if c.suite then
+        -- a long run (lesson 4: 50 vehicles for 20 minutes) is judged by its own tests, on a shorter run
+        (note or print)(string.format("  [judged in %s] %s", tostring(c.suite), name))
+        return false
+    end
     if c.open then
         (note or print)(string.format("  [open, not judged] %s: %s", name, tostring(c.open)))
         return false
