@@ -330,6 +330,27 @@ function TestNetworkCli:testWritesThePagesJson()
     lu.assertEquals(r.bounds, { minX = -20, maxX = 50, minZ = -30, maxZ = 15 })
 end
 
+function TestNetworkCli:testShowsTheJunctionAreasAndTheirStopLines()
+    -- lesson 3: the junction areas (stop lines before them, decided by tests 2026-12-10), for the page to draw
+    local r = Json.decode(runNetworkCli('"' .. LAB .. '/networks/kreuzung.xml"'))
+    lu.assertEquals(#r.junctionAreas, 1)
+    local a = r.junctionAreas[1]
+    lu.assertEquals(a.id, 1)
+    lu.assertEquals(a.kind, "area")
+    lu.assertTrue(#a.nodes > 8)
+    lu.assertTrue(#a.polygon >= 3)
+    lu.assertNotNil(a.bounds.minX)
+    lu.assertEquals(#r.areaStopLines, 4)
+    for _, s in ipairs(r.areaStopLines) do
+        lu.assertEquals(s.area, 1)
+        lu.assertTrue(math.max(math.abs(s.x), math.abs(s.z)) > 12, "before the crossing")
+        lu.assertNotNil(s.dist)
+        lu.assertNotNil(s.node)
+    end
+    -- today's stop lines stay as they were
+    lu.assertEquals(#r.stopLines, 12)
+end
+
 function TestNetworkCli:testReadsStdin()
     local r = Json.decode(runNetworkCli('< "' .. SMALL .. '"'))
     lu.assertEquals(#r.nodes, 10)
@@ -472,8 +493,9 @@ function TestNetworkUserFile:testLoadsTheUsersNetworkFast()
     local g = AD.load(raw)
     local seconds = os.clock() - t0
     lu.assertEquals(g.mapName, "Flat_Acres_4X_map")
-    lu.assertEquals(#g.nodes, 9908)
-    lu.assertEquals(#g.markers, 40)
+    -- (the user keeps playing and editing the network: no exact counts)
+    lu.assertTrue(#g.nodes >= 9000, "nodes: " .. #g.nodes)
+    lu.assertTrue(#g.markers >= 40, "markers: " .. #g.markers)
     local merges, splits = 0, 0
     for _, j in ipairs(g.junctions) do
         if j.kind == "merge" then merges = merges + 1 else splits = splits + 1 end

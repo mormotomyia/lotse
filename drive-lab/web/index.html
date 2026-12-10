@@ -716,6 +716,7 @@ function challenge() {
   if ($('description').textContent) c.description = $('description').textContent;
   if (S.open) c.open = S.open;      // a scenario kept to show a known problem (not judged by the tests)
   if (S.network) c.network = S.network;   // the road network it drives on
+  if (S.junctionMode) c.junctionMode = S.junctionMode;   // the stop lines' placement (the crossing comparison)
   return c;
 }
 //--- a vehicle's entry from a single challenge or from one entry of a challenge's vehicles
@@ -741,6 +742,7 @@ function vehicleFrom(c, i) {
 function setChallenge(c) {
   S.open = c.open || null;
   S.network = c.network || null;
+  S.junctionMode = c.junctionMode || null;
   const list = c.vehicles && c.vehicles.length ? c.vehicles : [c];
   F.list = list.map(vehicleFrom); F.sel = 0;
   const first = list[0];
@@ -1246,7 +1248,9 @@ function prepNetwork(d) {
   groups.sort((p, q) => order(p) - order(q));
   // a stop line lies `dist` m before its merge (node) on its branch: the lane's direction there is the segment it lies
   // on (the nearest; it keeps clear of the other branches), else the direction into its branch's first node
-  const stops = (d.stopLines || []).map(s => {
+  // (the stop lines before each junction area, as rule D uses them since 2026-12-10; the older ones before the merge
+  // nodes only if a network has no areas)
+  const stops = (d.areaStopLines && d.areaStopLines.length ? d.areaStopLines : d.stopLines || []).map(s => {
     let best = Infinity, v = null;
     for (const g of groups) {
       const q = g.seg;

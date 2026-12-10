@@ -36,6 +36,7 @@ the lab's convention.
 local ADNetwork = {}
 
 local sqrt, floor, abs, atan2, max, min = math.sqrt, math.floor, math.abs, math.atan2, math.max, math.min
+local huge = math.huge
 
 ADNetwork.FLAG_SUBPRIO = 1
 ADNetwork.FLAG_TRAFFIC_SYSTEM = 2
@@ -373,6 +374,11 @@ ADNetwork.STOP_DEFAULTS = {
     reach = 50.0,           -- m: how far the other branches are followed from the merge
     maxDist = 60.0,         -- m: how far back a stop line is searched
     step = 0.1,             -- m: sampling along the branch
+    sideMargin = 0.5,       -- m each side of a vehicle's corridor (rule A, traffic.Traffic)
+    hitch = 0.85,           -- m: the hitch behind the tractor's reference point (the user's Fendt 1050)
+    pivot = 7.56,           -- m: from the hitch to the trailer's pivot (Cargos 760, the longest of the user's rigs)
+    turnAllowance = 1.0,    -- m a turning vehicle may come nearer than its lane (its front swings out, it settles)
+    settle = 6,             -- m after its turn it has settled on its lane
 }
 
 local CELL = 16
@@ -762,6 +768,766 @@ function ADNetwork.route(g, from, to, opts)
         end
     end
     return { nodes = nodes, points = points, length = length, cost = best[goal] }
+end
+
+---------------------------------------------------------------------------------------------------------------------
+-- junction areas and right of way (lesson 3, features/right_of_way.feature; decided by the user 2026-12-08 and
+-- 2026-12-10). AutoDrive has no rules for this; they belong to the network and are worked out once:
+--
+--   rings         one-way loops of a roundabout (the shortest cycle through a merge that turns the same way all
+--                 round, no turn above 45 deg at a node, a mean radius of at most 60 m)
+--   crossings     lanes that cross without a shared node
+--   areas         mode "area": merges, splits (not the ring's) and crossings, clustered when connected along lanes
+--                 within 30 m (never along the ring: each ring entry is an area of its own); mode "merge": every
+--                 merge an area of its own (today's stop lines: before every merge, on its branch)
+--   approaches    per area, every lane that enters it: its rank (ring 3, traffic system 2, else 1), its heading
+--                 (where it comes from), its stop line (none when it outranks every other approach of the area)
+--   paths         per area, every way through it from an approach to an exit, and whether it turns left, right or
+--                 goes straight on
+--   pathPriority  1. rank; 2. right before left; 3. opposite approaches: a left-turner yields to the oncoming one,
+--                 two left-turners: the first to arrive (0); 4. else the first to arrive (0)
+--   conflictBox   where two paths come closer than D (oncoming lanes ignored), on each path; shared when both go on
+--                 into the same lane
+---------------------------------------------------------------------------------------------------------------------
+
+ADNetwork.KEY = KEY
+ADNetwork.AREA_DEFAULTS = {
+    cluster = 30,           -- m along lanes: elements nearer than this are one area
+    back = 30,              -- m of the approach before an area's entry that belongs to its paths (conflict boxes)
+    ringRadius = 60,        -- m: a ring's mean radius at most
+    ringTurn = 45,          -- deg: a ring's turn at one node at most
+    reachAhead = 5,         -- m: a waiting vehicle's front this much before the first point others' corridors reach
+}
+
+local function unit(dx, dz)
+    local l = sqrt(dx * dx + dz * dz)
+    if l < 1e-12 then return 0, 0, 0 end
+    return dx / l, dz / l, l
+end
+
+local function nodeDist(a, b)
+    return sqrt((b.x - a.x) ^ 2 + (b.z - a.z) ^ 2)
+end
+
+local function edgeKey(a, b)
+    return a * KEY + b
+end
+
+--- the one-way loops of roundabouts: { nodes = { ids in driving order }, length, radius, turn = 1 left | -1 right,
+--- edges = { [a * KEY + b] = true } }
+function ADNetwork.rings(g, opts)
+    if g._rings then return g._rings end
+    local o = ADNetwork.AREA_DEFAULTS
+    if opts then
+        o = setmetatable(opts, { __index = ADNetwork.AREA_DEFAULTS })
+    end
+    local maxLen = 2 * math.pi * o.ringRadius + 1
+    local rings, inRing = {}, {}
+    for _, j in ipairs(g.junctions or ADNetwork.junctions(g)) do
+        local m = g.byId[j.node]
+        if j.kind == "merge" and not inRing[m.id] then
+            -- the shortest way from m back to m (Dijkstra, at most maxLen)
+            local dist, parent, done = { [m.id] = 0 }, {}, {}
+            local h = {}
+            heapPush(h, 0, m.id)
+            local bestLen, bestLast
+            while #h > 0 do
+                local top = heapPop(h)
+                local d, id = top[1], top[2]
+                if not done[id] and d <= maxLen then
+                    done[id] = true
+                    local n = g.byId[id]
+                    for _, oid in ipairs(n.out) do
+                        local nd = d + nodeDist(n, g.byId[oid])
+                        if oid == m.id then
+                            if bestLen == nil or nd < bestLen then bestLen, bestLast = nd, id end
+                        elseif oid ~= id and (dist[oid] == nil or nd < dist[oid]) then
+                            dist[oid], parent[oid] = nd, id
+                            heapPush(h, nd, oid)
+                        end
+                    end
+                end
+            end
+            if bestLast then
+                local rev = {}
+                local id = bestLast
+                while id ~= nil and id ~= m.id do
+                    rev[#rev + 1] = id
+                    id = parent[id]
+                end
+                local cyc = { m.id }
+                for i = #rev, 1, -1 do cyc[#cyc + 1] = rev[i] end
+                -- the same way round all the time, no sharp turn
+                local ok, sign, total = #cyc >= 3, 0, 0
+                local limit = math.rad(o.ringTurn)
+                for i = 1, #cyc do
+                    if not ok then break end
+                    local p, n, q = g.byId[cyc[(i - 2) % #cyc + 1]], g.byId[cyc[i]], g.byId[cyc[i % #cyc + 1]]
+                    local ax, az = unit(n.x - p.x, n.z - p.z)
+                    local bx, bz = unit(q.x - n.x, q.z - n.z)
+                    local turn = atan2(ax * bz - az * bx, ax * bx + az * bz)
+                    if abs(turn) > limit then ok = false end
+                    if abs(turn) > 1e-3 then
+                        local s = turn > 0 and 1 or -1
+                        if sign == 0 then sign = s elseif s ~= sign then ok = false end
+                    end
+                    total = total + turn
+                end
+                local radius = bestLen / (2 * math.pi)
+                if ok and abs(abs(total) - 2 * math.pi) < 0.2 and radius <= o.ringRadius then
+                    local edges = {}
+                    for i = 1, #cyc do
+                        inRing[cyc[i]] = true
+                        edges[edgeKey(cyc[i], cyc[i % #cyc + 1])] = true
+                    end
+                    -- (x east, z south: a turn with a positive cross product is a right turn on the map)
+                    rings[#rings + 1] = { nodes = cyc, length = bestLen, radius = radius, turn = -sign,
+                                          edges = edges }
+                end
+            end
+        end
+    end
+    g._rings = rings
+    return rings
+end
+
+--- do the segments p1-p2 and p3-p4 cross (inside both, not at an end): the point, or nil
+local function segmentsCross(x1, z1, x2, z2, x3, z3, x4, z4)
+    local dx1, dz1, dx2, dz2 = x2 - x1, z2 - z1, x4 - x3, z4 - z3
+    local den = dx1 * dz2 - dz1 * dx2
+    if abs(den) < 1e-12 then return nil end
+    local t = ((x3 - x1) * dz2 - (z3 - z1) * dx2) / den
+    local u = ((x3 - x1) * dz1 - (z3 - z1) * dx1) / den
+    if t <= 0 or t >= 1 or u <= 0 or u >= 1 then return nil end
+    return x1 + dx1 * t, z1 + dz1 * t
+end
+
+--- lanes that cross without a shared node: { a = { id1, id2 }, b = { id3, id4 }, x, z }
+function ADNetwork.crossings(g)
+    if g._crossings then return g._crossings end
+    local grid = segmentGrid(g)
+    local out, seen = {}, {}
+    local ax, az, bx, bz, key = grid.ax, grid.az, grid.bx, grid.bz, grid.key
+    local nSeg = #key
+    for _, cell in pairs(grid.cells) do
+        for i = 1, #cell do
+            local s = cell[i]
+            local sa, sb = floor(key[s] / KEY), key[s] % KEY
+            for j = i + 1, #cell do
+                local t = cell[j]
+                local lo, hi = min(s, t), max(s, t)
+                local pk = lo * (nSeg + 1) + hi
+                if not seen[pk] then
+                    seen[pk] = true
+                    local ta, tb = floor(key[t] / KEY), key[t] % KEY
+                    if sa ~= ta and sa ~= tb and sb ~= ta and sb ~= tb then
+                        local x, z = segmentsCross(ax[s], az[s], bx[s], bz[s], ax[t], az[t], bx[t], bz[t])
+                        if x then
+                            out[#out + 1] = { a = { sa, sb }, b = { ta, tb }, x = x, z = z }
+                        end
+                    end
+                end
+            end
+        end
+    end
+    table.sort(out, function(p, q)
+        if p.a[1] ~= q.a[1] then return p.a[1] < q.a[1] end
+        if p.a[2] ~= q.a[2] then return p.a[2] < q.a[2] end
+        if p.b[1] ~= q.b[1] then return p.b[1] < q.b[1] end
+        return p.b[2] < q.b[2]
+    end)
+    g._crossings = out
+    return out
+end
+
+--- the traffic system flag (AutoDrive: from the map's AI splines)
+local function isTrafficSystem(n)
+    return floor((n.flags or 0) / 2) % 2 == 1
+end
+
+--- the convex hull of points { {x, z} } (monotone chain), counter-clockwise in x/z
+local function hull(points)
+    local p = {}
+    for i, v in ipairs(points) do p[i] = v end
+    table.sort(p, function(a, b) return a[1] < b[1] or (a[1] == b[1] and a[2] < b[2]) end)
+    if #p < 3 then return p end
+    local function cross(o, a, b) return (a[1] - o[1]) * (b[2] - o[2]) - (a[2] - o[2]) * (b[1] - o[1]) end
+    local lower, upper = {}, {}
+    for _, v in ipairs(p) do
+        while #lower >= 2 and cross(lower[#lower - 1], lower[#lower], v) <= 0 do lower[#lower] = nil end
+        lower[#lower + 1] = v
+    end
+    for i = #p, 1, -1 do
+        local v = p[i]
+        while #upper >= 2 and cross(upper[#upper - 1], upper[#upper], v) <= 0 do upper[#upper] = nil end
+        upper[#upper + 1] = v
+    end
+    lower[#lower] = nil
+    upper[#upper] = nil
+    for _, v in ipairs(upper) do lower[#lower + 1] = v end
+    return lower
+end
+
+--- a polyline { {x, z, d} } through nodes (ids), d from the node `zeroAt` (index) on, resampled every `step` m
+local function polyline(g, ids, zeroAt, step)
+    local cum = { 0 }
+    for i = 2, #ids do
+        cum[i] = cum[i - 1] + nodeDist(g.byId[ids[i - 1]], g.byId[ids[i]])
+    end
+    local base = cum[zeroAt]
+    local out = {}
+    local first = g.byId[ids[1]]
+    out[1] = { first.x, first.z, -base }
+    for i = 2, #ids do
+        local a, b = g.byId[ids[i - 1]], g.byId[ids[i]]
+        local l = cum[i] - cum[i - 1]
+        local n = math.max(1, math.ceil(l / step - 1e-9))
+        for k = 1, n do
+            local f = k / n
+            out[#out + 1] = { a.x + (b.x - a.x) * f, a.z + (b.z - a.z) * f, cum[i - 1] + l * f - base }
+        end
+    end
+    return out
+end
+
+--- the approach's chain back from its entry: { entry, u, ... } (ids) while each node has exactly one way in, at most
+--- maxLen m
+local function chainBack(g, entry, first, maxLen)
+    local chain = branchChain(g, g.byId[entry], g.byId[first], maxLen)
+    local ids = {}
+    for i, n in ipairs(chain) do ids[i] = n.id end
+    return ids
+end
+
+--- the unit heading of the chain (ids, entry first) between d0 and d1 m back from its entry (as far as it goes)
+local function chainHeading(g, ids, d0, d1)
+    local pts = polyline(g, ids, 1, 1)
+    local total = pts[#pts][3]
+    local function at(d)
+        d = min(d, total)
+        for i = 2, #pts do
+            if pts[i][3] >= d then
+                local a, b = pts[i - 1], pts[i]
+                local f = (b[3] > a[3]) and (d - a[3]) / (b[3] - a[3]) or 0
+                return a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f
+            end
+        end
+        return pts[#pts][1], pts[#pts][2]
+    end
+    local x1, z1 = at(d1)
+    local x0, z0 = at(min(d0, max(0, total - 1)))
+    -- (the chain runs backwards: from d1 to d0 is the direction of travel)
+    local hx, hz = unit(x0 - x1, z0 - z1)
+    return hx, hz
+end
+
+--- where a rig's trailer goes when its tractor's reference point follows the polyline (each point { x, z, d }): the
+--- trailer's pivot for each point (it follows the hitch, `hitch` m behind the reference point, at `pivot` m; it starts
+--- straight behind the first point). Its trailer cuts the inside of a curve: that is where the trace runs.
+local function trailerTrace(poly, hitch, pivot)
+    local out = {}
+    local x0, z0 = poly[1][1], poly[1][2]
+    local hx, hz = 0, 1
+    if poly[2] then hx, hz = unit(poly[2][1] - x0, poly[2][2] - z0) end
+    local px, pz = x0 - hx * (hitch + pivot), z0 - hz * (hitch + pivot)
+    out[1] = { px, pz }
+    for i = 2, #poly do
+        local ux, uz = unit(poly[i][1] - poly[i - 1][1], poly[i][2] - poly[i - 1][2])
+        if ux ~= 0 or uz ~= 0 then hx, hz = ux, uz end
+        local cx, cz = poly[i][1] - hx * hitch, poly[i][2] - hz * hitch
+        local dx, dz = unit(cx - px, cz - pz)
+        px, pz = cx - dx * pivot, cz - dz * pivot
+        out[i] = { px, pz }
+    end
+    local minX, maxX, minZ, maxZ = huge, -huge, huge, -huge
+    for _, p in ipairs(out) do
+        minX, maxX, minZ, maxZ = min(minX, p[1]), max(maxX, p[1]), min(minZ, p[2]), max(maxZ, p[2])
+    end
+    out.minX, out.maxX, out.minZ, out.maxZ = minX, maxX, minZ, maxZ
+    return out
+end
+
+--- the distance from (px, pz) to the nearest of the traces (polylines with their bounds) within r, or r
+local function traceClearance(traces, px, pz, r)
+    local best = r
+    for _, t in ipairs(traces) do
+        if px >= t.minX - r and px <= t.maxX + r and pz >= t.minZ - r and pz <= t.maxZ + r then
+            for i = 2, #t do
+                local ax, az = t[i - 1][1], t[i - 1][2]
+                local dx, dz = t[i][1] - ax, t[i][2] - az
+                local l2 = dx * dx + dz * dz
+                local u = l2 > 0 and ((px - ax) * dx + (pz - az) * dz) / l2 or 0
+                if u < 0 then u = 0 elseif u > 1 then u = 1 end
+                local ex, ez = ax + dx * u - px, az + dz * u - pz
+                local d = sqrt(ex * ex + ez * ez)
+                if d < best then best = d end
+            end
+        end
+    end
+    return best
+end
+
+--- the stop line of an approach into a multi-element area: back from its entry along its chain, where the waiting
+--- vehicle (front, tractor, trailer swinging out) is clear of the other approaches' paths (not the oncoming ones),
+--- and its front is reachAhead m before the first point where others' corridors reach its own ways
+local function areaStopLine(g, grid, area, ai, o, oa)
+    local ap = area.approaches[ai]
+    local chainIds = chainBack(g, ap.entry, ap.edge[1], o.maxDist + o.length)
+    local chain = {}
+    for i, id in ipairs(chainIds) do chain[i] = g.byId[id] end
+    -- the others' segments: every path of another approach, without the ones running against this approach
+    local set, own = {}, {}
+    for _, p in ipairs(area.paths) do
+        if p.approach == ai then
+            for i = 2, #p.nodes do own[segKey(p.nodes[i - 1], p.nodes[i])] = true end
+        end
+    end
+    for _, p in ipairs(area.paths) do
+        if p.approach ~= ai then
+            for i = 2, #p.nodes do
+                local a, b = g.byId[p.nodes[i - 1]], g.byId[p.nodes[i]]
+                local ux, uz = unit(b.x - a.x, b.z - a.z)
+                local k = segKey(a.id, b.id)
+                if ux * ap.hx + uz * ap.hz > -0.7 and not own[k] then set[k] = true end
+            end
+        end
+    end
+    -- the trailers of the others' turning paths cut the inside of their curves
+    local traces = {}
+    for _, p in ipairs(area.paths) do
+        if p.approach ~= ai and p.turn ~= "straight" then traces[#traces + 1] = p.trace end
+    end
+    local cum = { 0 }
+    for i = 2, #chain do cum[i] = cum[i - 1] + nodeDist(chain[i - 1], chain[i]) end
+    local total = cum[#chain]
+    local half = o.width / 2
+    local need = half + (o.otherWidth or o.width) / 2 + o.margin
+    local needTrailer = need + o.swing
+    local step = o.step
+    local nSamples = floor(total / step)
+    local cache = {}
+    local function cl(k)
+        local v = cache[k]
+        if v == nil then
+            local x, z = pointAt(chain, cum, k * step)
+            v = min(clearance(grid, set, x, z, needTrailer), traceClearance(traces, x, z, needTrailer))
+            cache[k] = v
+        end
+        return v
+    end
+    local found
+    for k = 0, min(floor(o.maxDist / step), nSamples) do
+        local ok = true
+        for j = k, min(nSamples, k + floor(o.length / step)) do
+            local v = cl(j)
+            if v < need or ((j - k) * step > o.tractorLength and v < needTrailer) then ok = false break end
+        end
+        if ok then found = k break end
+    end
+    local dist = found and found * step or total
+    -- the front reachAhead m before the first point of its way (its lane, then its own paths) that another one's
+    -- outline can reach: a vehicle on another approach's path (the oncoming ones too: a left turn crosses them) or its
+    -- trailer cutting the curve; a turning one also swings its front out and settles only a few metres after the turn
+    -- (turnAllowance); their lanes from 10 m before the area on (a ring passing an entry)
+    local reach = half + o.sideMargin + (o.otherWidth or o.width) / 2
+    local clouds = {}
+    for _, p in ipairs(area.paths) do
+        if p.approach ~= ai then
+            local turning = p.turn ~= "straight"
+            local pts = { minX = huge, maxX = -huge, minZ = huge, maxZ = -huge }
+            local function put(x, z, extra)
+                pts[#pts + 1] = { x, z, extra }
+                pts.minX, pts.maxX = min(pts.minX, x), max(pts.maxX, x)
+                pts.minZ, pts.maxZ = min(pts.minZ, z), max(pts.maxZ, z)
+            end
+            for i, q in ipairs(p.poly) do
+                if q[3] >= -10 then
+                    put(q[1], q[2], (turning and q[3] <= p.length + o.settle) and o.turnAllowance or 0)
+                    if turning then put(p.trace[i][1], p.trace[i][2], 0) end
+                end
+            end
+            clouds[#clouds + 1] = pts
+        end
+    end
+    local R = reach + o.turnAllowance
+    local function reached(x, z)
+        for _, c in ipairs(clouds) do
+            if x >= c.minX - R and x <= c.maxX + R and z >= c.minZ - R and z <= c.maxZ + R then
+                for _, q in ipairs(c) do
+                    local r = reach + q[3]
+                    local dx, dz = q[1] - x, q[2] - z
+                    if dx * dx + dz * dz < r * r then return true end
+                end
+            end
+        end
+        return false
+    end
+    -- along its lane from as far back as a stop line may be, then along each of its own paths: the first point reached
+    local first
+    for k = floor(min(o.maxDist, total) / 0.5), 0, -1 do
+        local x, z = pointAt(chain, cum, k * 0.5)
+        if reached(x, z) then first = -k * 0.5 break end
+    end
+    if first == nil then
+        for _, p in ipairs(area.paths) do
+            if p.approach == ai then
+                for _, q in ipairs(polyline(g, p.nodes, 1, 0.5)) do
+                    if reached(q[1], q[2]) then
+                        if first == nil or q[3] < first then first = q[3] end
+                        break
+                    end
+                end
+            end
+        end
+    end
+    if first then dist = max(dist, oa.reachAhead - first) end
+    dist = max(dist, 0)
+    local x, z = pointAt(chain, cum, min(dist, total))
+    return { dist = dist, x = x, z = z, clear = found ~= nil }
+end
+
+--- the junction areas of the network for mode "area" (default) or "merge", worked out once per mode:
+--- { { id, kind = "area" | "merge", nodes = { ids }, nodeSet, approaches = { { edge = { u, v }, entry = v, rank,
+---   priority, hx, hz (heading), stop = { dist, x, z } or nil } }, exits = { { u, v } }, paths = { { approach, nodes,
+---   exit = { w, x }, length, turn = "left" | "straight" | "right", hx, hz (out) } }, bounds, polygon } ...,
+---   byApproachEdge = { [u * KEY + v] = { area, approach } }, mode }
+function ADNetwork.junctionAreas(g, opts)
+    opts = opts or {}
+    local mode = opts.mode or "area"
+    g._areas = g._areas or {}
+    if g._areas[mode] then return g._areas[mode] end
+    local oa = ADNetwork.AREA_DEFAULTS
+    local o = {}
+    for k, v in pairs(ADNetwork.STOP_DEFAULTS) do o[k] = v end
+    for k, v in pairs(opts.stopLines or {}) do o[k] = v end
+    local grid = segmentGrid(g)
+    local junctions = g.junctions or ADNetwork.junctions(g)
+    local ringEdges, ringNode = {}, {}
+    for _, r in ipairs(ADNetwork.rings(g)) do
+        for k in pairs(r.edges) do ringEdges[k] = true end
+        for _, id in ipairs(r.nodes) do ringNode[id] = true end
+    end
+
+    -- the elements: { nodes = { ids } }, and which element each node belongs to
+    local elements, elemOf = {}, {}
+    local function addElement(ids, kind)
+        local e = { nodes = ids, kind = kind, id = #elements + 1 }
+        elements[#elements + 1] = e
+        for _, id in ipairs(ids) do
+            elemOf[id] = elemOf[id] or {}
+            table.insert(elemOf[id], e.id)
+        end
+    end
+    for _, j in ipairs(junctions) do
+        if j.kind == "merge" then
+            addElement({ j.node }, "merge")
+        elseif mode == "area" and not ringNode[j.node] then
+            addElement({ j.node }, "split")
+        end
+    end
+    if mode == "area" then
+        for _, c in ipairs(ADNetwork.crossings(g)) do
+            addElement({ c.a[1], c.a[2], c.b[1], c.b[2] }, "crossing")
+        end
+    end
+
+    -- clusters (union-find): elements connected along lanes (either way, never along the ring) within `cluster` m
+    local parent = {}
+    for i = 1, #elements do parent[i] = i end
+    local function find(i)
+        while parent[i] ~= i do
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        end
+        return i
+    end
+    local function union(a, b)
+        a, b = find(a), find(b)
+        if a ~= b then parent[max(a, b)] = min(a, b) end
+    end
+    if mode == "area" then
+        for _, e in ipairs(elements) do
+            for _, start in ipairs(e.nodes) do
+                for _, dir in ipairs({ "out", "incoming" }) do
+                    local best = { [start] = 0 }
+                    local queue, head = { start }, 1
+                    while queue[head] do
+                        local id = queue[head]
+                        head = head + 1
+                        local n = g.byId[id]
+                        for _, nid in ipairs(n[dir]) do
+                            local ek = dir == "out" and edgeKey(id, nid) or edgeKey(nid, id)
+                            if nid ~= id and not ringEdges[ek] then
+                                local d = best[id] + nodeDist(n, g.byId[nid])
+                                if d <= oa.cluster and (best[nid] == nil or d < best[nid]) then
+                                    best[nid] = d
+                                    if elemOf[nid] then
+                                        for _, other in ipairs(elemOf[nid]) do union(e.id, other) end
+                                    end
+                                    queue[#queue + 1] = nid
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    local clusters, order = {}, {}
+    for _, e in ipairs(elements) do
+        local r = find(e.id)
+        if clusters[r] == nil then
+            clusters[r] = {}
+            order[#order + 1] = r
+        end
+        table.insert(clusters[r], e)
+    end
+
+    local areas = { byApproachEdge = {}, byNode = {}, mode = mode }
+    for _, r in ipairs(order) do
+        local cl = clusters[r]
+        local hasConflict = false
+        local elemNodes = {}
+        for _, e in ipairs(cl) do
+            if e.kind ~= "split" then hasConflict = true end
+            for _, id in ipairs(e.nodes) do elemNodes[id] = true end
+        end
+        if hasConflict then
+            -- the area's nodes: the elements' and those on the ways between them (forward, within `cluster` m)
+            local nodeSet = {}
+            for id in pairs(elemNodes) do nodeSet[id] = true end
+            if #cl > 1 then
+                for id in pairs(elemNodes) do
+                    local best, from = { [id] = 0 }, {}
+                    local queue, head = { id }, 1
+                    while queue[head] do
+                        local cur = queue[head]
+                        head = head + 1
+                        local n = g.byId[cur]
+                        for _, nid in ipairs(n.out) do
+                            if nid ~= cur and not ringEdges[edgeKey(cur, nid)] then
+                                local d = best[cur] + nodeDist(n, g.byId[nid])
+                                if d <= oa.cluster and best[nid] == nil then
+                                    best[nid], from[nid] = d, cur
+                                    queue[#queue + 1] = nid
+                                    if elemNodes[nid] then
+                                        local back = nid
+                                        while back ~= nil and back ~= id do
+                                            nodeSet[back] = true
+                                            back = from[back]
+                                        end
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+            local area = { id = #areas + 1, kind = (#cl == 1 and cl[1].kind == "merge") and "merge" or "area",
+                           nodeSet = nodeSet, nodes = {}, approaches = {}, exits = {}, paths = {}, boxes = {} }
+            for id in pairs(nodeSet) do area.nodes[#area.nodes + 1] = id end
+            table.sort(area.nodes)
+            -- the approaches and exits
+            for _, id in ipairs(area.nodes) do
+                local n = g.byId[id]
+                for _, uid in ipairs(unique(n.incoming)) do
+                    if not nodeSet[uid] and uid ~= id and contains(g.byId[uid].out, id) then
+                        local u = g.byId[uid]
+                        local rank = ringEdges[edgeKey(uid, id)] and 3
+                                or ((isTrafficSystem(u) and isTrafficSystem(n)) and 2 or 1)
+                        area.approaches[#area.approaches + 1] = { edge = { uid, id }, entry = id, rank = rank }
+                    end
+                end
+                for _, xid in ipairs(unique(n.out)) do
+                    if not nodeSet[xid] and xid ~= id then
+                        area.exits[#area.exits + 1] = { id, xid }
+                    end
+                end
+            end
+            -- the paths: from each approach's entry through the area's nodes to an exit
+            for ai, ap in ipairs(area.approaches) do
+                local function walk(ids, seen)
+                    local id = ids[#ids]
+                    local n = g.byId[id]
+                    for _, nid in ipairs(unique(n.out)) do
+                        if nid ~= id then
+                            if not nodeSet[nid] then
+                                local p = { approach = ai, nodes = {}, exit = { id, nid } }
+                                for i, v in ipairs(ids) do p.nodes[i] = v end
+                                area.paths[#area.paths + 1] = p
+                            elseif not seen[nid] then
+                                seen[nid] = true
+                                ids[#ids + 1] = nid
+                                walk(ids, seen)
+                                ids[#ids] = nil
+                                seen[nid] = nil
+                            end
+                        end
+                    end
+                end
+                walk({ ap.entry }, { [ap.entry] = true })
+            end
+            -- priority approaches, stop lines, headings
+            for ai, ap in ipairs(area.approaches) do
+                local top = true
+                for aj, other in ipairs(area.approaches) do
+                    if aj ~= ai and other.rank >= ap.rank then top = false end
+                end
+                ap.priority = top
+                if not top then
+                    if mode == "merge" then
+                        local s = stopLineOf(g, grid, g.byId[ap.entry], g.byId[ap.edge[1]], o)
+                        ap.stop = { dist = s.dist, x = s.x, z = s.z, clear = s.clear }
+                    end
+                end
+            end
+            for _, ap in ipairs(area.approaches) do
+                local d0 = ap.stop and ap.stop.dist or 0
+                ap.chain = chainBack(g, ap.entry, ap.edge[1], max(oa.back, d0 + 40))
+                ap.hx, ap.hz = chainHeading(g, ap.chain, d0 + 20, d0 + 30)
+            end
+            for _, p in ipairs(area.paths) do
+                local ap = area.approaches[p.approach]
+                local length = 0
+                for i = 2, #p.nodes do length = length + nodeDist(g.byId[p.nodes[i - 1]], g.byId[p.nodes[i]]) end
+                p.length = length
+                local w, x = g.byId[p.exit[1]], g.byId[p.exit[2]]
+                p.hx, p.hz = unit(x.x - w.x, x.z - w.z)
+                local cross, dot = ap.hx * p.hz - ap.hz * p.hx, ap.hx * p.hx + ap.hz * p.hz
+                local angle = atan2(cross, dot)
+                -- (x east, z south: a negative cross product turns to the left on the map)
+                p.turn = abs(angle) < math.rad(30) and "straight" or (angle < 0 and "left" or "right")
+                p.id = #area.paths
+                -- the polyline for the conflict boxes: the approach's chain back, then the path
+                local ids = {}
+                local back = math.max(oa.back, (ap.stop and ap.stop.dist or 0)) + 10
+                local chain = chainBack(g, ap.entry, ap.edge[1], back)
+                for i = #chain, 2, -1 do ids[#ids + 1] = chain[i] end
+                for _, id in ipairs(p.nodes) do ids[#ids + 1] = id end
+                -- and on past the exit until the trailer is out too (its trace sweeps on behind the tractor)
+                local cur = p.exit[2]
+                ids[#ids + 1] = cur
+                local ahead = nodeDist(g.byId[p.exit[1]], g.byId[cur])
+                while ahead < o.hitch + o.pivot + 4 do
+                    local outs = unique(g.byId[cur].out)
+                    if #outs ~= 1 or outs[1] == cur then break end
+                    ahead = ahead + nodeDist(g.byId[cur], g.byId[outs[1]])
+                    cur = outs[1]
+                    ids[#ids + 1] = cur
+                end
+                p.poly = polyline(g, ids, #chain, 0.5)
+                p.trace = trailerTrace(p.poly, o.hitch, o.pivot)
+            end
+            for i, p in ipairs(area.paths) do p.id = i end
+            if mode ~= "merge" then
+                for ai, ap in ipairs(area.approaches) do
+                    if not ap.priority then ap.stop = areaStopLine(g, grid, area, ai, o, oa) end
+                end
+            end
+            -- bounds and outline (for the page)
+            local pts = {}
+            local minX, maxX, minZ, maxZ = huge, -huge, huge, -huge
+            for _, id in ipairs(area.nodes) do
+                local n = g.byId[id]
+                pts[#pts + 1] = { n.x, n.z }
+                minX, maxX, minZ, maxZ = min(minX, n.x), max(maxX, n.x), min(minZ, n.z), max(maxZ, n.z)
+            end
+            for _, ap in ipairs(area.approaches) do
+                if ap.stop then pts[#pts + 1] = { ap.stop.x, ap.stop.z } end
+            end
+            area.bounds = { minX = minX, maxX = maxX, minZ = minZ, maxZ = maxZ }
+            area.polygon = hull(pts)
+            if #area.polygon < 3 then
+                area.polygon = { { minX - 2, minZ - 2 }, { maxX + 2, minZ - 2 }, { maxX + 2, maxZ + 2 },
+                                 { minX - 2, maxZ + 2 } }
+            end
+            areas[#areas + 1] = area
+            for ai, ap in ipairs(area.approaches) do
+                areas.byApproachEdge[edgeKey(ap.edge[1], ap.edge[2])] = { area = area, approach = ai }
+            end
+            for _, id in ipairs(area.nodes) do areas.byNode[id] = area end
+        end
+    end
+    g._areas[mode] = areas
+    return areas
+end
+
+--- who of two paths of an area goes first, as far as the network decides it: 1 p, -1 q, 0 the first to arrive
+function ADNetwork.pathPriority(area, p, q)
+    local A, B = area.approaches[p.approach], area.approaches[q.approach]
+    if A.rank ~= B.rank then return A.rank > B.rank and 1 or -1 end
+    local dot = A.hx * B.hx + A.hz * B.hz
+    if dot < -0.7 then
+        -- opposite: a left-turner yields to the oncoming one
+        local lp, lq = p.turn == "left", q.turn == "left"
+        if lp and not lq then return -1 end
+        if lq and not lp then return 1 end
+        return 0
+    end
+    local cross = A.hx * B.hz - A.hz * B.hx
+    if abs(cross) < 0.5 then return 0 end
+    -- B comes from A's right when it heads to A's left (facing +z the left is +x: left = (hz, -hx))
+    local towardsLeft = B.hx * A.hz - B.hz * A.hx
+    return towardsLeft > 0 and -1 or 1
+end
+
+--- where paths p and q of an area come closer than D (m; points of one within D of the other's polyline, oncoming
+--- pieces ignored): { a0, a1 (m along p from its entry), b0, b1 (along q), shared }, or nil; cached per D. Paths of
+--- the same approach are a queue, not a conflict. shared: both go on into the same lane (the box then reaches to
+--- the end of each path).
+function ADNetwork.conflictBox(area, p, q, D)
+    if p.approach == q.approach then return nil end
+    local key = p.id * 4096 + q.id
+    local byD = area.boxes[key]
+    local dk = floor(D * 10 + 0.5)
+    if byD == nil then
+        byD = {}
+        area.boxes[key] = byD
+    end
+    local hit = byD[dk]
+    if hit ~= nil then return hit or nil end
+    local shared = p.exit[1] == q.exit[1] and p.exit[2] == q.exit[2]
+    -- (each path as its tractor's line and its trailer's trace: the trailer cuts the inside of a curve)
+    local function near(px, pz, ux, uz, Q, D2)
+        for k = 2, #Q do
+            local ax, az, bx, bz = Q[k - 1][1], Q[k - 1][2], Q[k][1], Q[k][2]
+            local dx, dz = bx - ax, bz - az
+            local l2 = dx * dx + dz * dz
+            local t = l2 > 0 and ((px - ax) * dx + (pz - az) * dz) / l2 or 0
+            if t < 0 then t = 0 elseif t > 1 then t = 1 end
+            local ex, ez = ax + dx * t - px, az + dz * t - pz
+            if ex * ex + ez * ez < D2 then
+                local l = sqrt(l2)
+                if l < 1e-9 or (ux * dx + uz * dz) / l > -0.7 then return true end
+            end
+        end
+        return false
+    end
+    local function range(p, q)
+        local P, T = p.poly, p.trace
+        local lo, hi
+        local D2 = D * D
+        for i = 1, #P do
+            local px, pz = P[i][1], P[i][2]
+            local j = i < #P and i + 1 or i - 1
+            local ux, uz = unit((P[j][1] - px) * (j > i and 1 or -1), (P[j][2] - pz) * (j > i and 1 or -1))
+            if near(px, pz, ux, uz, q.poly, D2) or near(px, pz, ux, uz, q.trace, D2)
+                    or near(T[i][1], T[i][2], ux, uz, q.poly, D2) or near(T[i][1], T[i][2], ux, uz, q.trace, D2) then
+                local d = P[i][3]
+                if lo == nil or d < lo then lo = d end
+                if hi == nil or d > hi then hi = d end
+            end
+        end
+        return lo, hi
+    end
+    local a0, a1 = range(p, q)
+    local b0, b1 = range(q, p)
+    local box = false
+    if a0 and b0 then
+        box = { a0 = a0, a1 = shared and p.length or a1, b0 = b0, b1 = shared and q.length or b1, shared = shared }
+    end
+    byD[dk] = box
+    return box or nil
 end
 
 return ADNetwork

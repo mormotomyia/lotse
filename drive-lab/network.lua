@@ -2,7 +2,10 @@
 -- Prints an AutoDrive road network (network.ADNetwork) as JSON for the web page:
 -- { mapName, nodes = [ {id, x, z, flags} ], edges = [ {a, b, kind} ] (a dual pair once, kind "dual"),
 --   markers = [ {id, name, group, x, z} ], junctions = [ {node, kind = "split"|"merge", x, z} ],
---   stopLines = [ {node, branch, x, z, dist} ], bounds = {minX, maxX, minZ, maxZ}, seconds }
+--   stopLines = [ {node, branch, x, z, dist} ] (today's, before every merge),
+--   junctionAreas = [ {id, kind = "area"|"merge", nodes = [ids], polygon = [ {x, z} ], bounds} ] (lesson 3),
+--   areaStopLines = [ {area, approach, node (its entry), branch, x, z, dist (m before the entry), rank} ],
+--   bounds = {minX, maxX, minZ, maxZ}, seconds }
 -- on an error { "error": "..." }.
 local script = (arg and arg[0] or "drive-lab/network.lua"):gsub("\\", "/")
 local labDir = script:match("^(.*)/[^/]*$") or "."
@@ -55,9 +58,26 @@ local function toPage(g)
     for i, s in ipairs(g.stopLines) do
         stopLines[i] = { node = s.node, branch = s.branch, x = r2(s.x), z = r2(s.z), dist = r2(s.dist) }
     end
+    -- lesson 3: the junction areas (merges, splits and crossing lanes, clustered) and their stop lines (before the
+    -- area: decided by the comparison of 2026-12-10)
+    local junctionAreas, areaStopLines = {}, {}
+    for _, a in ipairs(AD.junctionAreas(g, { mode = "area" })) do
+        local poly = {}
+        for i, p in ipairs(a.polygon) do poly[i] = { x = r2(p[1]), z = r2(p[2]) } end
+        junctionAreas[#junctionAreas + 1] = { id = a.id, kind = a.kind, nodes = a.nodes, polygon = poly,
+            bounds = { minX = r2(a.bounds.minX), maxX = r2(a.bounds.maxX), minZ = r2(a.bounds.minZ),
+                       maxZ = r2(a.bounds.maxZ) } }
+        for ai, ap in ipairs(a.approaches) do
+            if ap.stop then
+                areaStopLines[#areaStopLines + 1] = { area = a.id, approach = ai, node = ap.entry, branch = ap.edge[1],
+                    x = r2(ap.stop.x), z = r2(ap.stop.z), dist = r2(ap.stop.dist), rank = ap.rank }
+            end
+        end
+    end
     if #g.nodes == 0 then minX, maxX, minZ, maxZ = 0, 0, 0, 0 end
     return { mapName = g.mapName or "", nodes = nodes, edges = edges, markers = markers, junctions = junctions,
-             stopLines = stopLines, bounds = { minX = r2(minX), maxX = r2(maxX), minZ = r2(minZ), maxZ = r2(maxZ) } }
+             stopLines = stopLines, junctionAreas = junctionAreas, areaStopLines = areaStopLines,
+             bounds = { minX = r2(minX), maxX = r2(maxX), minZ = r2(minZ), maxZ = r2(maxZ) } }
 end
 
 local ok, result = pcall(function()

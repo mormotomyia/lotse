@@ -44,6 +44,7 @@ speed, deceleration, size and outline(); the driver tells its course and section
 ]]
 
 local Grid = require("traffic.Grid")
+local Junctions = require("traffic.Junctions")
 
 local Traffic = {}
 Traffic.__index = Traffic
@@ -100,7 +101,36 @@ function Traffic.new(params)
     self.cands = {}
     self.frame, self.time, self.checkNo = 0, 0, 0
     self.stats = { checks = 0, candidates = 0 }
+    -- the road network (lesson 3): set by setNetwork; who is present in which junction area
+    self.present = {}
+    self.jparams = {}
+    for k, v in pairs(Junctions.DEFAULTS) do self.jparams[k] = v end
+    for k, v in pairs(self.params.junctions or {}) do self.jparams[k] = v end
     return self
+end
+
+--- the road network the vehicles with a route drive on: the graph (network.ADNetwork) and its junction areas
+--- (ADNetwork.junctionAreas, mode "area" or "merge")
+function Traffic:setNetwork(g, areas)
+    local AD = require("network.ADNetwork")
+    local ringEdges = {}
+    for _, ring in ipairs(AD.rings(g)) do
+        for k in pairs(ring.edges) do ringEdges[k] = true end
+    end
+    local ringNodes = {}
+    for _, ring in ipairs(AD.rings(g)) do
+        for _, id in ipairs(ring.nodes) do ringNodes[#ringNodes + 1] = g.byId[id] end
+    end
+    --- how far a node is from the nearest ring node (m)
+    local function ringDistance(n)
+        local best = huge
+        for _, m in ipairs(ringNodes) do
+            local d = (m.x - n.x) ^ 2 + (m.z - n.z) ^ 2
+            if d < best then best = d end
+        end
+        return sqrt(best)
+    end
+    self.network = { g = g, areas = areas, ringEdges = ringEdges, ringDistance = ringDistance }
 end
 
 ---------------------------------------------------------------------------------------------------------------------
@@ -274,13 +304,16 @@ function Traffic:place(r)
     self:register(r)
     r.limitS, r.ahead, r.yieldTo = nil, nil, nil
     r.due = true
+    Junctions.setup(self, r)
 end
 
-function Traffic:add(vehicle, driver)
+--- a vehicle and its driver; opts.route: its route on the road network (node ids, setNetwork first)
+function Traffic:add(vehicle, driver, opts)
     local id = #self.vehicles + 1
     local r = { id = id, vehicle = vehicle, driver = driver, course = driver.course, params = self.params,
                 level = 0, levelSince = -huge, slot = id % self.params.checkFrames, due = true, done = false,
-                corners = {}, nCorners = 0, shapeFrame = -1, stamp = 0, list = {}, nList = 0 }
+                corners = {}, nCorners = 0, shapeFrame = -1, stamp = 0, list = {}, nList = 0,
+                route = opts and opts.route, net = (opts and opts.route) and true or false }
     self.vehicles[id] = r
     self:place(r)
     return id
@@ -408,6 +441,17 @@ function Traffic:findConflict(a, b, limit)
     local aFirst, aLast, bFirst, bLast = a.cur + 1, a.hi, b.cur + 1, b.hi
     local bc0, bc1 = chunkOf(bFirst), chunkOf(bLast)
     limit = limit or huge
+    -- on the road network a lane running the other way (the other half of a two-way road) is no conflict
+    local oncoming
+    if a.net and b.net then
+        oncoming = function(k, j)
+            local k2, j2 = k < ar.n and k + 1 or k - 1, j < br.n and j + 1 or j - 1
+            local ux, uz = (axs[k2] - axs[k]) * (k2 - k), (azs[k2] - azs[k]) * (k2 - k)
+            local vx, vz = (bxs[j2] - bxs[j]) * (j2 - j), (bzs[j2] - bzs[j]) * (j2 - j)
+            local d = ux * vx + uz * vz
+            return d < -0.5 * sqrt((ux * ux + uz * uz) * (vx * vx + vz * vz))
+        end
+    end
     for ca = chunkOf(aFirst), chunkOf(aLast) do
         local ka0 = (ca - 1) * CHUNK + 2
         if ass[ka0 - 1] > limit then return nil end
@@ -424,7 +468,7 @@ function Traffic:findConflict(a, b, limit)
                     if fx * fx + fz * fz <= rr * rr then
                         for j = j0, j1 do
                             local dx, dz = bxs[j] - x, bzs[j] - z
-                            if dx * dx + dz * dz <= D2 then
+                            if dx * dx + dz * dz <= D2 and not (oncoming and oncoming(k, j)) then
                                 if bestK == nil or k < bestK or (k == bestK and j < bestJ) then
                                     bestK, bestJ = k, j
                                 end
@@ -568,6 +612,8 @@ function Traffic:check(r, gather)
             -- a merge or crossing, unless I am ahead of it on its way
             local sA, sB = self:findConflict(r, o, hitS)
             if sA and self:corridorHit(o, r) then sA = nil end
+            -- in a junction area both pass, rule D decides (Junctions)
+            if sA and r.net and Junctions.covers(self, r, o, sA) then sA = nil end
             if sA then
                 if self:priority(r, o, sA, sB) == o.id and (lineS == nil or sA < lineS) then
                     lineS, lineId = sA, o.id
@@ -575,6 +621,12 @@ function Traffic:check(r, gather)
                 if nearS == nil or sA < nearS then nearS = sA end
             end
         end
+    end
+    -- rule D at its next stop line on the road network
+    if r.passages then
+        local jl, jy, jline = Junctions.check(self, r)
+        if jl and (lineS == nil or jl < lineS) then lineS, lineId = jl, jy end
+        if jline and (nearS == nil or jline < nearS) then nearS = jline end
     end
     r.ahead, r.yieldTo, r.lineS = hitId, lineId, lineS
     local limitS = hitS
@@ -592,6 +644,41 @@ function Traffic:check(r, gather)
     elseif (near == nil or near > P.leaveFactor * req) and self.time - r.levelSince >= P.dwell - 1e-9 then
         r.level, r.levelSince = 0, self.time
     end
+end
+
+--- the first s in s0..s1 on a's way where o's outline enters a's corridor, or nil (any stretch of its way, not
+--- only what it publishes)
+function Traffic:hitBetween(a, o, s0, s1)
+    self:shape(o)
+    local run = a.run
+    local xs, zs, ss, n = run.xs, run.zs, run.ss, run.n
+    local lo, hi = 1, n
+    while hi - lo > 1 do
+        local mid = floor((lo + hi) / 2)
+        if ss[mid] < s0 then lo = mid else hi = mid end
+    end
+    local hw, c, nc = a.hw, o.corners, o.nCorners
+    local ocx, ocz = o.cx, o.cz
+    local reach = hw + o.cr + 0.3
+    local lim2 = reach * reach
+    for k = max(2, lo + 1), n do
+        local x0, z0, s0k = xs[k - 1], zs[k - 1], ss[k - 1]
+        if s0k > s1 then return nil end
+        local x1, z1 = xs[k], zs[k]
+        local mx, mz = (x0 + x1) * 0.5 - ocx, (z0 + z1) * 0.5 - ocz
+        if mx * mx + mz * mz <= lim2 then
+            local dx, dz = x1 - x0, z1 - z0
+            local len = sqrt(dx * dx + dz * dz)
+            if len > 1e-9 then
+                local ux, uz = dx / len, dz / len
+                for o8 = 0, nc - 8, 8 do
+                    local tmin, tmax = bandRange(x0, z0, ux, uz, hw, c, o8)
+                    if tmin and tmax >= 0 and tmin <= len then return s0k + max(0, tmin) end
+                end
+            end
+        end
+    end
+    return nil
 end
 
 ---------------------------------------------------------------------------------------------------------------------
@@ -615,6 +702,9 @@ function Traffic:update(dt)
             elseif self:project(r, r.cur - P.window, r.cur + P.window) > P.lostDistance * P.lostDistance then
                 self:project(r, 1, r.run.n - 1)
             end
+            if r.passages then Junctions.advance(self, r) end
+        elseif r.passages and r.pi <= #r.passages then
+            Junctions.advance(self, r)
         end
         self:register(r)
     end
@@ -650,6 +740,14 @@ function Traffic:ahead(id) return self.vehicles[id].ahead end
 --- the one it waits for at a merge or crossing (id), or nil
 function Traffic:yieldTo(id) return self.vehicles[id].yieldTo end
 function Traffic:level(id) return self.vehicles[id].level end
+--- on the road network: the state at its next junction area ("approach", "held", "wait", "go", "committed",
+--- "priority") and how far its front is before that area's stop line (m, nil without one), or nil
+function Traffic:junction(id)
+    local r = self.vehicles[id]
+    local P = r.passages and r.passages[r.pi]
+    if P == nil then return nil end
+    return P.state, P.stopS and (P.stopS - (r.s + r.front)) or nil
+end
 
 --- only a field: no work, no allocation
 function Traffic:setLevel(id, level)

@@ -34,6 +34,8 @@ local Course = require("drive.Course")
 local Driver = require("drive.Driver")
 local Obstacles = require("world.Obstacles")
 local Traffic = require("traffic.Traffic")
+local Junctions = require("traffic.Junctions")
+local AD = require("network.ADNetwork")
 
 local Lab = {}
 
@@ -462,6 +464,38 @@ local function judgeGap(course, idx, q, front, hw, others, reach)
     end
 end
 
+--- drive-lab's own directory (where this file's lua/ is): challenge files name their network relative to it
+Lab.DIR = (function()
+    local src = debug.getinfo(1, "S").source or ""
+    local dir = src:gsub("%" .. string.char(92), "/"):match("^@(.*)/lua/Lab%.lua$")
+    return dir and dir ~= "" and dir or "."
+end)()
+
+local networks = {}
+
+--- a road network by its path (relative to drive-lab, or absolute), loaded once
+function Lab.network(path)
+    local full = path
+    local p = path:gsub("%" .. string.char(92), "/")
+    if not (p:match("^%a:/") or p:match("^/")) then full = Lab.DIR .. "/" .. path end
+    local g = networks[full]
+    if g == nil then
+        g = AD.load(full)
+        networks[full] = g
+    end
+    return g
+end
+
+--- a route's end (a marker's name or a node id) as a node id
+function Lab.routeNode(g, v)
+    if type(v) == "number" then return v end
+    local n = tonumber(v)
+    if n and g.byId[n] then return n end
+    local m = AD.markerByName(g, v)
+    assert(m, "no marker " .. tostring(v) .. " in the network")
+    return m.id
+end
+
 --[[
 Lab.runMany(challenge, opts): all vehicles in the same time steps. Each step: Traffic (the mod side) gets everyone's
 place and way and gives each driver its speed cap, each driver steers, each vehicle moves. The lab records every
@@ -474,7 +508,13 @@ challenge.vehicles = { { name, vehicle, tractor, trailer, sections, roundCorners
 opts: dt, sampleEvery, maxTime; traffic = false (no Traffic: drivers on their own); trafficParams (Traffic.new);
   holds = { [index] = { from, to } } (the driver of that vehicle is told to stand then); judge = "light" (only
   touching, not rule A: for many vehicles); timing = true (metrics.modTime: the mod's time per frame, Traffic and
-  the drivers, not the physics); beforeTraffic = function(frame, traffic) (in the timed part, for load tests).
+  the drivers, not the physics); beforeTraffic = function(frame, traffic) (in the timed part, for load tests);
+  stuckTime = s (the run ends when everyone not there yet has stood that long: result.stuck, a deadlock).
+On a road network (lesson 3): challenge.network = "networks/<name>.xml" (relative to drive-lab), each vehicle's route
+= { from, to } (marker names or node ids; its sections are the route's way), challenge.junctionMode = "area" (stop
+lines before the junction areas, default) or "merge" (today's, before every merge). Each vehicle's result then has
+junctions: its passages through junction areas (traffic.Junctions.log: arrivedAt, waitFrom, waitTo, wentAt, leftAt,
+waitedFor, the stop line).
 ]]
 function Lab.runMany(challenge, opts)
     local o = {}
@@ -484,6 +524,13 @@ function Lab.runMany(challenge, opts)
     local obstacles = Obstacles.new(challenge.obstacles or {})
     local traffic = o.traffic ~= false and Traffic.new(o.trafficParams) or nil
     local fullJudge = o.judge ~= "light"
+    local g
+    if challenge.network then
+        g = Lab.network(challenge.network)
+        if traffic then
+            traffic:setNetwork(g, AD.junctionAreas(g, { mode = challenge.junctionMode or "area" }))
+        end
+    end
     local all = {}
     for i, spec in ipairs(challenge.vehicles) do
         local kind = spec.vehicle or "rig"
@@ -495,13 +542,20 @@ function Lab.runMany(challenge, opts)
         rec.index, rec.name, rec.samples = i, spec.name or tostring(i), {}
         rec.startDelay, rec.hold = spec.startDelay or 0, o.holds and o.holds[i]
         all[i] = rec
-        if traffic then traffic:add(v, driver) end
+        local route
+        if g and spec.route then
+            local r = AD.route(g, Lab.routeNode(g, spec.route.from), Lab.routeNode(g, spec.route.to))
+            assert(r, "vehicle " .. rec.name .. ": no route")
+            route = r.nodes
+        end
+        if traffic then traffic:add(v, driver, route and { route = route } or nil) end
     end
     local n = #all
     local breaches, breachFailures, touchFailures, touched = {}, {}, {}, {}
     local t, nextSample, frame = 0, 0, 0
     local modTime, timedFrames, level1, checks0 = 0, 0, 0, traffic and traffic.stats.checks or 0
     local cmds, states = {}, {}
+    local stuck, stuckSince = false, nil
 
     local function closeEpisode(rec)
         local e = rec.episode
@@ -594,12 +648,26 @@ function Lab.runMany(challenge, opts)
                 s.gap, s.requiredGap, s.ahead = rec.gap, rec.required, rec.ahead
                 if traffic then
                     s.level, s.cap, s.yieldTo = traffic:level(i), traffic:cap(i), traffic:yieldTo(i)
+                    -- on the road network: its next junction's state and how far its front is before the stop line
+                    s.junction, s.toLine = traffic:junction(i)
                 end
                 table.insert(rec.samples, s)
             end
         end
         if allDone or t >= maxTime then
             break
+        end
+        -- stuck for ever (opts.stuckTime): everyone not there yet has stood that long
+        if o.stuckTime then
+            local moving = false
+            for _, rec in ipairs(all) do
+                if not rec.driver:isFinished() and math.abs(rec.v.speed) > 0.05 then moving = true end
+            end
+            if moving then stuckSince = nil else stuckSince = stuckSince or t end
+            if stuckSince and t - stuckSince >= o.stuckTime and t > 1 then
+                stuck = true
+                break
+            end
         end
         -- the mod: Traffic and the drivers (timed), then the physics
         for i, rec in ipairs(all) do
@@ -649,6 +717,9 @@ function Lab.runMany(challenge, opts)
         for _, f in ipairs(own) do table.insert(failures, "vehicle " .. rec.name .. ": " .. f) end
         vehicles[i] = { name = rec.name, vehicle = rec.kind, dims = dimsOf(rec.v), course = rec.course,
                         finished = done, metrics = metrics, samples = rec.samples }
+        if traffic and traffic.vehicles[i].passages then
+            vehicles[i].junctions = Junctions.log(traffic.vehicles[i])
+        end
     end
     local metrics = { minGapMargin = minGapMargin, breaches = breaches }
     if o.timing then
@@ -657,7 +728,9 @@ function Lab.runMany(challenge, opts)
                             checksPerFrame = timedFrames > 0 and traffic and (traffic.stats.checks - checks0)
                                     / timedFrames or 0 }
     end
+    if stuck then table.insert(failures, string.format("stuck: no one moved for %.0f s (t=%.1f s)", o.stuckTime, t)) end
     return { finished = finished, passed = #failures == 0, failures = failures, time = t, vehicles = vehicles,
+             stuck = stuck,
              metrics = metrics }
 end
 
