@@ -15,7 +15,12 @@ stopS (nil: its approach has priority), safeS }. The vehicle is present in the a
 Rule D, "free to the safe point" (the user's idea; nothing is reserved): at its stop line a vehicle goes only if
   (a) no one with priority reaches its conflict point before it is through, with rule A's gap (and 1 m), and
   (b) at its safe point (beyond the area's exit; on a ring, beyond the ring's exit) there is room for its whole
-      length + 5 m (no standing vehicle there).
+      length + 5 m (no one standing there, or about to stand: see `stands`).
+  Chained areas (the user's choice B, 2026-12-10, "don't block the box"): that place to stop must not be inside the
+  next junction area (it must end before the next area's stop line); where it is, (a) must hold for the next area too,
+  and so on to a place to stop, and (b) for the whole way from the first safe point to that place. It then goes
+  committed to all of them (their lines are no places to wait); the others count it as committed there.
+  A vehicle that starts inside an area, or between a stop line and its area, has its line where its front stands.
 It is checked within 2 x rule A's gap + junctionLook m of the line, every time the vehicle is checked. While the
 answer is no, the vehicle's limit is its stop line (its front stops there). Once it cannot stop comfortably before
 the line any more (comfortDecel), it is committed and goes.
@@ -25,7 +30,8 @@ Who counts for a vehicle at its line (the held-up rule: whoever waits at its own
   - one on an approach with priority (no line, e.g. the ring): always;
   - one still approaching its line: only if it goes first by the network's priority (pathPriority), or, where the
     network leaves it open (0), if it arrives first;
-  - one waiting at its line, or held up by the one ahead of it before its line: never.
+  - one waiting at its line, or held up by the one ahead of it before its line: never;
+  - one stuck behind me (I am ahead on its way, or the queue it is in ends at me or at one waiting for me): never.
 The checks run in vehicle order within a frame, so a circle of right-before-left breaks: the first one goes, the
 others then see it going.
 
@@ -52,6 +58,9 @@ Junctions.DEFAULTS = {
     accelFactor = 0.8,      -- of its acceleration a vehicle is assumed to have through the junction
     arriveWithin = 10,      -- m before the line: there it has arrived (first come)
     wideOff = 1.0,          -- m its course may be off the area's path before it counts as wide (whole paths conflict)
+    soonLine = 25,          -- m: one this close before a line it is not yet free to pass may stop there (room check)
+    roomReach = 20,         -- m: a vehicle whose position is farther than this (and half the corridor) from a stretch
+                            -- of the way is not in it (the quick look before the outline test of the room check)
     log = true,             -- keep each passage's times (for the lab)
 }
 
@@ -181,6 +190,30 @@ local function wideIn(T, r, P)
     return false
 end
 
+--- the sharpest curvature of the vehicle's own way (its course, rounded to what it can drive) from s0 to s1: the turn
+--- over 2 m each way, every 2 m
+local function runCurvature(run, s0, s1)
+    local xs, zs, ss, n = run.xs, run.zs, run.ss, run.n
+    local lo, hi = 1, n
+    while hi - lo > 1 do
+        local mid = floor((lo + hi) / 2)
+        if ss[mid] < s0 then lo = mid else hi = mid end
+    end
+    local k = 0
+    for i = max(lo, 5), n - 4, 4 do
+        if ss[i] > s1 then break end
+        local ax, az, bx, bz, cx, cz = xs[i - 4], zs[i - 4], xs[i], zs[i], xs[i + 4], zs[i + 4]
+        local ab = sqrt((bx - ax) ^ 2 + (bz - az) ^ 2)
+        local bc = sqrt((cx - bx) ^ 2 + (cz - bz) ^ 2)
+        local ca = sqrt((ax - cx) ^ 2 + (az - cz) ^ 2)
+        if ab * bc * ca > 1e-9 then
+            local kk = abs(2 * ((bx - ax) * (cz - az) - (bz - az) * (cx - ax)) / (ab * bc * ca))
+            if kk > k then k = kk end
+        end
+    end
+    return k
+end
+
 --- the vehicle's passages through the junction areas on its route (once, when it is placed)
 function Junctions.setup(T, r)
     local net = T.network
@@ -191,7 +224,56 @@ function Junctions.setup(T, r)
     r.routeS = s
     r.passages, r.pi = {}, 1
     local ringEdges = net.ringEdges
+    local function addPresent(area, P)
+        local present = T.present[area.id]
+        if present == nil then
+            present = {}
+            T.present[area.id] = present
+        end
+        -- (a route through the same area twice: present there with the first passage until it is done)
+        if present[r.id] == nil then present[r.id] = P end
+    end
+    -- a route that starts inside a junction area (a marker in it, e.g. the user's Feld 6): it stands there, its stop
+    -- line where its front is; the path is the area's way through that contains its start and its way out
     local i = 2
+    local inside = areas.byNode and areas.byNode[nodes[1]]
+    if inside then
+        local area = inside
+        local j = 1
+        while j < #nodes and area.nodeSet[nodes[j + 1]] do j = j + 1 end
+        local path, offset
+        for _, p in ipairs(area.paths) do
+            local pn = p.nodes
+            if pn[#pn] == nodes[j] and (j == #nodes or p.exit[2] == nodes[j + 1]) then
+                for q = 1, #pn do
+                    if pn[q] == nodes[1] and #pn - q == j - 1 then
+                        local same = true
+                        for u = 0, j - 1 do
+                            if pn[q + u] ~= nodes[1 + u] then same = false break end
+                        end
+                        if same then
+                            path, offset = p, 0
+                            for u = 2, q do
+                                local a, b = g.byId[pn[u - 1]], g.byId[pn[u]]
+                                offset = offset + sqrt((b.x - a.x) ^ 2 + (b.z - a.z) ^ 2)
+                            end
+                        end
+                        break
+                    end
+                end
+            end
+            if path then break end
+        end
+        if path then
+            local stopS = max(s[1], r.s + r.front)
+            local P = { area = area, approach = path.approach, path = path, entryS = s[1] - offset, exitS = s[j],
+                        safeS = s[j], stopS = stopS, vehicle = r.id, state = "approach", startsInside = true }
+            P.wide = T.jparams.wide ~= false and wideIn(T, r, P) or false
+            table.insert(r.passages, P)
+            addPresent(area, P)
+            i = j + 1
+        end
+    end
     while i <= #nodes do
         local hit = areas.byApproachEdge[nodes[i - 1] * KEY + nodes[i]]
         if hit then
@@ -231,17 +313,30 @@ function Junctions.setup(T, r)
                 end
                 P.wide = T.jparams.wide ~= false and wideIn(T, r, P) or false
                 table.insert(r.passages, P)
-                local present = T.present[area.id]
-                if present == nil then
-                    present = {}
-                    T.present[area.id] = present
-                end
-                present[r.id] = P
+                addPresent(area, P)
             end
             i = j + 1
         else
             i = i + 1
         end
+    end
+    -- the place to stop beyond each passage (the user's choice B, 2026-12-10): its whole length + 5 m from the safe
+    -- point on, before the next area's stop line (its entry, where its approach has no line). Where that does not fit,
+    -- the passage is chained to the next one: rule D asks for both at its line (Junctions.free).
+    local need = r.front + r.back + T.params.standstillGap
+    local list = r.passages
+    for idx = 1, #list do
+        -- (the next area beyond its safe point: on a ring the areas of the other entries it passes are part of its way
+        -- to the safe point)
+        local P, nxt = list[idx], idx + 1
+        while list[nxt] and list[nxt].entryS < P.safeS do nxt = nxt + 1 end
+        local N = list[nxt]
+        P.nextIdx = N and nxt or nil
+        P.index = idx
+        P.placeEnd = P.safeS + need
+        -- (how fast it can go through: the curves of its own course there, not AutoDrive's corners it cuts)
+        P.kmax = runCurvature(r.run, P.entryS, P.exitS + r.back)
+        P.fits = N == nil or P.placeEnd <= min(N.stopS or N.entryS, N.entryS)
     end
 end
 
@@ -256,7 +351,12 @@ function Junctions.advance(T, r)
         end
         P.state = "done"
         P.leftAt = T.time
-        T.present[P.area.id][r.id] = nil
+        -- present in the area with its next passage through it, if its route comes back to it
+        local nextP
+        for k = r.pi + 1, #list do
+            if list[k].area == P.area then nextP = list[k] break end
+        end
+        T.present[P.area.id][r.id] = nextP
         r.pi = r.pi + 1
         P = list[r.pi]
     end
@@ -269,7 +369,28 @@ end
 local function arrival(T, o, Q)
     if Q.arrivedAt then return Q.arrivedAt end
     local d = Q.stopS and (Q.stopS - (o.s + o.front)) or 0
-    return T.time + max(0, d - T.jparams.arriveWithin) / max(abs(o.vehicle.speed), 1)
+    -- (from its speed now up to its driver's: one standing far from the line, e.g. at the line of an area chained to
+    -- this one, gets going too)
+    local v = abs(o.vehicle.speed)
+    return T.time + timeTo(max(0, d - T.jparams.arriveWithin), v, o.vehicle.acceleration * T.jparams.accelFactor,
+            max(o.driver.speed or 3, v, 1))
+end
+
+--- the passage whose stop line the vehicle checks next, or nil: its current one; but through an area without a place
+--- to stop beyond it (committed there, or with priority) the next one's line comes before it is out of this one, it is
+--- checked already (once it went chained to it, the others count it as going there; the check at that line is still
+--- made: the others decided on their own meanwhile)
+local function nextLine(r)
+    local list = r.passages
+    if list == nil then return nil end
+    local i = r.pi
+    local P = list[i]
+    while P and (P.state == "committed" or P.stopS == nil) and not P.fits and list[i + 1] do
+        i = i + 1
+        P = list[i]
+    end
+    if P == nil or P.stopS == nil then return nil end
+    return P
 end
 
 --- does o (its passage Q) count for r at its line (passage P)
@@ -286,6 +407,12 @@ local function counts(T, r, P, o, Q)
     -- held up by the one ahead of it before its line, standing: it cannot come before that one (a queue that still
     -- moves may)
     if st == "held" and abs(o.vehicle.speed) < T.jparams.standing then return false end
+    -- going through an earlier one chained to this one (no place to stop between them): it goes here too, unless it
+    -- stands behind another one (then it comes after that one)
+    if cur ~= Q and cur and (cur.state == "go" or cur.state == "committed") and cur.chainTo and Q.index
+            and Q.index <= cur.chainTo then
+        return not (o.ahead and abs(o.vehicle.speed) < T.jparams.standing)
+    end
     local pr = AD.pathPriority(P.area, Q.path, P.path)
     if pr ~= 0 then return pr == 1 end
     local ta, tb = arrival(T, o, Q), arrival(T, r, P)
@@ -303,7 +430,7 @@ local function clearOf(T, r, P, o, Q, box)
     local cs_me, ce_me = P.entryS + box.a0, P.entryS + box.a1
     local aMe = r.vehicle.acceleration * J.accelFactor
     local vMe = abs(r.vehicle.speed)
-    local kmax = pathCurvature(P.path)
+    local kmax = P.kmax or pathCurvature(P.path)
     local vmaxMe = r.driver.speed or 3
     if kmax > 1e-6 then vmaxMe = min(vmaxMe, sqrt((r.driver.lateralAcceleration or 1.5) / kmax)) end
     vmaxMe = max(vmaxMe, 0.5)
@@ -312,7 +439,17 @@ local function clearOf(T, r, P, o, Q, box)
     local vO = abs(o.vehicle.speed)
     local vmaxO = max(o.driver.speed or 3, vO)
     if not box.shared then
-        local tT = timeTo(ce_me - rearMe, vMe, aMe, vmaxMe)
+        -- (a passage farther on, chained to the one at its line: up to its line at its driver's speed, the curves of
+        -- that area's path only from there)
+        local lead = max(0, (P.stopS or P.entryS) - (r.s + r.front))
+        local t0 = 0
+        if lead > 0 then
+            local vDrive = max(r.driver.speed or 3, vmaxMe)
+            t0 = timeTo(lead, vMe, aMe, vDrive)
+            vMe = min(vDrive, sqrt(vMe * vMe + 2 * aMe * lead))
+            rearMe = rearMe + lead
+        end
+        local tT = t0 + timeTo(ce_me - rearMe, min(vMe, vmaxMe), aMe, vmaxMe)
         local d, v = motion(tT, vO, aO, vmaxO)
         return fo + d + requiredGap(v, o.decel, Pp) + J.gapExtra <= cs_o
     end
@@ -331,59 +468,154 @@ local function clearOf(T, r, P, o, Q, box)
     end
 end
 
---- room at the safe point: no standing vehicle on its way from there for its length + 5 m (-> true, or false and
---- who stands there)
-local function room(T, r, P)
-    local s0 = P.safeS
-    local s1 = s0 + r.front + r.back + T.params.standstillGap
+--- does o stand, or is it about to stand (a place it is in is taken): it is at its marker (done), standing, waiting at
+--- its own stop line or held up before it, or closing up on one standing
+local function stands(T, o)
+    local still = T.jparams.standing
+    if o.done or abs(o.vehicle.speed) < still then return true end
+    local L = nextLine(o)
+    if L then
+        local st = L.state
+        if st == "wait" or st == "held" then return true end
+        -- (coming up to its line, not yet free to go on: it may stop there)
+        if st == "approach" and L.stopS - (o.s + o.front) < T.jparams.soonLine then return true end
+    end
+    local a = o.ahead and T.vehicles[o.ahead]
+    return a ~= nil and (a.done or abs(a.vehicle.speed) < still)
+end
+
+--- room on r's way from s0 to s1: no one standing (or about to stand, see stands) there (-> true, or false and who)
+local function room(T, r, s0, s1)
     local vs = T.vehicles
+    -- (a quick look first: where its way runs from s0 to s1, and who is near it at all)
+    local run = r.run
+    local xs, zs, ss, n = run.xs, run.zs, run.ss, run.n
+    local lo, hi = 1, n
+    while hi - lo > 1 do
+        local mid = floor((lo + hi) / 2)
+        if ss[mid] < s0 then lo = mid else hi = mid end
+    end
+    local minX, maxX, minZ, maxZ = huge, -huge, huge, -huge
+    local k = lo
+    while k <= n do
+        local x, z = xs[k], zs[k]
+        if x < minX then minX = x end
+        if x > maxX then maxX = x end
+        if z < minZ then minZ = z end
+        if z > maxZ then maxZ = z end
+        if ss[k] > s1 then break end
+        k = k + 2
+    end
+    local pad = r.hw + T.jparams.roomReach
+    minX, maxX, minZ, maxZ = minX - pad, maxX + pad, minZ - pad, maxZ + pad
     for oid = 1, #vs do
         local o = vs[oid]
-        if o ~= r and (o.done or abs(o.vehicle.speed) < T.jparams.standing) and T:hitBetween(r, o, s0, s1) then
-            return false, oid
+        if o ~= r then
+            local v = o.vehicle
+            local x, z = v.x, v.z
+            if x >= minX and x <= maxX and z >= minZ and z <= maxZ and stands(T, o) and T:hitBetween(r, o, s0, s1) then
+                return false, oid
+            end
         end
     end
     return true
 end
 
---- rule D for r at its line (passage P): free (true) or the one it waits for
-local function free(T, r, P)
+--- is o stuck behind r: it waits for r (yields to it at a merge), or r is the one ahead on o's way, or the one ahead
+--- of that one, and so on (a queue behind r), or one in that queue waits for r; and o is not on r's way itself. Then o
+--- cannot come before r: it is no reason for r to wait (else they would wait for each other in a circle. On the user's
+--- map: a route passes an area twice, its second stop line inside the area, on its own first path, the queue behind it
+--- "in the box"; a marker right at a merge, the one starting there with its front past its line, the one on the road
+--- with priority yielding to it)
+local function follows(T, o, r)
+    if r.ahead == o.id then return false end
+    if o.yieldTo == r.id then return true end
+    local vs = T.vehicles
+    local x = o
+    for _ = 1, 12 do
+        local a = x.ahead
+        if a == nil then return false end
+        if a == r.id then return true end
+        x = vs[a]
+        if x.yieldTo == r.id then return true end
+    end
+    return false
+end
+
+--- the conflicts of rule D (a) for r in passage P: nil, or the counted one it is not clear of
+local function conflict(T, r, P)
     local present = T.present[P.area.id]
     local vs = T.vehicles
     for oid = 1, #vs do
         local Q = present[oid]
         if Q and oid ~= r.id then
             local o = vs[oid]
-            if counts(T, r, P, o, Q) then
+            if counts(T, r, P, o, Q) and not follows(T, o, r) then
                 local box = AD.conflictBoxFast(P.area, P.path, Q.path, r.hw + o.hw + T.params.mergeMargin)
                 if (P.wide or Q.wide) and P.approach ~= Q.approach then
                     -- one of them wide (off AutoDrive's line): the whole of both paths through the area
                     box = { a0 = 0, a1 = P.path.length, b0 = 0, b1 = Q.path.length, shared = false }
                 end
-                if box and not clearOf(T, r, P, o, Q, box) then return false, oid end
+                if box and not clearOf(T, r, P, o, Q, box) then return oid end
             end
         end
     end
-    local ok, who = room(T, r, P)
-    if not ok then return false, who, true end
-    return true
+    return nil
 end
 
-local function commit(T, P)
+--- rule D for r at its line (passage P): free (true) or the one it waits for (and whether for room), and the last
+--- passage the check went to. Beyond P there must be a place to stop for its whole length + 5 m that is not inside
+--- the next junction area (P.fits); else it must be free to go through the next one too, and so on, to a place to
+--- stop (the user's choice B, 2026-12-10: don't block the box). That place, and all of its way from P's safe point to
+--- it, must have no one standing in it.
+local function free(T, r, P)
+    local list = r.passages
+    local Q = P
+    while true do
+        local who = conflict(T, r, Q)
+        if who then return false, who, false, Q end
+        local N = not Q.fits and Q.nextIdx and list[Q.nextIdx]
+        if not N then break end
+        Q = N
+    end
+    -- (its course ends before that: the place to stop is where it ends, at its marker or where it turns round)
+    local s1 = min(Q.placeEnd or (Q.safeS + r.front + r.back + T.params.standstillGap), r.run.endS or huge)
+    local ok, who = room(T, r, P.safeS, s1)
+    if not ok then return false, who, true, Q end
+    return true, nil, nil, Q
+end
+
+--- committed at P, and to the passages it went chained to (no place to stop between: their lines are no places to
+--- wait, it goes through them as decided at P's line; the others count it as committed there)
+local function commit(T, r, P)
     P.state = "committed"
     P.wentAt = T.time
     if P.waitFrom and not P.waitTo then P.waitTo = T.time end
+    local list = r.passages
+    for i = P.index + 1, P.chainTo or 0 do
+        local Q = list[i]
+        if Q.stopS and Q.state ~= "done" and Q.state ~= "committed" then
+            Q.state = "committed"
+            Q.wentAt = T.time
+            Q.chained = true
+        end
+    end
 end
 
 --- rule D at the vehicle's next stop line: -> the limit (s: its front stops rule A's standstill gap before it, at the
 --- line), who it waits for, the line (for its level); nil when it may go
 function Junctions.check(T, r)
-    local list = r.passages
-    local P = list and list[r.pi]
-    if P == nil or P.stopS == nil or P.state == "committed" or P.state == "done" then return nil end
+    local P = nextLine(r)
+    if P == nil or P.state == "committed" or P.state == "done" then return nil end
     local Pp, J = T.params, T.jparams
     local v = abs(r.vehicle.speed)
     local frontS = r.s + r.front
+    if not P.seen then
+        P.seen = true
+        -- standing past its line (but before the area) when first checked: it starts there (a marker between the line
+        -- and the area): its line where its front is
+        if frontS > P.stopS and frontS < P.entryS and v < J.standing then P.stopS, P.startsPastLine = frontS, true end
+    end
     local dLine = P.stopS - frontS
     -- held up before the line by the one ahead: it goes when that one has gone
     if r.hitS and r.hitS < P.stopS + Pp.standstillGap and dLine > -0.5 then
@@ -395,16 +627,18 @@ function Junctions.check(T, r)
         return nil
     end
     if dLine <= J.arriveWithin and not P.arrivedAt then P.arrivedAt = T.time end
-    local ok, who, full = free(T, r, P)
+    local ok, who, full, last = free(T, r, P)
     if ok then
         if P.state == "wait" and P.waitFrom and not P.waitTo then P.waitTo = T.time end
         P.state = "go"
-        if frontS + v * v / (2 * J.comfortDecel) + 0.5 >= P.stopS then commit(T, P) end
+        P.chainTo = last ~= P and last.index or nil
+        if frontS + v * v / (2 * J.comfortDecel) + 0.5 >= P.stopS then commit(T, r, P) end
         return nil, nil, P.stopS
     end
+    P.chainTo = nil
     if frontS + v * v / (2 * r.decel) > P.stopS + 0.5 then
         -- it cannot stop before the line any more
-        commit(T, P)
+        commit(T, r, P)
         P.forced = true
         return nil
     end
@@ -436,6 +670,14 @@ function Junctions.covers(T, r, o, s)
     end
     return false
 end
+
+-- the parts, for tests/test_junctions.lua
+Junctions.counts = counts
+Junctions.clearOf = clearOf
+Junctions.room = room
+Junctions.free = free
+Junctions.stands = stands
+Junctions.follows = follows
 
 --- the vehicle's passages as the lab logs them
 function Junctions.log(r, onlyWaits)

@@ -68,6 +68,35 @@ function TestCourse:testSharpCornersAreRoundedWithTheGivenRadius()
     lu.assertTrue(near > 2, "it does not go through the sharp corner")
 end
 
+--- a polyline given as flat arrays (drive.RouteCourse's sections: no table per point) makes the same course as the
+--- same polyline given as points
+function TestCourse:testAPolylineAsFlatArraysMakesTheSameCourse()
+    local pts, xs, zs = {}, {}, {}
+    for i = 0, 120 do
+        local a = i / 40
+        local x, z = 30 * math.sin(a) + i * 0.1, 25 * (1 - math.cos(a))
+        pts[#pts + 1] = { x = x, z = z }
+        xs[#xs + 1], zs[#zs + 1] = x, z
+    end
+    local back = { { x = xs[#xs], z = zs[#zs] }, { x = xs[#xs] - 5, z = zs[#zs] - 3 } }
+    local a = Course.new({ { points = pts }, { reverse = true, points = back } })
+    local b = Course.new({ { xs = xs, zs = zs, n = #xs },
+                           { reverse = true, xs = { back[1].x, back[2].x }, zs = { back[1].z, back[2].z }, n = 2 } })
+    lu.assertEquals(b, a)
+    lu.assertEquals(#a.sections[1].points, 1 + math.floor(a.sections[1].length / 0.5 + 1e-9) + 1)
+end
+
+--- each point has its five fields from the start: x, z, s, yaw, curvature (no more)
+function TestCourse:testEachPointHasItsFields()
+    local c = Course.new({ { points = { { x = 0, z = 0 }, { x = 3, z = 4 } } } })
+    for _, p in ipairs(c.sections[1].points) do
+        local keys = {}
+        for k in pairs(p) do keys[#keys + 1] = k end
+        table.sort(keys)
+        lu.assertEquals(keys, { "curvature", "s", "x", "yaw", "z" })
+    end
+end
+
 function TestCourse:testTheNearestPointAndTheSignedDistance()
     local c = Course.new({ { points = { { x = 0, z = 0 }, { x = 0, z = 20 } } } })
     local sec = c.sections[1]

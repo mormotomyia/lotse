@@ -782,10 +782,7 @@ TestCheckUserNetwork = {}
 
 function TestCheckUserNetwork:testFindsWhatTheUserSees()
     local raw = readFile(USER_FILE)
-    if not raw then
-        print("  (skipped: the user's AutoDrive_config.xml is not there)")
-        return
-    end
+    if not raw then lu.skip("the user's AutoDrive_config.xml is not there: " .. USER_FILE) end
     local t0 = os.clock()
     local g = AD.load(raw)
     local r = ADCheck.check(g, { xml = raw })

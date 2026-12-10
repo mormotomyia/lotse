@@ -72,7 +72,7 @@ local huge, sqrt, max, min, abs, floor = math.huge, math.sqrt, math.max, math.mi
 local sin, cos = math.sin, math.cos
 local key = Grid.key
 local CHUNK = 8             -- segments (4 m) per chunk of a way
-local ONCOMING = -0.97      -- cos: a part of another facing within 14 deg of against me is oncoming (proposed lesson 4)
+local ONCOMING = -0.97      -- cos: a part of another facing within 14 deg of against me is oncoming (decided 2026-12-10, features/tours.feature)
 
 function Traffic.requiredGap(v, d, p)
     p = p or Traffic.DEFAULTS
@@ -202,6 +202,7 @@ local function buildRun(course, first, leadIn, leadOut, tick)
     if el < 1e-9 then ex, ez, el = dx, dz, 1 end
     ex, ez = ex / el, ez / el
     local lx, lz, ls = xs[n], zs[n], ss[n]
+    run.endS = ls                -- (where its course ends, or turns round: the lead-out beyond it)
     for k = 1, math.ceil(leadOut / 0.5) do
         n = n + 1
         xs[n], zs[n], ss[n] = lx + ex * k * 0.5, lz + ez * k * 0.5, ls + k * 0.5
@@ -477,7 +478,7 @@ function Traffic:corridorHit(a, o, limit)
                         local bi = 0
                         for o8 = 0, nc - 8, 8 do
                             -- a part of it facing me (oncoming, its own lane beside mine): on my way only within my
-                            -- own width (proposed lesson 4: the map's lanes are 3.0 - 3.5 m apart)
+                            -- own width (decided 2026-12-10: the map's lanes are 3.0 - 3.5 m apart)
                             bi = bi + 1
                             local onc = ux * bdx[bi] + uz * bdz[bi] < ONCOMING
                             local tmin, tmax = bandRange(x0, z0, ux, uz, onc and hwOwn or hw, c, o8)
@@ -527,7 +528,7 @@ function Traffic:findConflict(a, b, limit)
     local bc0, bc1 = chunkOf(bFirst), chunkOf(bLast)
     limit = limit or huge
     -- a lane running the other way (the other half of a two-way road) is no conflict: an oncoming one is on my way
-    -- only once it is in my own width (corridorHit; proposed lesson 4); see oncomingAt
+    -- only once it is in my own width (corridorHit; decided 2026-12-10); see oncomingAt
     for ca = chunkOf(aFirst), chunkOf(aLast) do
         local ka0 = (ca - 1) * CHUNK + 2
         if ass[ka0 - 1] > limit then return nil end
@@ -723,33 +724,48 @@ function Traffic:check(r, gather)
 end
 
 --- the first s in s0..s1 on a's way where o's outline enters a's corridor, or nil (any stretch of its way, not
---- only what it publishes)
+--- only what it publishes). As corridorHit: a part of o facing against a's way (oncoming, on its own lane beside a's)
+--- only within a's own width. Chunks of the way far from o are skipped whole.
 function Traffic:hitBetween(a, o, s0, s1)
     self:shape(o)
     local run = a.run
     local xs, zs, ss, n = run.xs, run.zs, run.ss, run.n
+    local ccx, ccz, ccr = run.ccx, run.ccz, run.ccr
     local lo, hi = 1, n
     while hi - lo > 1 do
         local mid = floor((lo + hi) / 2)
         if ss[mid] < s0 then lo = mid else hi = mid end
     end
     local hw, c, nc = a.hw, o.corners, o.nCorners
+    local hwOwn = hw - self.params.sideMargin
+    local bdx, bdz = o.bdx, o.bdz
     local ocx, ocz = o.cx, o.cz
     local reach = hw + o.cr + 0.3
     local lim2 = reach * reach
-    for k = max(2, lo + 1), n do
-        local x0, z0, s0k = xs[k - 1], zs[k - 1], ss[k - 1]
-        if s0k > s1 then return nil end
-        local x1, z1 = xs[k], zs[k]
-        local mx, mz = (x0 + x1) * 0.5 - ocx, (z0 + z1) * 0.5 - ocz
-        if mx * mx + mz * mz <= lim2 then
-            local dx, dz = x1 - x0, z1 - z0
-            local len = sqrt(dx * dx + dz * dz)
-            if len > 1e-9 then
-                local ux, uz = dx / len, dz / len
-                for o8 = 0, nc - 8, 8 do
-                    local tmin, tmax = bandRange(x0, z0, ux, uz, hw, c, o8)
-                    if tmin and tmax >= 0 and tmin <= len then return s0k + max(0, tmin) end
+    local first = max(2, lo + 1)
+    for ch = chunkOf(first), chunkOf(n) do
+        local k0 = (ch - 1) * CHUNK + 2
+        if ss[max(first, k0) - 1] > s1 then return nil end
+        local ex, ez, er = ccx[ch] - ocx, ccz[ch] - ocz, ccr[ch] + reach
+        if ex * ex + ez * ez <= er * er then
+            for k = max(first, k0), min(n, k0 + CHUNK - 1) do
+                local x0, z0, s0k = xs[k - 1], zs[k - 1], ss[k - 1]
+                if s0k > s1 then return nil end
+                local x1, z1 = xs[k], zs[k]
+                local mx, mz = (x0 + x1) * 0.5 - ocx, (z0 + z1) * 0.5 - ocz
+                if mx * mx + mz * mz <= lim2 then
+                    local dx, dz = x1 - x0, z1 - z0
+                    local len = sqrt(dx * dx + dz * dz)
+                    if len > 1e-9 then
+                        local ux, uz = dx / len, dz / len
+                        local bi = 0
+                        for o8 = 0, nc - 8, 8 do
+                            bi = bi + 1
+                            local onc = ux * bdx[bi] + uz * bdz[bi] < ONCOMING
+                            local tmin, tmax = bandRange(x0, z0, ux, uz, onc and hwOwn or hw, c, o8)
+                            if tmin and tmax >= 0 and tmin <= len then return s0k + max(0, tmin) end
+                        end
+                    end
                 end
             end
         end

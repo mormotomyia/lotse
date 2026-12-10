@@ -484,18 +484,94 @@ function TestRealScenarios:testTheFarmyardTenRigs()
     lu.assertTrue(r.passed, table.concat(r.failures, "; "))
 end
 
---- the whole map, 50 vehicles, its first 2 minutes: rule A, no touching, no jackknife, within the budget. OPEN (not
---- asserted, noted): no one stands a minute - the corridor round the map's crossing at (773..777, -1260) and the
---- road z -1263 (silo area, Feld 6) gridlocks within the first minutes (notes/real-network-status.md)
+--- the last sample of v at or before t
+local function sampleAt(v, t)
+    local best = v.samples[1]
+    for _, s in ipairs(v.samples) do
+        if s.t <= t + 1e-6 then best = s else break end
+    end
+    return best
+end
+
+--- the marker v drives to at t (its leg then), or nil
+local function goalAt(v, t)
+    for i = #v.legs, 1, -1 do
+        local L = v.legs[i]
+        if L.start <= t + 1e-6 then return L.to end
+    end
+end
+
+--- the marker v stands at (dwelling or planning) at t, or nil
+local function atMarker(v, t)
+    for i = #v.arrivals, 1, -1 do
+        local a = v.arrivals[i]
+        if a.t <= t + 1e-6 then
+            if a.left == nil or a.left > t then return a.marker end
+            return nil
+        end
+    end
+end
+
+--- the lock-ups of a run: every stand of 120 s or more on its way (Lab.MANY.deadlockTime), unless at its end the
+--- vehicle only queued for its own marker (the ones before it in the queue drive to the same marker, the first of
+--- them stands at it: waiting there 10-30 s each is no lock-up) -> a list of lines
+local function lockUps(r)
+    local out = {}
+    for _, st in ipairs(r.deadlocks) do
+        local t = st.to
+        local goal = goalAt(r.vehicles[st.index], t)
+        local k, queue = st.index, false
+        for _ = 1, #r.vehicles do
+            local s = sampleAt(r.vehicles[k], t)
+            if goal == nil or s.yieldTo or s.ahead == nil then break end     -- (waiting at a line: not a queue)
+            local o = r.vehicles[s.ahead]
+            local at = atMarker(o, t)
+            if at then
+                queue = at == goal
+                break
+            end
+            if goalAt(o, t) ~= goal then break end
+            k = s.ahead
+        end
+        if not queue then
+            out[#out + 1] = string.format("%s stood %.0f s from t=%.0f at (%.0f, %.0f) node %s, waiting for %s (%s)",
+                    st.vehicle, st.duration, st.from, st.x, st.z, tostring(st.node), tostring(st.waitsForName),
+                    tostring(st.junction))
+        end
+    end
+    return out
+end
+
+--- the whole map, 50 vehicles, the scenario's 20 minutes (once, for the tests below; ~1-2 min of wall time)
+local fifty
+local function fiftyRun()
+    fifty = fifty or Lab.runMany(scenario("l4-1-echtes-netz-50"), { timing = true })
+    return fifty
+end
+
+--- no lock-up: no one stands 2 minutes on its way, except in the queue at its own marker. Until 2026-12-10 the
+--- corridor round the map's crossing at (773..777, -1260) and the road z -1263 (silo area, Feld 6, Sell-Everything)
+--- locked up within 1-3 minutes: junction areas there are closer together than a rig and rule A's gap
+--- (features/tours.feature: "No one enters a junction without a place to stop beyond it")
+function TestRealScenarios:testFiftyVehiclesDoNotLockUp()
+    local r = fiftyRun()
+    local locks = lockUps(r)
+    lu.assertEquals(#locks, 0, #locks .. " lock-ups:\n  " .. table.concat(locks, "\n  "))
+end
+
+--- every one of the 50 arrives at a marker of its tour within the 20 minutes (the longest first legs are 5 km)
+function TestRealScenarios:testFiftyVehiclesEachArrive()
+    local r = fiftyRun()
+    local never = {}
+    for _, v in ipairs(r.vehicles) do
+        if #v.arrivals == 0 then never[#never + 1] = v.name end
+    end
+    lu.assertEquals(#never, 0, "never arrived: " .. table.concat(never, ", "))
+end
+
+--- the 50: rule A, no touching, no jackknife, within the budget
 function TestRealScenarios:testFiftyVehiclesOnTheWholeMap()
-    local r = Lab.runMany(scenario("l4-1-echtes-netz-50", 120), { timing = true })
-    local long = 0
-    for _, st in ipairs(r.stands) do
-        if st.duration >= 60 then long = long + 1 end
-    end
-    if long > 0 then
-        print(string.format("\n  [open] 50 vehicles: %d stood a minute or more in the first 2 minutes (gridlock)", long))
-    end
+    local r = fiftyRun()
     for _, v in ipairs(r.vehicles) do lu.assertFalse(v.metrics.jackknifed, v.name .. " jackknifed") end
     lu.assertEquals(#r.metrics.breaches, 0, table.concat(r.failures, "; "))
     lu.assertEquals(#touches(r), 0, table.concat(touches(r), "; "))
@@ -506,6 +582,30 @@ function TestRealScenarios:testFiftyVehiclesOnTheWholeMap()
     print(string.format("\n  50 vehicles on the real network: %.2f ms per frame, worst %.2f ms (the first frame %.2f ms, " ..
             "later %.2f ms; planning %.2f ms; frames over 2 ms: %d, over 5 ms: %d)", M.perFrame, M.worst, M.first,
             M.worstLater, M.planningWorst, M.over2ms, M.over5ms))
+end
+
+--- focused: the 13 of the 50 that locked up in the silo corridor (2026-12-10), alone, 400 s. There the junction area
+--- round the crossing at (773..777, -1260) and the one north of it (x 773/777, z -1201..-1074) lie so close that
+--- between the northern one's exit and the southern one's stop line (x 777, z -1214 .. -1219) not even 6 m are left,
+--- and the T at x 824 on the road z -1263 is 37 m on; vehicles come from five approaches. Without a place to stop
+--- beyond an area they entered it anyway and stood in it, waiting for the next one: a circle of waits.
+function TestRealScenarios:testTheSiloCorridorDoesNotLockUp()
+    local c = scenario("l4-1-echtes-netz-50", 400)
+    local want = {}
+    for _, name in ipairs({ "G 4", "G 6", "G 11", "G 15", "G 17", "G 19", "G 24", "G 28", "H 30", "G 31", "G 33",
+                            "G 34", "G 44" }) do
+        want[name] = true
+    end
+    local vs = {}
+    for _, v in ipairs(c.vehicles) do
+        if want[v.name] then vs[#vs + 1] = v end
+    end
+    lu.assertEquals(#vs, 13)
+    c.vehicles = vs
+    local r = Lab.runMany(c)
+    local locks = lockUps(r)
+    lu.assertEquals(#locks, 0, #locks .. " lock-ups:\n  " .. table.concat(locks, "\n  "))
+    lu.assertEquals(#touches(r), 0, table.concat(touches(r), "; "))
 end
 
 ---------------------------------------------------------------------------------------------------------------------

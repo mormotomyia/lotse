@@ -8,8 +8,12 @@ changes direction (a cusp). tests/test_course.lua describes it.
 
 Course.new(sections, { spacing = 0.5, roundCorners = r, yield, yieldEvery = 2000 })
     -> { sections = { { reverse, points, length } }, length }
-  yield(points): called every yieldEvery points made (a planner in time slices hands the time on)
-  sections[i] = { reverse = bool, points = { {x, z}, ... } }
+  yield(steps, kb, ahead): called every yieldEvery steps of work and at the end with the rest (a planner in time
+  slices hands the time on): a step is a point made, its heading or its curvature worked out (3 per point); kb: KB
+  made since the last call (Course.POINT_KB a point); ahead: the KB the next step makes at once (a section's list of
+  points made at its size), so the planner may hand on before it
+  sections[i] = { reverse = bool, points = { {x, z}, ... } } or { reverse = bool, xs = { x... }, zs = { z... }, n }
+  (flat: drive.RouteCourse's sections, read without a table per point)
   points after resampling: { x, z, s (m from the section's start), yaw (direction of travel), curvature (1/m, > 0
   left in the direction of travel) }
   roundCorners: every corner of a polyline is replaced by a circular arc of that radius (as far as the neighbouring
@@ -77,87 +81,124 @@ local function rounded(pts, r)
     return out
 end
 
---- resampled every `spacing` m along the polyline (tick(): once per point made, or nil)
-local function resample(pts, spacing, tick)
-    local out = { { x = pts[1].x, z = pts[1].z, s = 0 } }
+-- (Allocation, lesson 4: a course of a tour across the map has up to 13000 points; a planner makes it in time slices
+-- while the game runs, so what it makes is made once: each point is one table with all its fields from the start
+-- (a field added later makes the table grow: twice the memory work, and the garbage collector's work that comes
+-- with it lands in the frame), the polyline it is made from is read from flat arrays.)
+
+local sqrt, atan2, max, min = math.sqrt, math.atan2, math.max, math.min
+-- (an array made at its full size at once where LuaJIT allows it: no growing by doubling, no copies)
+local okNew, tableNew = pcall(require, "table.new")
+local newArray = okNew and function(n) return tableNew(n, 0) end or function() return {} end
+
+--- a section's polyline as flat arrays xs, zs and its number of points: drive.RouteCourse gives them so (xs, zs, n),
+--- drawn sections as points (rounded first if asked)
+local function polyline(sec, r)
+    if sec.xs and (r == nil or r <= 0) then return sec.xs, sec.zs, sec.n or #sec.xs end
+    local pts = rounded(sec.points, r)
+    local xs, zs = {}, {}
+    for i = 1, #pts do xs[i], zs[i] = pts[i].x, pts[i].z end
+    return xs, zs, #pts
+end
+
+--- the planner's hand-over (y: { yield, every, count, kb }): `steps` steps of work done, `kb` KB made; yields
+--- every y.every steps (now: at once): y.yield(steps, kb) (a step: a point made, or one worked out once more)
+local function step(y, steps, kb, now)
+    local c, k = y.count + steps, y.kb + kb
+    if c >= y.every or now then
+        y.yield(c, k)
+        c, k = 0, 0
+    end
+    y.count, y.kb = c, k
+end
+
+--- the course's points: resampled every `spacing` m along the polyline (xs, zs, np points) -> points, n, length.
+--- Each point { x, z, s, yaw, curvature } (yaw and curvature filled in by annotate).
+local function resample(xs, zs, np, spacing, y)
+    -- (the list at its size: the polyline's length over the spacing, the ends)
+    local total = 0
+    for i = 2, np do total = total + sqrt((xs[i] - xs[i - 1]) ^ 2 + (zs[i] - zs[i - 1]) ^ 2) end
+    local size = math.floor(total / spacing) + 2
+    -- (a lump: announced before (the planner may hand on first), counted at once)
+    if y then
+        y.yield(y.count + np / 20, y.kb, size * 0.008)
+        y.count, y.kb = 0, 0
+    end
+    local out = newArray(size)
+    if y then step(y, 0, size * 0.008, true) end
+    out[1] = { x = xs[1], z = zs[1], s = 0, yaw = 0, curvature = 0 }
+    local n = 1
     local s, nextS = 0, spacing
-    for i = 2, #pts do
-        local a, b = pts[i - 1], pts[i]
-        local len = dist(a, b)
+    local kb = Course.POINT_KB
+    for i = 2, np do
+        local ax, az, bx, bz = xs[i - 1], zs[i - 1], xs[i], zs[i]
+        local len = sqrt((bx - ax) ^ 2 + (bz - az) ^ 2)
         if len > 1e-9 then
             while nextS <= s + len - 1e-9 do
                 local f = (nextS - s) / len
-                table.insert(out, { x = a.x + (b.x - a.x) * f, z = a.z + (b.z - a.z) * f, s = nextS })
+                n = n + 1
+                out[n] = { x = ax + (bx - ax) * f, z = az + (bz - az) * f, s = nextS, yaw = 0, curvature = 0 }
                 nextS = nextS + spacing
-                if tick then tick() end
+                if y then step(y, 1, kb) end
             end
             s = s + len
         end
     end
-    local last = pts[#pts]
-    if dist(out[#out], last) > 1e-6 then
-        table.insert(out, { x = last.x, z = last.z, s = s })
+    local lx, lz, p = xs[np], zs[np], out[n]
+    if sqrt((lx - p.x) ^ 2 + (lz - p.z) ^ 2) > 1e-6 then
+        n = n + 1
+        out[n] = { x = lx, z = lz, s = s, yaw = 0, curvature = 0 }
     end
-    return out, s
+    return out, n, s
 end
 
 --- heading (direction of travel) and curvature at every point (curvature: from the circle through the points
 --- `reach` m before and after it: drawn arcs are chords, their resampled points are not quite on the circle)
-local function annotate(pts, spacing, tick)
-    local n = #pts
-    local k = math.max(1, math.floor(1.5 / spacing + 0.5))
+local function annotate(pts, n, spacing, y)
+    local k = max(1, math.floor(1.5 / spacing + 0.5))
     for i = 1, n do
-        if tick then tick() end
-        local a = pts[math.max(1, i - 1)]
-        local b = pts[math.min(n, i + 1)]
-        pts[i].yaw = math.atan2(b.x - a.x, b.z - a.z)
+        if y then step(y, 1, 0) end
+        local a = pts[max(1, i - 1)]
+        local b = pts[min(n, i + 1)]
+        pts[i].yaw = atan2(b.x - a.x, b.z - a.z)
     end
-    for i = 1, n do
-        if i - k < 1 or i + k > n then
-            pts[i].curvature = nil
-        else
-            local a, b, c = pts[i - k], pts[i], pts[i + k]
-            local ab, bc, ca = dist(a, b), dist(b, c), dist(c, a)
-            local cross = (b.x - a.x) * (c.z - a.z) - (b.z - a.z) * (c.x - a.x)
-            -- facing +z the left is +x: a left turn has a negative cross product in this (x, z) order
-            local k = (ab * bc * ca) > 1e-12 and (2 * -cross / (ab * bc * ca)) or 0
-            pts[i].curvature = k
-        end
+    -- the points k each way: the circle through them; the ends (fewer than k points beyond): as the nearest that has
+    -- one (none: 0)
+    local first, last = 1 + k, n - k
+    for i = first, last do
+        if y then step(y, 1, 0) end
+        local a, b, c = pts[i - k], pts[i], pts[i + k]
+        local ab, bc, ca = dist(a, b), dist(b, c), dist(c, a)
+        local cross = (b.x - a.x) * (c.z - a.z) - (b.z - a.z) * (c.x - a.x)
+        -- facing +z the left is +x: a left turn has a negative cross product in this (x, z) order
+        b.curvature = (ab * bc * ca) > 1e-12 and (2 * -cross / (ab * bc * ca)) or 0
     end
-    -- the ends: as the nearest point that has one
-    local first, last
-    for i = 1, n do
-        if pts[i].curvature then first = first or i; last = i end
+    if first <= last then
+        local kFirst, kLast = pts[first].curvature, pts[last].curvature
+        for i = 1, first - 1 do pts[i].curvature = kFirst end
+        for i = last + 1, n do pts[i].curvature = kLast end
     end
-    for i = 1, n do
-        if pts[i].curvature == nil then
-            pts[i].curvature = first and pts[i < first and first or last].curvature or 0
-        end
-    end
+    -- (else every point keeps 0)
 end
+
+--- KB a point of a course takes (a table with its five fields, LuaJIT 2.1; its place in the list: 8 bytes more)
+Course.POINT_KB = 0.25
 
 function Course.new(sections, opts)
     opts = opts or {}
     local spacing = opts.spacing or 0.5
     local course = { sections = {}, length = 0 }
-    local tick
-    if opts.yield then
-        local every, count, yield = opts.yieldEvery or 2000, 0, opts.yield
-        tick = function()
-            count = count + 1
-            if count >= every then yield(count) count = 0 end
-        end
-    end
-    for _, sec in ipairs(sections) do
-        local pts = rounded(sec.points, opts.roundCorners)
-        local samples, length = resample(pts, spacing, tick)
-        annotate(samples, spacing, tick)
-        table.insert(course.sections, { reverse = sec.reverse == true, points = samples, length = length })
+    local y = opts.yield and { yield = opts.yield, every = opts.yieldEvery or 2000, count = 0, kb = 0 } or nil
+    for i, sec in ipairs(sections) do
+        local xs, zs, np = polyline(sec, opts.roundCorners)
+        local samples, n, length = resample(xs, zs, np, spacing, y)
+        annotate(samples, n, spacing, y)
+        course.sections[i] = { reverse = sec.reverse == true, points = samples, length = length }
         course.length = course.length + length
     end
+    if y and y.count > 0 then y.yield(y.count, y.kb) end
     return course
 end
-
 --- the nearest point of the section to (x, z) (from `hint` on, searching `window` points each way)
 function Course.project(section, x, z, hint, window)
     local pts = section.points

@@ -109,10 +109,8 @@ Started 2026-12-10. Network snapshot: tests/data/savegame3_ad.xml (savegame3, Fl
 - tests: the 50-vehicle 2-minute test asserts safety and the budget; the gridlock is printed as [open].
 
 ## OPEN (next)
-1. Gridlock (spillback) across adjacent junction areas on the corridor x 773/777 - z -1263 (silo area, Feld 6,
-   Sell-Everything, Silo-1): rule D's room check is per area; vehicles committed / held between two close areas wait
-   for each other in a circle. Needs a rule for the user (e.g. merge areas closer than a rig's length + rule A gap
-   into one area; or "room behind the exit" must hold until the NEXT area's stop line; or a blocked-cycle breaker).
+1. Gridlock (spillback) across adjacent junction areas on the corridor x 773/777 - z -1263: the user chose B
+   (2026-12-10); built the same night, see "The lock-up fix (B)" below. Left: waits of 2-4 min in that corridor.
 2. Single-lane two-way stretches (dual: Feld 6 spur 9162-9166, Feld 7 hub 4139-4145): no one-at-a-time rule.
 3. OpenSilo: the reverse lane starts 1.5 m beside the forward approach, the stretch before the cusp is 11 m:
    the trailer is not straight when backing starts (lateral up to 2.3 m backwards).
@@ -128,3 +126,35 @@ Started 2026-12-10. Network snapshot: tests/data/savegame3_ad.xml (savegame3, Fl
 - Suite (without the editor agent's test_edit.lua, which needs ADEdit): 291 tests, 290 green; red only
   TestTrafficLoad (level 0 for 50: 0.56-0.66 ms > 0.5 ms with the machine shared; HEAD measures 0.24-0.27 vs now
   0.28-0.33 on my own copy of the load: ~10 % for the oncoming rule's checks).
+
+## The lock-up fix (B), 2026-12-10 night (traffic/Junctions.lua; tests/test_junctions.lua, test_real_network.lua)
+Red first (the old code, the new tests): TestRealScenarios.testFiftyVehiclesDoNotLockUp 32 lock-ups (the circle G 31
+-> G 6 -> H 30 -> G 19 -> G 33 -> G 4 -> G 31 from t=42..148, as in run 6), testFiftyVehiclesEachArrive 22 never,
+testTheSiloCorridorDoesNotLockUp (13 of the 50, 400 s) 10 lock-ups.
+The corridor: area 37 (x 772..825, z -1201..-1074, 9 approaches, paths up to 122 m) ends at x 777 z -1198 (exit
+2920 -> 2921); area 21's line on that lane is at z -1219, 21 m on: for a rig (15-16.6 m + 5 m) no place to stop.
+Built:
+- Each passage knows its place to stop (setup): placeEnd = safe point + its length + 5 m; fits = it ends before the next
+  area's line (its entry where it has no line). The next area is the first one beyond the safe point (the areas of the
+  other ring entries it passes on a roundabout belong to its way to the safe point).
+- Rule D at a line (free): the conflicts there; where the passage does not fit, the next area's conflicts too, and so
+  on to a passage that fits; then room on its whole way from the first safe point to the last place to stop (no
+  further than where its course ends: at its marker). It goes chained: committed to all of them (their lines are no
+  places to wait); the others count it as committed there, unless it stands behind another one.
+- Room (who takes the place): standing, at its marker, waiting / held up at its line, closing up on one standing, or
+  within 25 m of a line it is not yet free to pass; the oncoming rule (own width) as in corridorHit. Traffic:hitBetween
+  skips chunks far from the other one and applies the oncoming rule.
+- Bugs found on the way: a route through the same area twice had its later passage in T.present (the others checked
+  against the wrong passage: H 30 touched G 44); now the first until done, then the next. A route starting inside an
+  area (Feld 6's marker) or between a stop line and its area had no check at all (G 22 / H 30 touched, G 41 / G 6
+  touched near x 1680, z -1690): now its line is where its front stands.
+- Cycle breakers (proposed): one stuck behind me (queue behind me, or one in it waiting for me, or yielding to me) is no
+  reason to wait (G 44's route passes area 37 twice, its second line inside the area on its own first path; a marker
+  right at a merge, area 40).
+- The time check: the speed through an area from the vehicle's own course (rounded corners), not AutoDrive's node
+  kinks (1.96 m/s for a 90 deg kink vs 3.7 m/s on its course); a chained area farther on: up to its line at the
+  driver's speed; the arrival estimate accelerates to the driver's speed (was 1 m/s for one standing).
+20-minute run (make_real_network run l4-1-echtes-netz-50), see the report of 2026-12-10 night: all 50 arrive (97
+arrivals vs 39), no permanent lock-up; still 8-9 stands of 120-260 s in the corridor (a yard path into area 37, ap 6,
+rank 1; the double pass of area 37; the 5 approaches into area 21): long waits for a gap under rule D's time check over
+the long chained areas with wide turners' whole-path conflicts. testFiftyVehiclesDoNotLockUp stays red for them.

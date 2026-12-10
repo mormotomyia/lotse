@@ -133,10 +133,7 @@ end
 
 function TestNetworkLoad:testSaveWritesTheUsersNetworkByteForByte()
     local raw = readFile(USER_FILE)
-    if not raw then
-        print("  (skipped: the user's AutoDrive_config.xml is not there)")
-        return
-    end
+    if not raw then lu.skip("the user's AutoDrive_config.xml is not there: " .. USER_FILE) end
     local xml = AD.save(AD.load(raw))
     for _, tag in ipairs({ "waypoints", "mapmarker" }) do
         local pattern = "    <" .. tag .. ">.-</" .. tag .. ">\r\n"
@@ -485,10 +482,7 @@ TestNetworkUserFile = {}
 
 function TestNetworkUserFile:testLoadsTheUsersNetworkFast()
     local raw = readFile(USER_FILE)
-    if not raw then
-        print("  (skipped: the user's AutoDrive_config.xml is not there)")
-        return
-    end
+    if not raw then lu.skip("the user's AutoDrive_config.xml is not there: " .. USER_FILE) end
     local t0 = os.clock()
     local g = AD.load(raw)
     local seconds = os.clock() - t0
