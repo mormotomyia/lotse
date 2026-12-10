@@ -11,6 +11,8 @@
 #                               drive-lab/networks/*.xml, as a JSON array of { id, label, source }
 #   GET  /network/<id>          one of them, read by drive-lab/network.lua (JSON). Only ids of that list; nothing is
 #                               ever written to a savegame folder
+#   GET  /check/<id>            the network check of one of them (drive-lab/check.lua, JSON): findings
+#                               with German texts and a summary per kind. The same ids, only read
 # Only http://localhost: nothing outside this computer can reach it.
 param([int]$Port = 8770, [string]$Games = (Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'My Games\FarmingSimulator2025'))
 if ($env:PORT) { $Port = [int]$env:PORT }      # the port the preview assigned
@@ -64,10 +66,10 @@ while ($listener.IsListening) {
             SendText $ctx 200 'application/json' ('[' + ($names -join ',') + ']')
         } elseif ($req.HttpMethod -eq 'GET' -and $path -eq '/networks') {
             SendText $ctx 200 'application/json' (ConvertTo-NetworkListJson (Get-NetworkList $Games $labNetworks))
-        } elseif ($req.HttpMethod -eq 'GET' -and $path -match '^/network/(.+)$') {
-            $file = Resolve-NetworkFile (Get-NetworkList $Games $labNetworks) $Matches[1]
+        } elseif ($req.HttpMethod -eq 'GET' -and ($route = Get-NetworkRoute $path)) {
+            $file = Resolve-NetworkFile (Get-NetworkList $Games $labNetworks) $route.id
             if (-not $file) { SendText $ctx 404 'text/plain' 'unknown network'; continue }
-            SendText $ctx 200 'application/json' (Invoke-LabFile $lua $lab 'network.lua' $file)
+            SendText $ctx 200 'application/json' (Invoke-LabFile $lua $lab $route.script $file)
         } elseif ($path -match '^/challenges/(.+)$') {
             $name = $Matches[1]
             if (-not (Test-ChallengeName $name)) { SendText $ctx 400 'text/plain' 'bad name'; continue }

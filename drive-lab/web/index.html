@@ -63,6 +63,22 @@
   .sym.dash::after { content: ''; position: absolute; left: 0; top: 4px; width: 12px; height: 2px;
                      background: repeating-linear-gradient(90deg, currentColor 0 4px, transparent 4px 7px); }
   .sym.arrow::after { content: ''; position: absolute; left: 0; top: 4px; width: 12px; height: 2px; background: currentColor; }
+  /* the network check (Netzprüfung): its list and legend */
+  #chkList { max-height: 48vh; overflow-y: auto; margin-top: 4px; }
+  #chkList details { margin: 4px 0; border-top: 1px solid #eee; }
+  #chkList summary { cursor: pointer; font-weight: 600; font-size: 12px; padding: 3px 0; }
+  #chkList summary .n { font-weight: 400; color: var(--muted); }
+  #chkList .f { display: flex; gap: 6px; padding: 3px 4px; border-radius: 4px; cursor: pointer; font-size: 12px; }
+  #chkList .f:hover { background: #f3f1ea; }
+  #chkList .f.sel { background: #fff4d6; outline: 1px solid #e0b84a; }
+  #chkList .f .fx { color: var(--muted); }
+  #chkList .f .at { color: var(--muted); font-size: 11px; }
+  #chkList svg, #chkLegend svg { flex: none; vertical-align: middle; }
+  #chkList .f svg { margin-top: 2px; }
+  #legend .chk { display: none; }
+  #chkLegend { grid-template-columns: auto auto; column-gap: 10px; }
+  #chkLegend > div { grid-column: 1 / -1; }
+  #chkLegend .k { white-space: nowrap; }
   .sym.arrow::before { content: ''; position: absolute; left: 5px; top: 1px; border-left: 7px solid currentColor;
                        border-top: 4px solid transparent; border-bottom: 4px solid transparent; }
 </style>
@@ -81,6 +97,10 @@
   <div class="row"><select id="netSel"></select></div>
   <div class="row"><button id="netShow">Anzeigen</button><button id="netHide">Ausblenden</button><button id="netFit">Anpassen</button></div>
   <div id="netInfo" class="hint"></div>
+  <div class="row"><button id="chkRun">Netz prüfen</button>
+    <label><input type="checkbox" id="chkInfos"> Hinweise zeigen</label></div>
+  <div id="chkInfo" class="hint"></div>
+  <div id="chkList"></div>
 
   <h2>Fahrzeuge</h2>
   <div id="fleet"></div>
@@ -175,6 +195,7 @@
     <div class="net"><span class="sym dot" style="color:#c2185b"></span>Einmündung (merge)</div>
     <div class="net"><span class="sym bar" style="color:#c62828"></span>Haltelinie</div>
     <div class="net hint">Abzweige, Einmündungen, Haltelinien: erst beim Hineinzoomen</div>
+    <div class="chk" id="chkLegend"></div>
     <div class="hint">rechts ziehen: verschieben · Mausrad: zoomen</div>
   </div>
   <div id="player">
@@ -895,6 +916,7 @@ function draw() {
   ctx.clearRect(0, 0, view.width, view.height);
   grid();
   drawNetwork();      // the AutoDrive road network: under everything else
+  drawChecks();       // its network check's findings: above the network
   // obstacles, the one being drawn
   S.obstacles.forEach((o, i) => {
     ctx.beginPath(); o.forEach((p, k) => k ? ctx.lineTo(X(p.x), Y(p.z)) : ctx.moveTo(X(p.x), Y(p.z))); ctx.closePath();
@@ -1390,6 +1412,236 @@ async function showNetworkOf(c) {
   await $('netShow').onclick();
 }
 $('netFit').onclick = () => { if (NET.prep) { NET.shown = true; showNetworkLegend(true); fitNetwork(); draw(); } };
+
+// ---------------------------------------------------------------------------------------------------------------
+// the network check ("Netzprüfung", drive-lab/check.lua via GET /check/<id>): what is badly drawn in the shown
+// network, as { findings [{kind, severity: error | warn | info, x, z, nodes, text, fix, value}], summary, seconds }.
+// On the map a symbol per finding above the network: its colour the severity, its shape the kind. Symbols closer than
+// CHK_CELL px are one circle with their count (the worst one's colour), so the whole map stays readable. The list
+// groups them by kind; a click zooms to one and rings it, its nodes emphasised. Hints (info) only on request.
+const CHK_SEV = { error: '#c62828', warn: '#ef6c00', info: '#78909c' };
+const CHK_SEV_NAME = { error: 'Fehler', warn: 'Warnungen', info: 'Hinweise' };
+const CHK_KINDS = [      // the list's order, German titles
+  ['reach', 'Erreichbarkeit: Ziele, Sackgassen, Fallen'], ['stray', 'Ausreißer: Punkte weit weg'],
+  ['radius', 'Zu enge Kurven'], ['kink', 'Knicke ohne Bogen'], ['speed', 'Tempo in Kurven'],
+  ['laneGap', 'Abstand der Gegenrichtung'], ['zigzag', 'Zickzack-Punkte'], ['spacing', 'Punktabstände'],
+  ['data', 'Datenfehler'], ['map', 'Straßen der Karte (nur Hinweise)']];
+const CHK_SHORT = { reach: 'Erreichbarkeit', stray: 'Ausreißer', radius: 'enge Kurve', kink: 'Knick ohne Bogen',
+                    speed: 'Tempo', laneGap: 'Gegenrichtung', zigzag: 'Zickzack', spacing: 'Punktabstand',
+                    data: 'Datenfehler', map: 'Straße der Karte' };      // the legend's names
+// the shapes in a unit box (-1..1): fill (a polygon or a circle), ring (a circle's outline), lines (thick strokes)
+const CHK_SYM = {
+  radius: { circle: 0.95 }, map: { ring: 0.75 },
+  kink: { poly: [[0, -1], [1, 0.75], [-1, 0.75]] }, speed: { poly: [[-0.75, -1], [1, 0], [-0.75, 1]] },
+  zigzag: { poly: [[0, -1.05], [1.05, 0], [0, 1.05], [-1.05, 0]] },
+  reach: { poly: [[-0.85, -0.85], [0.85, -0.85], [0.85, 0.85], [-0.85, 0.85]] },
+  spacing: { open: [[-0.75, -0.75], [0.75, -0.75], [0.75, 0.75], [-0.75, 0.75]] },
+  laneGap: { lines: [[[-1, -0.45], [1, -0.45]], [[-1, 0.45], [1, 0.45]]] },
+  stray: { lines: [[[-0.8, -0.8], [0.8, 0.8]], [[-0.8, 0.8], [0.8, -0.8]]] },
+  data: { lines: [[[0, -0.95], [0, 0.95]], [[-0.95, 0], [0.95, 0]]] },
+};
+const CHK_CELL = 26;                 // px: symbols closer than this are one cluster
+const CHK = { id: null, data: null, sel: null, infos: false, nodeAt: null, adj: null };
+
+//--- a symbol on the canvas at (px, py), r px, with a white edge that keeps it readable on the network
+function chkSymbol(kind, px, py, r, color) {
+  const s = CHK_SYM[kind] || CHK_SYM.radius, dpr = devicePixelRatio;
+  const path = () => {
+    ctx.beginPath();
+    if (s.circle || s.ring) ctx.arc(px, py, r * (s.circle || s.ring), 0, 2 * Math.PI);
+    for (const q of [s.poly || s.open].filter(Boolean)) {
+      q.forEach(([u, v], i) => (i ? ctx.lineTo(px + u * r, py + v * r) : ctx.moveTo(px + u * r, py + v * r)));
+      ctx.closePath();
+    }
+    (s.lines || []).forEach(([[u0, v0], [u1, v1]]) => { ctx.moveTo(px + u0 * r, py + v0 * r); ctx.lineTo(px + u1 * r, py + v1 * r); });
+  };
+  path();
+  ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+  if (s.circle || s.poly) {
+    ctx.fillStyle = color; ctx.fill(); ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5 * dpr; ctx.stroke();
+  } else {
+    const w = s.lines ? 0.5 * r : 0.38 * r;
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = w + 3 * dpr; ctx.stroke();
+    ctx.strokeStyle = color; ctx.lineWidth = w; ctx.stroke();
+  }
+  ctx.lineJoin = 'miter'; ctx.lineCap = 'butt';
+}
+//--- the same symbol as a small SVG (list and legend)
+function chkSvg(kind, color, size = 12) {
+  const s = CHK_SYM[kind] || CHK_SYM.radius, h = size / 2, r = h - 1.5, P = ([u, v]) => `${h + u * r},${h + v * r}`;
+  let body = '';
+  if (s.circle) body = `<circle cx="${h}" cy="${h}" r="${r * s.circle}" fill="${color}"/>`;
+  if (s.ring) body = `<circle cx="${h}" cy="${h}" r="${r * s.ring}" fill="none" stroke="${color}" stroke-width="2"/>`;
+  if (s.poly) body = `<polygon points="${s.poly.map(P).join(' ')}" fill="${color}"/>`;
+  if (s.open) body = `<polygon points="${s.open.map(P).join(' ')}" fill="none" stroke="${color}" stroke-width="2"/>`;
+  if (s.lines) body = s.lines.map(([a, b]) => `<line x1="${P(a).split(',')[0]}" y1="${P(a).split(',')[1]}" ` +
+    `x2="${P(b).split(',')[0]}" y2="${P(b).split(',')[1]}" stroke="${color}" stroke-width="2.4" stroke-linecap="round"/>`).join('');
+  return `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">${body}</svg>`;
+}
+//--- the findings shown: errors and warnings, hints too when asked for
+function chkShown() {
+  if (!CHK.data) return [];
+  return CHK.data.findings.filter(f => CHK.infos || f.severity !== 'info');
+}
+const CHK_RANK = { error: 3, warn: 2, info: 1 };
+//--- the findings in the view as clusters of the screen grid: { px, py, n, worst (finding), list }
+function chkClusters(list, ox, oz, k, cell) {
+  const cells = new Map();
+  for (const f of list) {
+    const px = ox + f.x * k, py = oz + f.z * k;
+    if (px < -cell || py < -cell || px > view.width + cell || py > view.height + cell) continue;
+    const key = Math.floor(px / cell) + ':' + Math.floor(py / cell);
+    let c = cells.get(key);
+    if (!c) cells.set(key, c = { sx: 0, sy: 0, n: 0, worst: f, list: [] });
+    c.sx += px; c.sy += py; c.n++; c.list.push(f);
+    if (CHK_RANK[f.severity] > CHK_RANK[c.worst.severity]) c.worst = f;
+  }
+  return [...cells.values()].map(c => ({ px: c.sx / c.n, py: c.sy / c.n, n: c.n, worst: c.worst, list: c.list }));
+}
+function drawChecks() {
+  if (!CHK.data || !NET.shown || CHK.id !== NET.id) return;
+  const dpr = devicePixelRatio, k = cam.scale * dpr;
+  const ox = view.width / 2 - cam.x * k, oz = view.height / 2 - cam.z * k;
+  const sel = CHK.sel != null ? CHK.data.findings[CHK.sel] : null;
+  // the selected one under the symbols: its nodes and the links between them emphasised, a ring around it
+  if (sel) {
+    const pts = sel.nodes.map(id => CHK.nodeAt.get(id)).filter(Boolean);
+    const inSel = new Set(sel.nodes), color = CHK_SEV[sel.severity];
+    ctx.beginPath();
+    for (const n of pts) {
+      for (const b of CHK.adj.get(n.id) || []) {
+        if (!inSel.has(b) || b < n.id) continue;
+        const m = CHK.nodeAt.get(b);
+        ctx.moveTo(ox + n.x * k, oz + n.z * k); ctx.lineTo(ox + m.x * k, oz + m.z * k);
+      }
+    }
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 7 * dpr; ctx.lineCap = 'round'; ctx.stroke();
+    ctx.strokeStyle = color; ctx.lineWidth = 3.5 * dpr; ctx.stroke(); ctx.lineCap = 'butt';
+    const dot = Math.max(2.5 * dpr, Math.min(5 * dpr, 0.6 * k));
+    ctx.beginPath();
+    for (const n of pts) { const px = ox + n.x * k, py = oz + n.z * k; ctx.moveTo(px + dot, py); ctx.arc(px, py, dot, 0, 2 * Math.PI); }
+    ctx.fillStyle = color; ctx.fill(); ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5 * dpr; ctx.stroke();
+    // the ring: around its point and nodes (the middle of their box)
+    let x0 = sel.x, x1 = sel.x, z0 = sel.z, z1 = sel.z;
+    for (const n of pts) { x0 = Math.min(x0, n.x); x1 = Math.max(x1, n.x); z0 = Math.min(z0, n.z); z1 = Math.max(z1, n.z); }
+    const R = Math.max(22 * dpr, Math.hypot(x1 - x0, z1 - z0) / 2 * k + 12 * dpr);
+    const cx = ox + (x0 + x1) / 2 * k, cy = oz + (z0 + z1) / 2 * k;
+    ctx.beginPath(); ctx.arc(cx, cy, R, 0, 2 * Math.PI);
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 6 * dpr; ctx.stroke();
+    ctx.strokeStyle = color; ctx.lineWidth = 3 * dpr; ctx.stroke();
+  }
+  // the symbols, clustered; the worst on top
+  const clusters = chkClusters(chkShown(), ox, oz, k, CHK_CELL * dpr);
+  clusters.sort((p, q) => CHK_RANK[p.worst.severity] - CHK_RANK[q.worst.severity]);
+  ctx.font = `bold ${11 * dpr}px system-ui`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  for (const c of clusters) {
+    const color = CHK_SEV[c.worst.severity];
+    if (c.n === 1) { chkSymbol(c.worst.kind, c.px, c.py, 7 * dpr, color); continue; }
+    const r = (9 + Math.min(7, 2.2 * Math.log2(c.n))) * dpr;
+    ctx.beginPath(); ctx.arc(c.px, c.py, r, 0, 2 * Math.PI);
+    ctx.fillStyle = color; ctx.fill(); ctx.strokeStyle = '#fff'; ctx.lineWidth = 2 * dpr; ctx.stroke();
+    ctx.fillStyle = '#fff'; ctx.fillText(String(c.n), c.px, c.py + 0.5 * dpr);
+  }
+  ctx.textAlign = 'start'; ctx.textBaseline = 'alphabetic';
+  if (sel) chkSymbol(sel.kind, ox + sel.x * k, oz + sel.z * k, 8 * dpr, CHK_SEV[sel.severity]);
+}
+//--- the counts as German text: "3 Fehler, 12 Warnungen"
+function chkCounts(c) {
+  return ['error', 'warn', 'info'].filter(s => c[s]).map(s => `${c[s]} ${CHK_SEV_NAME[s]}`).join(', ');
+}
+function renderChecks() {
+  const d = CHK.data;
+  if (!d) { $('chkInfo').textContent = ''; $('chkList').innerHTML = ''; $('chkLegend').style.display = 'none'; return; }
+  const all = { error: 0, warn: 0, info: 0 };
+  d.findings.forEach(f => all[f.severity]++);
+  $('chkInfo').innerHTML = `<b>${all.error + all.warn} zu beheben</b>: ${chkCounts({ error: all.error, warn: all.warn }) || 'nichts'}` +
+    ` · ${all.info} Hinweise${CHK.infos ? '' : ' (ausgeblendet)'} · geprüft in ${de(d.seconds || 0)} s`;
+  const shown = new Set(chkShown());
+  let html = '';
+  for (const [kind, title] of CHK_KINDS) {
+    const items = [];
+    d.findings.forEach((f, i) => { if (f.kind === kind && shown.has(f)) items.push(i); });
+    if (!items.length) continue;
+    const c = { error: 0, warn: 0, info: 0 };
+    items.forEach(i => c[d.findings[i].severity]++);
+    html += `<details${kind === 'map' ? '' : ' open'}><summary>${chkSvg(kind, '#555')} ${esc(title)} ` +
+      `<span class="n">· ${chkCounts(c)}</span></summary>`;
+    for (const i of items) {
+      const f = d.findings[i];
+      html += `<div class="f${i === CHK.sel ? ' sel' : ''}" data-i="${i}">${chkSvg(f.kind, CHK_SEV[f.severity])}<div>` +
+        `${esc(f.text)}${f.fix ? `<br><span class="fx">→ ${esc(f.fix)}</span>` : ''}` +
+        `<br><span class="at">x ${de(f.x, 0)}, z ${de(f.z, 0)} · Punkt ${f.nodes[0]}${f.nodes.length > 1 ? ` (+${f.nodes.length - 1})` : ''}</span>` +
+        `</div></div>`;
+    }
+    html += '</details>';
+  }
+  $('chkList').innerHTML = html || '<div class="hint">Nichts gefunden.</div>';
+  // the legend: the colours, then the shapes of the kinds found
+  const kinds = CHK_KINDS.filter(([k]) => d.findings.some(f => f.kind === k));
+  const L = $('chkLegend');
+  L.innerHTML = '<div style="margin-top:4px"><b>Netzprüfung</b></div>' +
+    ['error', 'warn', 'info'].map(s => `<span class="k">${chkSvg('radius', CHK_SEV[s])} ${CHK_SEV_NAME[s].replace(/en$|e$/, '')}</span>`).join('') +
+    kinds.map(([k]) => `<span class="k">${chkSvg(k, '#555')} ${esc(CHK_SHORT[k])}</span>`).join('') +
+    `<div><svg width="12" height="12"><circle cx="6" cy="6" r="5.5" fill="#555"/>` +
+    `<text x="6" y="6.5" fill="#fff" font-size="7" text-anchor="middle" dominant-baseline="middle">3</text></svg> mehrere hier (hineinzoomen)</div>`;
+  L.style.display = 'grid';
+}
+//--- a finding selected: the view onto it (its nodes and its point), the list entry marked
+function chkSelect(i) {
+  const f = CHK.data && CHK.data.findings[i];
+  if (!f) return;
+  CHK.sel = i;
+  const pts = f.nodes.map(id => CHK.nodeAt.get(id)).filter(Boolean).concat([{ x: f.x, z: f.z }]);
+  const xs = pts.map(p => p.x), zs = pts.map(p => p.z);
+  const minX = Math.min(...xs), maxX = Math.max(...xs), minZ = Math.min(...zs), maxZ = Math.max(...zs);
+  const r = view.getBoundingClientRect();
+  cam.x = (minX + maxX) / 2; cam.z = (minZ + maxZ) / 2;
+  // the free part of the view: left of the legend
+  const lw = $('legend').getBoundingClientRect().width + 20, free = Math.max(200, r.width - lw);
+  cam.scale = Math.max(0.3, Math.min(12, Math.min(free / ((maxX - minX) * 1.3 + 24), r.height / ((maxZ - minZ) * 1.3 + 24))));
+  cam.x += (r.width - free) / 2 / cam.scale;
+  document.querySelectorAll('#chkList .f.sel').forEach(el => el.classList.remove('sel'));
+  const el = document.querySelector(`#chkList .f[data-i="${i}"]`);
+  if (el) { el.classList.add('sel'); el.scrollIntoView({ block: 'nearest' }); }
+  draw();
+}
+$('chkList').onclick = e => {
+  const el = e.target.closest('.f');
+  if (el) chkSelect(+el.dataset.i);
+};
+$('chkInfos').onchange = () => {
+  CHK.infos = $('chkInfos').checked;
+  if (CHK.sel != null && !CHK.infos && CHK.data.findings[CHK.sel].severity === 'info') CHK.sel = null;
+  renderChecks(); draw();
+};
+$('chkRun').onclick = async () => {
+  const id = $('netSel').value;
+  if (!id) return;
+  if (NET.id !== id || !NET.shown || !NET.data) await $('netShow').onclick();
+  if (NET.id !== id || !NET.data) return;
+  $('chkInfo').textContent = 'prüft …';
+  const d = await fetch('/check/' + encodeURIComponent(id))
+    .then(r => (r.ok ? r.json() : r.text().then(t => ({ error: t }))))
+    .catch(e => ({ error: String(e) }));
+  if (d.error || !Array.isArray(d.findings)) {
+    CHK.data = null; renderChecks();
+    $('chkInfo').innerHTML = '<span class="fail">Fehler: ' + esc(d.error || 'keine Befunde') + '</span>';
+    draw(); return;
+  }
+  CHK.id = id; CHK.data = d; CHK.sel = null;
+  CHK.nodeAt = new Map(NET.data.nodes.map(n => [n.id, n]));
+  CHK.adj = new Map();
+  for (const e of NET.data.edges || []) {
+    if (!CHK.adj.has(e.a)) CHK.adj.set(e.a, []);
+    if (!CHK.adj.has(e.b)) CHK.adj.set(e.b, []);
+    CHK.adj.get(e.a).push(e.b); CHK.adj.get(e.b).push(e.a);
+  }
+  renderChecks(); draw();
+};
+// another network chosen: the check of the one before is gone
+$('netSel').addEventListener('change', () => {
+  if (CHK.data && CHK.id !== $('netSel').value) { CHK.data = null; CHK.id = null; CHK.sel = null; renderChecks(); draw(); }
+});
 
 // ---------------------------------------------------------------------------------------------------------------
 // playing the run

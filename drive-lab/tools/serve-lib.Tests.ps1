@@ -131,3 +131,34 @@ Describe 'network.lua through Invoke-LabFile' {
         $out | Should Match '"edges"'
     }
 }
+
+Describe 'Get-NetworkRoute' {
+    It 'maps /network/<id> to network.lua' {
+        $r = Get-NetworkRoute '/network/savegame3'
+        $r.script | Should Be 'network.lua'
+        $r.id | Should Be 'savegame3'
+    }
+    It 'maps /check/<id> to check.lua (the network check, same ids)' {
+        $r = Get-NetworkRoute '/check/lab-roundabout'
+        $r.script | Should Be 'check.lua'
+        $r.id | Should Be 'lab-roundabout'
+    }
+    It 'knows no other path' {
+        Get-NetworkRoute '/networks' | Should Be $null
+        Get-NetworkRoute '/check/' | Should Be $null
+        Get-NetworkRoute '/checks/savegame3' | Should Be $null
+    }
+}
+
+Describe 'check.lua through Invoke-LabFile' {
+    $lua = Find-LuaJit
+    $lab = Split-Path -Parent $here
+    $script = Join-Path $lab 'check.lua'
+    It 'checks an AutoDrive network' -Skip:(-not (Test-Path $script)) {
+        $out = Invoke-LabFile $lua $lab 'check.lua' (Join-Path $lab 'tests\data\check_small.xml')
+        $out | Should Match '"findings"'
+        $out | Should Match '"summary"'
+        $out | Should Match '"fix"'
+        $out | Should Not Match '^{"error"'
+    }
+}

@@ -125,3 +125,11 @@ function Resolve-NetworkFile($list, [string]$id) {
     foreach ($n in $list) { if ($n.id -ceq $id) { return $n.path } }
     return $null
 }
+
+# the lab script and network id of a GET path: /network/<id> -> network.lua (the network), /check/<id> -> check.lua
+# (its network check); $null for any other path. The id is only looked up in the list (Resolve-NetworkFile)
+function Get-NetworkRoute([string]$path) {
+    if ($path -match '^/network/(.+)$') { return [pscustomobject]@{ script = 'network.lua'; id = $Matches[1] } }
+    if ($path -match '^/check/(.+)$') { return [pscustomobject]@{ script = 'check.lua'; id = $Matches[1] } }
+    return $null
+}
