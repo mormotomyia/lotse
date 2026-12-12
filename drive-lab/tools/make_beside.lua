@@ -1,0 +1,146 @@
+--[[
+drive-lab - make_beside
+Copyright (C) 2026 fs25-ai-perf contributors
+License: GNU General Public License v3.0 or later, see LICENSE.
+
+Writes the ready-to-watch challenges of lesson 5, the unloader beside its chopper (challenges/l5-*.json,
+features/beside.feature), in the page's multi-vehicle format: the chopper H with a drawn course (Bezier anchors and the
+points sampled from them as the page does), the unloader with beside = { of, side, ... } (team.Beside works out its way).
+
+  cd drive-lab && luajit tools/make_beside.lua            writes the challenges
+]]
+local script = (arg and arg[0] or "tools/make_beside.lua"):gsub("\\", "/")
+local LAB = (script:match("^(.*)/[^/]*$") or "."):gsub("/?tools$", "")
+if LAB == "" then LAB = "." end
+package.path = LAB .. "/lua/?.lua;" .. package.path
+local Json = require("Json")
+
+local function r4(v) return math.floor(v * 10000 + 0.5) / 10000 end
+
+--- the anchors of a course of straights { length } and arcs { radius, degrees (> 0 left) } from (0, 0) along +z
+local function anchorsOf(parts)
+    local x, z, yaw = 0, 0, 0
+    local out = { { x = 0, z = 0, ix = 0, iz = 0 } }
+    --- a cubic piece from the last anchor, handles `h` m long along the way at both ends
+    local function piece(nx, nz, nyaw, h)
+        local a = out[#out]
+        a.ox, a.oz = r4(x + math.sin(yaw) * h), r4(z + math.cos(yaw) * h)
+        x, z, yaw = nx, nz, nyaw
+        out[#out + 1] = { x = r4(x), z = r4(z), ix = r4(x - math.sin(yaw) * h), iz = r4(z - math.cos(yaw) * h) }
+    end
+    for _, p in ipairs(parts) do
+        if p.radius then
+            local n = math.ceil(math.abs(p.degrees) / 40)
+            local t = math.rad(p.degrees) / n
+            for _ = 1, n do
+                local chord = 2 * p.radius * math.sin(math.abs(t) / 2)
+                piece(x + math.sin(yaw + t / 2) * chord, z + math.cos(yaw + t / 2) * chord, yaw + t,
+                      4 / 3 * math.tan(math.abs(t) / 4) * p.radius)
+            end
+        else
+            piece(x + math.sin(yaw) * p[1], z + math.cos(yaw) * p[1], yaw, p[1] / 3)
+        end
+    end
+    local e = out[#out]
+    e.ox, e.oz = e.x, e.z
+    return out
+end
+
+--- the page's function sample (web/index.html)
+local function sample(a)
+    local out = { { x = a[1].x, z = a[1].z } }
+    for i = 2, #a do
+        local p0, p3 = a[i - 1], a[i]
+        local n = math.max(8, math.ceil(math.sqrt((p3.x - p0.x) ^ 2 + (p3.z - p0.z) ^ 2) / 0.5))
+        for k = 1, n do
+            local t, u = k / n, 1 - k / n
+            out[#out + 1] = { x = r4(u * u * u * p0.x + 3 * u * u * t * p0.ox + 3 * u * t * t * p3.ix + t * t * t * p3.x),
+                              z = r4(u * u * u * p0.z + 3 * u * u * t * p0.oz + 3 * u * t * t * p3.iz + t * t * t * p3.z) }
+        end
+    end
+    return out
+end
+
+local KMH = 1 / 3.6
+local function chopper(parts, kmh, maxTime, extra)
+    local anchors = anchorsOf(parts)
+    local section = { reverse = false, anchors = anchors, points = sample(anchors) }
+    local v = { name = "H", color = "#2e7d32", vehicle = "chopper", drawn = { section }, sections = { section },
+                speed = r4(kmh * KMH), reverseSpeed = 1.5, startDelay = 0, waypoints = {},
+                limits = { lateral = 0.3, maxTime = maxTime } }
+    for k, val in pairs(extra or {}) do v[k] = val end
+    return v
+end
+local function unloader(tractor, trailer, beside, maxTime, extra)
+    beside.of = "H"
+    local v = { name = "A", color = "#1f6fd1", vehicle = "rig", tractor = tractor, trailer = trailer, beside = beside,
+                drawn = {}, sections = {}, speed = 3, reverseSpeed = 1.5, startDelay = 0, waypoints = {},
+                limits = { lateral = 0.3, maxTime = maxTime } }
+    for k, val in pairs(extra or {}) do v[k] = val end
+    return v
+end
+
+local S_BEND = { { 50 }, { radius = 25, degrees = -80 }, { 25 }, { radius = 25, degrees = 80 }, { 50 } }
+local CHECKED = " Geprüft: Das Rohr trifft den Wagen an jedem Meter, den der Häcksler erntet; Regel A; keine Berührung."
+
+local CHALLENGES = {
+    ["l5-1-nebeneinander"] = { maxTime = 110, text = "Gerade, 250 m mit 10 km/h. Der Abfahrer (Fendt 1050 + Cargos 750) "
+            .. "fährt links neben dem Häcksler. Das Spiel zielt mit dem Rohr erst vorn in den Wagen und mit dem Füllen "
+            .. "nach hinten, deshalb schiebt sich der Abfahrer beim Laden langsam nach vorn.",
+        function(T) return chopper({ { 250 } }, 10, T),
+            unloader("fendt1050", "cargos750", { side = "left", litresPerMetre = 165 }, T) end },
+    ["l5-2-kurven"] = { maxTime = 85, text = "Rechts- und Linkskurve mit 25 m Radius. In der ersten Kurve ist der "
+            .. "Abfahrer außen und fährt schneller als der Häcksler, in der zweiten innen und langsamer.",
+        function(T) return chopper(S_BEND, 10, T),
+            unloader("fendt1050", "cargos750", { side = "left", litresPerMetre = 100 }, T) end },
+    ["l5-3-einholen"] = { maxTime = 90, text = "Der Abfahrer startet 60 m hinter seinem Platz. Der Häcksler wartet und "
+            .. "erntet erst, wenn das Rohr den Wagen trifft. Der Abfahrer holt zügig auf (höchstens 40 km/h) und bremst "
+            .. "rechtzeitig auf das Tempo des Häckslers ab.",
+        function(T) return chopper({ { 180 } }, 10, T),
+            unloader("fendt930", "cargos750", { side = "left", behind = 60, litresPerMetre = 100 }, T) end },
+    ["l5-4-anhalten"] = { maxTime = 125, text = "Erst hält der Häcksler 10 s an (bei 20 s): Der Abfahrer bleibt neben ihm "
+            .. "stehen. Dann wird der Abfahrer 15 s aufgehalten (bei 45 s): Der Häcksler hält an, bevor der Wagen aus der "
+            .. "Reichweite des Rohrs ist, und fährt weiter, wenn der Abfahrer wieder kommt.",
+        function(T) return chopper({ { 220 } }, 10, T, { hold = { from = 20, to = 30 } }),
+            unloader("fendt1050", "cargos750", { side = "right", litresPerMetre = 100 }, T,
+                     { hold = { from = 45, to = 60 } }) end },
+    ["l5-5-schnell"] = { maxTime = 70, text = "Der Häcksler erntet mit 20 km/h, auch durch die Kurven. Der Abfahrer hält "
+            .. "mit, der Häcksler muss seinetwegen nie langsamer werden.",
+        function(T) return chopper({ { 100 }, { radius = 45, degrees = 60 }, { 60 }, { radius = 45, degrees = -60 }, { 80 } }, 20, T),
+            unloader("axion960", "cargos760", { side = "right", litresPerMetre = 100 }, T) end },
+    ["l5-6-breites-Gebiss"] = { maxTime = 90, text = "Häcksler mit 10,5 m breitem Gebiss (wie dein ORBIS 10500): Der "
+            .. "Abfahrer (Axion 960 + Cargos 760) fährt weiter außen, zwischen Gebiss und Wagen bleibt über 1 m Luft.",
+        function(T) return chopper(S_BEND, 10, T, { headerWidth = 10.5 }),
+            unloader("axion960", "cargos760", { side = "left", litresPerMetre = 140 }, T) end },
+}
+
+--- up and down rows of maize, with the turns (features/row_end.feature): the mod works out both ways
+local FIELDS = {
+    ["l5-7-reihenende"] = { width = 7.5, headland = 22.5, text = "Drei Reihen Mais, 120 m lang, Vorgewende aus drei Runden "
+            .. "(22,5 m). Am Reihenende wendet der Häcksler: vorwärts, rückwärts, vorwärts. Der Abfahrer (Fendt 1050 + "
+            .. "Cargos 750) muss auf seine andere Seite. In einem Zug passt das hier nicht, er holt aus und setzt zurück. "
+            .. "Der Häcksler wartet vor dem Mais, bis das Rohr den Wagen trifft." },
+    ["l5-8-reihenende-viel-Platz"] = { width = 10.5, headland = 31.5, text = "Wie eben, mit 10,5 m breitem Gebiss und 31,5 m "
+            .. "Vorgewende: Hier kommt der Abfahrer in einem Zug herum, ohne zurückzusetzen." },
+}
+for name, f in pairs(FIELDS) do
+    local file = assert(io.open(LAB .. "/challenges/" .. name .. ".json", "wb"))
+    file:write(Json.encode({
+        field = { rows = 3, length = 120, width = f.width, headland = f.headland, strip = 4, litresPerSquareMetre = 10 },
+        vehicles = { { name = "H", color = "#2e7d32", vehicle = "chopper", headerWidth = f.width, speed = r4(10 * KMH), sections = {} },
+                     { name = "A", color = "#1f6fd1", vehicle = "rig", tractor = "fendt1050", trailer = "cargos750",
+                       beside = { of = "H" }, sections = {} } },
+        maxTime = 900, obstacles = {}, gap = 1,
+        description = f.text .. " Geprüft: aller Mais landet im Wagen, niemand fährt durch stehenden Mais, niemand berührt "
+                .. "den anderen, Abstand nach Regel A, niemand verlässt den Grasstreifen." }), "\n")
+    file:close()
+    print("wrote " .. name)
+end
+
+for name, c in pairs(CHALLENGES) do
+    local h, a = c[1](c.maxTime)
+    local f = assert(io.open(LAB .. "/challenges/" .. name .. ".json", "wb"))
+    f:write(Json.encode({ vehicles = { h, a }, obstacles = {}, gap = 1, description = c.text .. CHECKED }), "\n")
+    f:close()
+    print("wrote " .. name)
+end

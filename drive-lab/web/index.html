@@ -251,7 +251,8 @@
     <input id="time" type="range" min="0" max="0" value="0" step="1">
     <span id="clock">0.0 s</span>
     <label>Tempo</label><select id="tempo"><option>1</option><option selected>2</option><option>4</option><option>8</option></select>
-    <label id="previewLabel"><input id="showPreview" type="checkbox" checked> Schleppkurve</label>
+    <label id="camLabel" style="display:none"><input type="checkbox" id="camFollow" checked> mitfahren</label>
+      <label id="previewLabel"><input id="showPreview" type="checkbox" checked> Schleppkurve</label>
     <div id="fleetNow"></div>
   </div>
 </main>
@@ -340,7 +341,7 @@ function newVehicle(name, color, base) {
   return { name, color, vehicle: base ? base.vehicle : 'rig', tractor: base ? base.tractor : 'fendt1050',
            trailer: base ? base.trailer : 'cargos750', speed: base ? base.speed : 3, reverseSpeed: base ? base.reverseSpeed : 1.5,
            startDelay: 0, sections: [{ reverse: false, anchors: [] }], mode: false, start: null, goal: null, waypoints: [],
-           planned: null, follows: base ? base.name : null };
+           planned: null, follows: base ? base.name : null, beside: null, headerWidth: undefined };
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -359,6 +360,8 @@ function ownWay(v) {
   if (v.planned) return v.planned.map(s => ({ reverse: s.reverse, points: s.points }));
   return v.sections.filter(s => s.anchors.length >= 2).map(s => ({ reverse: s.reverse, points: sample(s) }));
 }
+//--- beside a chopper (lesson 5): { of, side, behind, fill, litresPerMetre }; the mod works out its way
+function chopperOf(v) { return v.beside ? F.list.find(q => q.name === v.beside.of && q !== v && q.vehicle === 'chopper') : null; }
 function leaderOf(v) { return v.follows ? F.list.find(q => q.name === v.follows && q !== v) : null; }
 //--- the way it drives: its own, or its leader's lengthened backwards (a chain of leaders too)
 function wayOf(v, depth = 0) {
@@ -392,7 +395,10 @@ function syncOut() {
   Object.assign(v, { vehicle: $('vehicle').value, tractor: $('tractor').value, trailer: $('trailer').value,
     speed: num('speed'), reverseSpeed: num('reverseSpeed'), startDelay: Math.max(0, num('startDelay') ?? 0),
     color: $('vcolor').value, sections: S.sections, mode: S.mode, start: S.start, goal: S.goal, waypoints: S.waypoints,
-    planned: S.planned, follows: $('follows').value || null });
+    planned: S.planned });
+  const m = $('follows').value.match(/^(left|right):(.*)$/);
+  v.beside = m ? { ...(v.beside || {}), of: m[2], side: m[1] } : null;
+  v.follows = m ? null : $('follows').value.replace(/^way:/, '') || null;
   const n = $('vname').value.trim();
   if (n) v.name = n;
 }
@@ -409,10 +415,13 @@ function syncIn() {
 function renderFollows() {
   const v = F.list[F.sel];
   $('follows').innerHTML = '<option value="">eigener</option>' + F.list.filter(q => q !== v)
-    .map(q => `<option value="${esc(q.name)}">wie ${esc(q.name)} (dahinter)</option>`).join('');
-  $('follows').value = leaderOf(v) ? v.follows : '';
+    .map(q => `<option value="way:${esc(q.name)}">wie ${esc(q.name)} (dahinter)</option>` +
+      (q.vehicle === 'chopper' && v.vehicle === 'rig' ? `<option value="left:${esc(q.name)}">links neben ${esc(q.name)} (am Rohr)</option>` +
+        `<option value="right:${esc(q.name)}">rechts neben ${esc(q.name)} (am Rohr)</option>` : '')).join('');
+  $('follows').value = chopperOf(v) ? `${v.beside.side}:${v.beside.of}` : leaderOf(v) ? 'way:' + v.follows : '';
   $('followRow').style.display = F.list.length > 1 ? '' : 'none';
-  $('followHint').textContent = leaderOf(v) ? `Fährt denselben Weg wie ${v.follows} und startet dahinter ` +
+  $('followHint').textContent = chopperOf(v) ? `Fährt neben ${v.beside.of} und hält den Wagen unter dem Rohr. ` +
+    'Weg und Tempo rechnet der Mod aus.' : leaderOf(v) ? `Fährt denselben Weg wie ${v.follows} und startet dahinter ` +
     '(5 m Abstand im Stand). Zum Zeichnen eines eigenen Kurses „eigener“ wählen.' : '';
 }
 function selectVehicle(i) {
@@ -422,6 +431,7 @@ function selectVehicle(i) {
 function describeVehicle(v) {
   const kind = v.vehicle === 'chopper' ? 'Häcksler' : `${TRACTOR_NAMES[v.tractor] || v.tractor} + ${TRAILER_NAMES[v.trailer] || v.trailer}`;
   return `${kind} · ${de(v.speed)} m/s` + (leaderOf(v) ? ` · Weg wie ${v.follows}` : '') +
+    (chopperOf(v) ? ` · ${v.beside.side === 'right' ? 'rechts' : 'links'} neben ${v.beside.of}` : '') +
     (F.list.length > 1 ? ` · los nach ${de(v.startDelay || 0)} s` : '');
 }
 function renderFleet() {
@@ -553,9 +563,9 @@ view.addEventListener('mousedown', e => {
   if (e.button !== 0) { drag = { kind: 'pan', x: e.clientX, z: e.clientY, cx: cam.x, cz: cam.z }; return; }
   if (ED.on) { edDown(e, w, px, py); return; }      // the network editor has the left button while it is on
   if (S.tool !== 'course') { toolDown(w, px, py); draw(); return; }
-  if (F.list.length > 1 && leaderOf(F.list[F.sel])) {
+  if (F.list.length > 1 && (leaderOf(F.list[F.sel]) || chopperOf(F.list[F.sel]))) {
     // it drove another's way: drawing gives it its own (asked for by the user: a third vehicle could not get a course)
-    F.list[F.sel].follows = null; $('follows').value = ''; renderFleet();
+    F.list[F.sel].follows = null; F.list[F.sel].beside = null; $('follows').value = ''; renderFleet();
   }
   const h = hit(px, py);
   if (!h) {
@@ -737,6 +747,12 @@ function vehicleChallenge(v, limits) {
               drawn, sections: v.planned || drawn, limits, waypoints: v.waypoints, planned: v.planned };
   if (c.vehicle === 'rig') { c.tractor = v.tractor; c.trailer = v.trailer; }
   if (v.route) c.route = v.route;
+  if (v.headerWidth) c.headerWidth = v.headerWidth;
+  if (v.hold) c.hold = v.hold;
+  if (chopperOf(v)) {
+    Object.assign(c, { beside: v.beside, drawn: [], sections: [], planned: null, waypoints: [] });
+    return c;
+  }
   if (leaderOf(v)) {
     // the same way as another: that way, lengthened backwards; nothing of its own
     Object.assign(c, { follows: v.follows, drawn: [], sections: wayOf(v), planned: null, waypoints: [] });
@@ -760,7 +776,9 @@ function challenge() {
     c = vehicleChallenge(F.list[0], limits);
     c.obstacles = S.obstacles; c.gap = num('gap') ?? 1;
   } else {
-    c = { vehicles: F.list.map(v => ({ name: v.name, color: v.color, ...vehicleChallenge(v, limits), startDelay: v.startDelay || 0 })),
+    // (a vehicle beside a chopper after that chopper: the lab needs the chopper's way first)
+    const order = F.list.filter(v => !chopperOf(v)).concat(F.list.filter(v => chopperOf(v)));
+    c = { vehicles: order.map(v => ({ name: v.name, color: v.color, ...vehicleChallenge(v, limits), startDelay: v.startDelay || 0 })),
           obstacles: S.obstacles, gap: num('gap') ?? 1 };
   }
   if ($('description').textContent) c.description = $('description').textContent;
@@ -779,6 +797,7 @@ function vehicleFrom(c, i) {
   if (c.reverseSpeed !== undefined) v.reverseSpeed = c.reverseSpeed;
   v.startDelay = c.startDelay || 0;
   v.follows = c.follows || null;
+  v.beside = c.beside || null; v.headerWidth = c.headerWidth; v.hold = c.hold;
   v.route = c.route || null;        // on a road network: its route (from, to), passed on unchanged
   v.sections = (c.follows ? [] : (c.drawn || c.sections || [])).filter(s => s.anchors || !c.planned).map(s => ({ reverse: !!s.reverse,
     anchors: s.anchors ? s.anchors.map(a => ({ ...a })) : s.points.map(p => anchor(p.x, p.z)) }));
@@ -812,8 +831,9 @@ function setChallenge(c) {
 $('run').onclick = async () => {
   // a challenge of tours on a network (its vehicles plan their own ways): sent as it was loaded, the page does not
   // edit tours
-  const c = S.raw && (S.raw.vehicles || []).some(v => v.tour) ? S.raw : challenge();
-  const empty = c.vehicles ? c.vehicles.find(v => v.sections.length === 0) : (c.sections.length === 0 ? c : null);
+  // (the same for rows of maize: the mod works out both ways)
+  const c = S.raw && (S.raw.field || (S.raw.vehicles || []).some(v => v.tour)) ? S.raw : challenge();
+  const empty = c.field ? null : c.vehicles ? c.vehicles.find(v => v.sections.length === 0 && !v.beside) : (c.sections.length === 0 ? c : null);
   if (empty) {
     $('result').innerHTML = '<span class="fail">' + (c.vehicles ? `Fahrzeug ${esc(empty.name)}: ` : '') +
       'Erst einen Kurs zeichnen oder einen Weg planen.</span>';
@@ -822,6 +842,13 @@ $('run').onclick = async () => {
   $('result').textContent = 'fährt …';
   const res = await fetch('/run', { method: 'POST', body: JSON.stringify(c) }).then(r => r.json())
                                                                               .catch(e => ({ error: String(e) }));
+  const tight = res.error && res.error.match(/vehicle (.*) cannot stay beside (.*): at (\d+) m of its course the bend leaves it a radius of ([\d.]+) m, it needs ([\d.]+) m/);
+  if (tight) {
+    const [, a, h, at, has, needs] = tight;
+    $('result').innerHTML = `<span class="fail">${esc(a)} kann nicht neben ${esc(h)} bleiben: ${at} m nach dem Start ist die Kurve zu eng. ` +
+      `Innen blieben ${has.replace('.', ',')} m Radius, das Gespann braucht ${needs.replace('.', ',')} m.</span>`;
+    return;
+  }
   if (res.error) { $('result').innerHTML = '<span class="fail">Fehler: ' + esc(res.error) + '</span>'; return; }
   showRun(res);
 };
@@ -832,6 +859,9 @@ function showRun(res) {
   $('player').style.display = 'flex';
   $('previewLabel').style.display = res.vehicles ? 'none' : '';
   $('fleetNow').style.display = res.vehicles ? '' : 'none';
+  const piped = !!res.vehicles && res.vehicles.some(v => v.samples.length && v.samples[0].pipe);
+  $('camLabel').style.display = piped ? '' : 'none';
+  if (piped && $('camFollow').checked) cam.scale = res.field ? 9 : 13;
   if (res.vehicles) showMultiResult(res); else showResult(res);
   draw();
 }
@@ -859,6 +889,12 @@ function showMultiResult(r) {
     else if (typeof vm.endPosition === 'number') h += `<tr><td>Ende: Position</td><td>${de(vm.endPosition, 2)} m</td></tr>`;
     if (typeof vm.time === 'number') h += `<tr><td>Zeit</td><td>${de(vm.time)} s</td></tr>`;
     h += `<tr><td>Abstand: Reserve über Regel A</td><td>${margin(vm.minGapMargin)}</td></tr>`;
+    const b = vm.beside;
+    if (b) {
+      h += `<tr><td>daneben geerntet</td><td><span class="${b.lost > 0 ? 'bad' : 'ok'}">${de(b.lost)} m</span> von ${de(b.harvested, 0)} m</td></tr>`;
+      h += `<tr><td>Häcksler hat gewartet</td><td>${de(b.waited)} s</td></tr>`;
+      h += `<tr><td>Wagen am Ende</td><td>${de(b.fill * 100, 0)} % voll</td></tr>`;
+    }
     if (vm.jackknifed) h += '<tr><td colspan="2" class="fail">eingeknickt</td></tr>';
   });
   h += '</table>';
@@ -966,7 +1002,17 @@ function followWay(v) {
   const p = way[0] && way[0].points[0];
   if (p) nameTag(v.name, X(p.x) - 14 * devicePixelRatio, Y(p.z) - 14 * devicePixelRatio, v.color);
 }
+//--- the map moves with the chopper and its unloader (a run with a pipe), until switched off
+function followCam() {
+  const r = S.run;
+  if (!r || !r.vehicles || !$('camFollow').checked) return;
+  const i = r.vehicles.findIndex(v => v.samples.length && v.samples[0].pipe);
+  if (i < 0) return;
+  const q = r.vehicles[i].samples[Math.min(S.idx, r.vehicles[i].samples.length - 1)];
+  cam.x = q.pipe.px; cam.z = q.pipe.pz;
+}
 function draw() {
+  followCam();
   if (!view.width) return;
   ctx.clearRect(0, 0, view.width, view.height);
   grid();
@@ -1189,7 +1235,40 @@ function midway(pts) {
 const gapText = s => `Abstand ${de(s.gap)} m (mind. ${de(s.requiredGap)} m)`;
 //--- a run of several vehicles at the player's moment: their courses, tracks, the vehicles with their names, and
 //--- rule A: from each vehicle with someone ahead a line along its way to that one, its gap green (enough) or red
+//--- a field with rows of maize (lesson 5, the turn at the end of a row): its edge, the strip round it, what still
+//--- stands at the player's moment (rows along z, the first at x 0, the next ones towards -x)
+//--- does the chopper harvest at the moment (moving; on a field: in a row)
+function harvesting(r) {
+  const h = r.vehicles.find(v => v.vehicle === 'chopper');
+  if (!h) return false;
+  const s = h.samples[Math.min(S.idx, h.samples.length - 1)];
+  return r.field ? !!s.row : s.speed > 0.05;
+}
+function drawField(r) {
+  const f = r.field;
+  if (!f) return;
+  const h = r.vehicles.find(v => v.vehicle === 'chopper').samples;
+  let row = 0, cut = 0;
+  for (let i = Math.min(S.idx, h.length - 1); i >= 0; i--) if (h[i].row) { row = h[i].row; cut = h[i].cutTo; break; }
+  // (between two rows the last one is done)
+  if (row && !h[Math.min(S.idx, h.length - 1)].row) cut = f.length;
+  cut = Math.max(0, Math.min(f.length, cut));
+  const rect = (x0, x1, z0, z1, fill) => {
+    ctx.fillStyle = fill;
+    ctx.fillRect(Math.min(X(x0), X(x1)), Math.min(Y(z0), Y(z1)), Math.abs(X(x1) - X(x0)), Math.abs(Y(z1) - Y(z0)));
+  };
+  const left = f.width / 2, far = left - f.rows * f.width - 20, right = left + f.headland, s = f.strip;
+  rect(far, right + s, -f.headland - s, f.length + f.headland + s, '#cfe0b4');       // the strip of grass
+  rect(far, right, -f.headland, f.length + f.headland, '#e9dcbf');                   // harvested ground
+  for (let i = 1; i <= f.rows; i++) {
+    if (i < row) continue;
+    const x1 = left - (i - 1) * f.width, up = i % 2 === 1, from = i === row ? cut : 0;
+    if (from < f.length) rect(x1 - f.width + 0.15, x1 - 0.15, up ? from : 0, up ? f.length : f.length - from, '#7fa650');
+  }
+  rect(far, left - f.rows * f.width, 0, f.length, '#6f9445');                        // the maize goes on
+}
 function drawMultiRun(r) {
+  drawField(r);
   const vs = r.vehicles, colors = vs.map(runColor);
   const at = rv => rv.samples[Math.min(S.idx, rv.samples.length - 1)];
   vs.forEach((rv, k) => rv.course.sections.forEach(sec => polyline(sec.points, colors[k], 2.5, sec.reverse ? REV_DASH : [])));
@@ -1220,6 +1299,17 @@ function drawMultiRun(r) {
     const s = at(rv);
     drawVehicle(rv.vehicle, rv.dims, s, lookOf(colors[k]));
   });
+  // the chopper's pipe: from where it turns to the point of the wagon the game aims it at; red: out of its reach
+  vs.forEach(rv => {
+    const p = at(rv).pipe;
+    if (!p) return;
+    const col = p.reached ? '#1e8a4c' : harvesting(r) ? '#c0392b' : '#8a8a84';      // (not harvesting: no fault)
+    const l = Math.hypot(p.x - p.px, p.z - p.pz) || 1, f = Math.min(1, 5.1 / l);
+    const end = { x: p.px + (p.x - p.px) * f, z: p.pz + (p.z - p.pz) * f };
+    polyline([{ x: p.px, z: p.pz }, end], '#e0a800', 5);
+    if (p.reached || l < 25) polyline([end, p], col, 2.5, [5, 4]);
+    ctx.fillStyle = col; ctx.beginPath(); ctx.arc(X(p.x), Y(p.z), 4 * devicePixelRatio, 0, 7); ctx.fill();
+  });
   vs.forEach((rv, k) => {
     const s = at(rv), d = rv.dims || {};
     // the name on the tractor's / chopper's body
@@ -1234,6 +1324,7 @@ function drawMultiRun(r) {
     const s = at(rv), ahead = s.ahead ? vs[s.ahead - 1] : null;
     const gap = s.ahead && typeof s.gap === 'number'
       ? `<span class="${s.gap >= s.requiredGap ? 'ok' : 'bad'}">${gapText(s)}</span> hinter ${esc(ahead ? ahead.name : s.ahead)}`
+      : s.pipe ? `<span class="${s.pipe.reached ? 'ok' : harvesting(r) ? 'bad' : 'hint'}">${s.pipe.reached ? 'unter dem Rohr' : harvesting(r) ? 'nicht unter dem Rohr' : 'auf dem Weg zum Rohr'}</span> · Wagen ${de(s.pipe.fill * 100, 0)} % voll`
       : '<span class="hint">niemand voraus</span>';
     return `<tr><td><span class="sw" style="background:${esc(colors[k])}"></span><b>${esc(rv.name)}</b></td>` +
            `<td>${de(Math.abs(s.speed) * 3.6)} km/h${s.speed < -0.05 ? ' rückwärts' : ''}</td><td>${gap}</td></tr>`;
@@ -2311,6 +2402,7 @@ $('edDownload').onclick = async () => {
 // playing the run
 $('time').oninput = () => { S.idx = +$('time').value; draw(); };
 $('showPreview').onchange = draw;
+$('camFollow').onchange = draw;
 $('play').onclick = () => { S.playing = !S.playing; $('play').textContent = S.playing ? '❚❚' : '▶'; if (S.playing) tick(); };
 let last = 0;
 function tick(ts) {
@@ -2343,6 +2435,8 @@ const LESSONS = [
   { prefix: 's1-', title: 'Lektion 1 – Fahren (vorwärts, rückwärts, Hindernisse)' },
   { prefix: 'l2-', title: 'Lektion 2 – Hintereinander fahren (Regel A: Abstand)' },
   { prefix: 'l3-', title: 'Lektion 3 – Vorfahrt auf dem Straßennetz (Regel D)' },
+  { prefix: 'l4-', title: 'Lektion 4 – Viele Fahrzeuge auf deinem Netz' },
+  { prefix: 'l5-', title: 'Lektion 5 – Häcksler und Abfahrer fahren zusammen' },
 ];
 const SCENE_WORDS = { 'waves': 'Wellen', 'tight-waves': 'Enge Wellen', 'wavy-lane': 'Wellengasse',
   'waves-backwards': 'Wellen rückwärts', 'slalom': 'Slalom', 'reverse-park': 'Rückwärts einparken' };

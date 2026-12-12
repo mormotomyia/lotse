@@ -36,6 +36,9 @@ local Obstacles = require("world.Obstacles")
 local Traffic = require("traffic.Traffic")
 local Junctions = require("traffic.Junctions")
 local Fleet = require("traffic.Fleet")
+local Beside = require("team.Beside")
+local RowTeam = require("team.RowTeam")
+local CropField = require("world.CropField")
 local AD = require("network.ADNetwork")
 
 local Lab = {}
@@ -275,6 +278,83 @@ function Recorder:finish(t, maxTime)
         table.insert(failures, string.format("end heading %.1f deg off > %.1f deg", endHeading, L.endHeading))
     end
     return metrics, failures, finished
+end
+
+---------------------------------------------------------------------------------------------------------------------
+-- the unloader beside its chopper (lesson 5, features/beside.feature): the lab's side of it. The wagon fills while the
+-- chopper harvests (moves along its course) with the pipe reaching it; metres harvested without are lost. Worked out
+-- here from where both stand, not from team.Beside's numbers.
+
+local Pipe = {}
+Pipe.__index = Pipe
+
+local function newPipe(rec, leader, spec)
+    return setmetatable({ rig = rec.v, chopper = leader.v, leader = leader, fill = spec.fill or 0,
+                          litresPerMetre = spec.litresPerMetre or 75,       -- (10 l/m^2 on 7.5 m: assumed)
+                          harvested = 0, lost = 0, waited = 0, worstAlong = 0, worstAhead = 0 }, Pipe)
+end
+
+--- this moment, then dt s of harvest from it
+function Pipe:observe(t, dt)
+    local c, P = self.chopper, self.chopper.pipe
+    local fx, fz = math.sin(c.yaw), math.cos(c.yaw)
+    self.px, self.pz = c.x - fx * P.behind, c.z - fz * P.behind
+    self.x, self.z = self.rig:loadPoint(self.fill)
+    local dx, dz = self.x - self.px, self.z - self.pz
+    local d = math.sqrt(dx * dx + dz * dz)
+    local along = dx * fx + dz * fz
+    local angle = math.acos(math.max(-1, math.min(1, -along / math.max(d, 1e-9))))
+    self.reached = d <= P.reach and angle <= P.maxAngle
+    -- off its place along the chopper, once it has been there (worstAhead: at any time)
+    local off = along + Beside.DEFAULTS.back
+    if math.abs(off) < 0.3 then self.settled = true end
+    if self.settled then self.worstAlong = math.max(self.worstAlong, math.abs(off)) end
+    self.worstAhead = math.max(self.worstAhead, off)
+    if self.leader.driver:isFinished() then return end
+    if self.crop then return self:harvest(t, dt) end
+    local ds = math.max(0, c.speed) * dt
+    self.harvested = self.harvested + ds
+    if ds < 1e-4 then
+        if not self.reached then self.waited = self.waited + dt end
+    elseif self.reached and self.fill < 1 then
+        self.fill = math.min(1, self.fill + ds * self.litresPerMetre / self.rig.trailerSpec.load.capacity)
+    else
+        self.lost = self.lost + ds
+        self.lostAt = self.lostAt or t
+    end
+end
+
+--- on a field with standing maize: what the header cuts while it is down (in metres of the row's width)
+function Pipe:harvest(t, dt)
+    local c, F = self.chopper, self.crop.field
+    self.row, self.cutTo = nil, nil
+    local m2 = 0
+    if self.team:working() then
+        self.row = self.team.row
+        self.cutTo = self.team.plan.rows[self.row].along(c.z) + c.headerAhead + c.headerDepth
+        m2 = self.crop:harvest(c:outline()[2])
+    end
+    -- (standing before the maize of the next row, or in it, without its wagon)
+    if math.abs(c.speed) < 0.01 and not self.reached then
+        local r = self.team.plan.rows[self.team.row]
+        if self.leader.driver:sectionIndex() == r.chopperSection and r.along(c.z) > r.standAt - 1 then
+            self.waited = self.waited + dt
+        end
+    end
+    if m2 == 0 then return end
+    local ds = m2 / F.width
+    self.harvested = self.harvested + ds
+    if self.reached and self.fill < 1 then
+        self.fill = math.min(1, self.fill + m2 * (F.litresPerSquareMetre or 10) / self.rig.trailerSpec.load.capacity)
+    else
+        self.lost = self.lost + ds
+        self.lostAt = self.lostAt or t
+    end
+end
+
+function Pipe:metrics()
+    return { fill = self.fill, harvested = self.harvested, lost = self.lost, waited = self.waited,
+             worstAlong = self.worstAlong, worstAhead = self.worstAhead }
 end
 
 function Lab.run(challenge, opts)
@@ -562,6 +642,16 @@ function Lab.routeNode(g, v)
 end
 
 --[[
+Beside a chopper (lesson 5): a rig with beside = { of = the chopper's name (earlier in the list), side = "left" /
+"right", behind (m it starts behind its place), fill (0..1), litresPerMetre } gets its way and its speed from
+team.Beside (the mod side), the chopper's speed too; its sections are not used. metrics.beside = { fill, harvested,
+lost (m harvested out of the pipe's reach: a failure), waited (s the chopper stood for it), worstAlong, worstAhead (m
+off its place) }; its samples' pipe = { px, pz (where the pipe turns), x, z (where it is aimed), fill, reached }.
+On a field (features/row_end.feature): challenge.field (world.CropField) with one chopper and one rig beside it:
+team.Rows works out both ways up and down the rows, team.RowTeam their speeds; result.field = { rows, length, width,
+headland, strip, harvested (share), drivenDown (m^2 of standing maize under a vehicle), outside (m beyond the field) };
+the chopper's samples' row and cutTo (m along the row) while it harvests.
+opts.team = false: nobody gives them their speeds. Any vehicle's hold = { from, to } (s): it stands then. A chopper's headerWidth (m).
 Lab.runMany(challenge, opts): all vehicles in the same time steps. Each step: Traffic (the mod side) gets everyone's
 place and way and gives each driver its speed cap, each driver steers, each vehicle moves. The lab records every
 vehicle as Lab.run does (no swept-path preview) plus its gap, the gap rule A asks and who is ahead, worked out by the
@@ -623,12 +713,31 @@ function Lab.runMany(challenge, opts)
         end
     end
     local setupStart = Lab.clock()
+    local crop, rows
+    if challenge.field then
+        crop = CropField.new(challenge.field)
+        local h, a
+        for _, spec in ipairs(challenge.vehicles) do
+            if spec.beside then a = spec elseif spec.vehicle == "chopper" then h = spec end
+        end
+        local why
+        rows, why = RowTeam.prepare(challenge.field,
+                function(p) return Vehicles.chopper(p, { headerWidth = h.headerWidth }) end,
+                function(p) return makeVehicle("rig", p, a.trailer, a.tractor) end,
+                { fill = a.beside.fill, chopper = { speed = h.speed or Driver.DEFAULTS.speed, reverseSpeed = h.reverseSpeed or 2 },
+                  rig = { reverseSpeed = a.reverseSpeed or 2,
+                          lateralAcceleration = a.lateralAcceleration or RowTeam.DEFAULTS.lateralAcceleration } })
+        assert(rows, why and string.format("no way round at the end of row %s: %s", tostring(why.row), tostring(why.reason)))
+    end
+    local drivenDown, outside = {}, 0
+    local nDriven = 0
     local all = {}
     for i, spec in ipairs(challenge.vehicles) do
         local kind = spec.vehicle or "rig"
         local params
         if kind == "chopper" and spec.header == "folded" then params = { headerWidth = Lab.MANY.foldedHeaderWidth } end
-        local course, route, member
+        if kind == "chopper" and spec.headerWidth then params = { headerWidth = spec.headerWidth } end
+        local course, route, member, leader, way, start
         if fleet and spec.tour then
             local probe = makeVehicle(kind, { x = 0, z = 0, yaw = 0 }, spec.trailer, spec.tractor, params)
             local tour, names = {}, {}
@@ -642,16 +751,40 @@ function Lab.runMany(challenge, opts)
             repeat fleet:planNow(member) until member.state ~= "dwell"
             assert(member.state == "driving", "vehicle " .. tostring(spec.name or i) .. ": no marker of its tour reachable")
             course, route = member.course, member.route
+        elseif rows and (spec.beside or kind == "chopper") then
+            course = (spec.beside and rows.rig or rows.chopper).course
+            if spec.beside then
+                for _, other in ipairs(all) do if other.name == spec.beside.of then leader = other end end
+            end
+        elseif spec.beside then
+            local b = spec.beside
+            for _, other in ipairs(all) do if other.name == b.of then leader = other end end
+            assert(leader and leader.kind == "chopper", "vehicle " .. tostring(spec.name or i) .. ": no chopper "
+                    .. tostring(b.of) .. " before it")
+            local probe = makeVehicle(kind, { x = 0, z = 0, yaw = 0 }, spec.trailer, spec.tractor, params)
+            local why
+            way, why = Beside.way(leader.course, leader.v, probe, { side = b.side, behind = b.behind })
+            assert(way, why and string.format("vehicle %s cannot stay beside %s: at %.0f m of its course the bend "
+                    .. "leaves it a radius of %.1f m, it needs %.1f m", tostring(spec.name or i), b.of, why.s,
+                    why.radius, why.needed))
+            course = Course.new(way.sections)
+            local s0 = Beside.station(way, leader.v, probe, 0, b.fill or 0) - (b.behind or 0)
+            for _, p in ipairs(course.sections[1].points) do
+                if p.s <= s0 then start = { x = p.x, z = p.z, yaw = p.yaw } end
+            end
         else
             course = Course.new(spec.sections, { roundCorners = spec.roundCorners })
         end
-        local v = makeVehicle(kind, startPose(spec, course), spec.trailer, spec.tractor, params)
-        local driver = Driver.new(v, course, { speed = spec.speed, reverseSpeed = spec.reverseSpeed,
-                                               lateralAcceleration = spec.lateralAcceleration,
+        local v = makeVehicle(kind, start or startPose(spec, course), spec.trailer, spec.tractor, params)
+        local driver = Driver.new(v, course, { speed = leader and o.team ~= false and Beside.DEFAULTS.catchUpSpeed
+                                                       or spec.speed,
+                                               reverseSpeed = spec.reverseSpeed or rows and 2 or nil,
+                                               lateralAcceleration = spec.lateralAcceleration
+                                                       or rows and leader and RowTeam.DEFAULTS.lateralAcceleration or nil,
                                                strictJoint = member ~= nil })
         local rec = newRecorder(kind, course, spec, v, driver)
         rec.index, rec.name, rec.samples = i, spec.name or tostring(i), {}
-        rec.startDelay, rec.hold = spec.startDelay or 0, o.holds and o.holds[i]
+        rec.startDelay, rec.hold = spec.startDelay or 0, o.holds and o.holds[i] or spec.hold
         all[i] = rec
         if member then
             member.vehicle, member.driver = v, driver
@@ -668,6 +801,16 @@ function Lab.runMany(challenge, opts)
             route = r.nodes
         end
         if traffic then traffic:add(v, driver, route and { route = route } or nil) end
+        if leader then
+            rec.pipe = newPipe(rec, leader, spec.beside)
+            if o.team ~= false then
+                rec.team = rows and RowTeam.new(leader.v, v, rows, leader.driver, driver)
+                        or Beside.new(leader.v, v, leader.course, way)
+                rec.leader = leader
+                rec.pipe.crop, rec.pipe.team = crop, rec.team
+                if traffic then traffic:setTeam(i, leader.index) end
+            end
+        end
     end
     local setupTime = Lab.clock() - setupStart
     if fleet then
@@ -810,10 +953,40 @@ function Lab.runMany(challenge, opts)
                 rec.standSince, rec.stand = nil, nil
             end
         end
+        for _, rec in ipairs(all) do
+            if rec.pipe then rec.pipe:observe(t, o.dt) end
+        end
+        if crop then
+            -- in standing maize (the chopper's header is up or cuts it: not counted), and how far out of the field
+            for _, rec in ipairs(all) do
+                for k, b in ipairs(rec.shape.boxes) do
+                    if not (rec.kind == "chopper" and k == 2) then
+                        crop:each(b, function(cell)
+                            if not crop.cut[cell] and not drivenDown[cell] then
+                                drivenDown[cell] = true
+                                nDriven = nDriven + 1
+                                rec.drivenAt = rec.drivenAt or t
+                            end
+                        end)
+                    end
+                    local cs = rec.shape.corners[k]
+                    for j = 1, 7, 2 do outside = max(outside, crop:outside(cs[j], cs[j + 1])) end
+                end
+            end
+        end
         if t >= nextSample - 1e-9 then
             nextSample = nextSample + o.sampleEvery
             for i, rec in ipairs(all) do
                 local s = rec:sample(t, rec.idx)
+                if crop and rec.kind == "chopper" then
+                    for _, other in ipairs(all) do
+                        if other.leader == rec then s.row, s.cutTo = other.pipe.row, other.pipe.cutTo end
+                    end
+                end
+                if rec.pipe then
+                    local p = rec.pipe
+                    s.pipe = { px = p.px, pz = p.pz, x = p.x, z = p.z, fill = p.fill, reached = p.reached }
+                end
                 if o.compact then
                     s = Lab.compactSample(s)
                 else
@@ -871,8 +1044,15 @@ function Lab.runMany(challenge, opts)
         end
         if o.beforeTraffic then o.beforeTraffic(frame, traffic) end
         if traffic then traffic:update(o.dt) end
+        for _, rec in ipairs(all) do
+            if rec.team then
+                rec.leader.teamCap, rec.teamCap = rec.team:update(rec.pipe.fill)
+                if rec.team:isDone(rec.leader.driver) then rec.driver:finish() end
+            end
+        end
         for i, rec in ipairs(all) do
             local cap = traffic and traffic:cap(i) or nil
+            if rec.teamCap then cap = min(cap or huge, rec.teamCap) end
             local h = rec.hold
             if t < rec.startDelay or (h and t >= h.from and t < h.to) then cap = 0 end
             states[i].speedCap = cap
@@ -920,6 +1100,13 @@ function Lab.runMany(challenge, opts)
         if rec.tour then rec:closeLeg() end
         local metrics, own, done = rec:finish(rec.finishedAt or t, maxTime)
         metrics.minGapMargin = rec.minGapMargin
+        if rec.pipe then
+            metrics.beside = rec.pipe:metrics()
+            if rec.pipe.lost > 0 then
+                table.insert(failures, string.format("vehicle %s: %.1f m harvested out of the pipe's reach or onto a full wagon, from "
+                        .. "t=%.1f s on", rec.name, rec.pipe.lost, rec.pipe.lostAt))
+            end
+        end
         if rec.minGapMargin then minGapMargin = math.min(minGapMargin or huge, rec.minGapMargin) end
         finished = finished and done
         for _, f in ipairs(own) do table.insert(failures, "vehicle " .. rec.name .. ": " .. f) end
@@ -962,6 +1149,26 @@ function Lab.runMany(challenge, opts)
                 st.vehicle, st.duration, st.from, st.x, st.z,
                 st.waitsForName and (", waiting for " .. st.waitsForName) or "", st.circle and ", in a circle" or ""))
     end
+    local field
+    if crop then
+        local F = challenge.field
+        field = { rows = F.rows, length = F.length, width = F.width, headland = F.headland, strip = F.strip,
+                  harvested = crop:share(), drivenDown = nDriven * CropField.CELL ^ 2, outside = outside }
+        if nDriven > 0 then
+            for _, rec in ipairs(all) do
+                if rec.drivenAt then
+                    table.insert(failures, string.format("vehicle %s drove through standing maize, first at t=%.1f s",
+                            rec.name, rec.drivenAt))
+                end
+            end
+        end
+        if outside > F.strip then
+            table.insert(failures, string.format("%.1f m out of the field, %.1f m may be driven on", outside, F.strip))
+        end
+        if field.harvested < 0.995 then
+            table.insert(failures, string.format("only %.1f %% harvested", field.harvested * 100))
+        end
+    end
     local metrics = { minGapMargin = minGapMargin, breaches = breaches }
     if o.timing then
         metrics.modTime = { perFrame = timedFrames > 0 and modTime / timedFrames * 1000 or 0, frames = timedFrames,
@@ -982,7 +1189,7 @@ function Lab.runMany(challenge, opts)
     end
     if stuck then table.insert(failures, string.format("stuck: no one moved for %.0f s (t=%.1f s)", o.stuckTime, t)) end
     return { finished = finished, passed = #failures == 0, failures = failures, time = t, vehicles = vehicles,
-             stuck = stuck, stands = stands, deadlocks = deadlocks, longStands = longStands,
+             stuck = stuck, field = field, stands = stands, deadlocks = deadlocks, longStands = longStands,
              metrics = metrics }
 end
 

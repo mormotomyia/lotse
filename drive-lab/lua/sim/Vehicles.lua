@@ -168,6 +168,9 @@ Vehicles.TRAILERS = {
         -- cargos750.i3d: the drawbar's hinge z 2.016 (2.09 m behind the eye), the body's front (unloadingCol)
         -- z 2.29: 1.8 m behind the hitch; the drawbar's width is not in the files: an A-frame about 0.6 m
         drawbar = { length = 1.8, width = 0.6 },
+        -- cargos750.xml, fillUnit: capacity 44500; autoAimTargetNode startZ 2.2, endZ -5.15, startPercentage 25:
+        -- where the game aims a chopper's pipe (hitch z +4.105)
+        load = { first = 1.905, last = 9.255, startFill = 0.25, capacity = 44500 },
     },
     -- Claas Cargos 760 (cargos/cargos760.xml): 3 axles, front steered with the turn (scale 0.2, 20 deg), middle
     -- fixed, rear against it (-0.7, 15 deg); hitch z +5.251, wheels z -0.554, -2.101, -3.629, size 11.5 x 2.75
@@ -179,6 +182,8 @@ Vehicles.TRAILERS = {
         length = 11.401, width = 2.75, track = 2.1, tyreRadius = 0.7038, tyreWidth = 0.71,
         -- cargos760.i3d: drawbar hinge z 3.162 (2.09 m behind the eye), the body's front z 3.44: 1.81 m behind
         drawbar = { length = 1.81, width = 0.6 },
+        -- cargos760.xml: capacity 51000; startZ 3.3, endZ -5.2 (hitch z +5.251)
+        load = { first = 1.951, last = 10.451, startFill = 0.25, capacity = 51000 },
     },
 }
 
@@ -199,6 +204,8 @@ function Vehicles.trailer(spec)
     local rear = t.rear or (t.length and t.length - pivot) or 2
     return { axles = axles, steering = steering, pivot = pivot, front = front, rear = rear, width = t.width or 3,
              towbarLength = bar, towbarWidth = t.drawbar and t.drawbar.width or 0.4,
+             -- where the pipe is aimed at, m behind the hitch: `first` until it is startFill full, at `last` when full
+             load = t.load or { first = bar + 1, last = pivot + rear - 1, startFill = 0.25, capacity = 40000 },
              track = t.track or 2.4, tyreRadius = t.tyreRadius or 0.6, tyreWidth = t.tyreWidth or 0.5,
              name = type(spec) == "string" and spec or t.name }
 end
@@ -322,6 +329,21 @@ function Rig:trailerPose()
              dirZ = math.cos(self.trailerYaw) }
 end
 
+--- how far behind the hitch a chopper's pipe is aimed at when the wagon is filled to `fill` (0..1): as the game moves
+--- its autoAimTargetNode (FillUnit.lua: from startZ at startPercentage to endZ at full)
+function Rig:loadDistance(fill)
+    local l = self.trailerSpec.load
+    local f = clamp(((fill or 0) - l.startFill) / (1 - l.startFill), 0, 1)
+    return l.first + (l.last - l.first) * f
+end
+
+--- that point in the world
+function Rig:loadPoint(fill)
+    local hx, hz = self:hitch()
+    local d = self:loadDistance(fill)
+    return hx - math.sin(self.trailerYaw) * d, hz - math.cos(self.trailerYaw) * d
+end
+
 function Rig:outline()
     local hx, hz = self:hitch()
     return { box(self.x, self.z, self.yaw, self.tractorFront, self.tractorRear, self.tractorWidth),
@@ -346,6 +368,10 @@ Vehicles.CHOPPER = {
     deceleration = 2.5,
     bodyFront = 1.5, bodyRear = 6.5, bodyWidth = 3.3,             -- m round the front axle's middle
     headerAhead = 2.5, headerDepth = 1.5, headerWidth = 7.5,      -- the header: from headerAhead on, this deep
+    -- the pipe, from jaguar990TT.xml / .i3d (2026-12-12): it turns at z 1.497, above the middle of the front tracks
+    -- (z 0.570 .. 2.418), up to 110 deg each way from straight back; its end is about 5.1 m out. reach: how far from
+    -- where it turns the crop gets at most, assumed (the game's ray goes 20 m, straight, from the end of the pipe).
+    pipe = { behind = 0, length = 5.1, reach = 12, maxAngle = math.rad(110) },
 }
 
 function Vehicles.chopper(pose, params)

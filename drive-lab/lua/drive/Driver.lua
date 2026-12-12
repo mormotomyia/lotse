@@ -139,6 +139,11 @@ function Driver:isFinished()
     return self.index > #self.course.sections
 end
 
+--- it is done where it stands (an unloader beside its chopper: when the chopper is at its end)
+function Driver:finish()
+    self.index = #self.course.sections + 1
+end
+
 function Driver:sectionIndex()
     return self.index
 end
@@ -223,6 +228,7 @@ function Driver:update(dt, state)
     -- (the first time on a section it searches round its start, then only near where it was)
     local q = Course.project(sec, ref.x, ref.z, self.hint, self.projected and self.projectWindow or nil)
     self.hint, self.projected = q.index, true
+    self.s = q.s                -- (where it is on its section, for whoever coordinates it: team.RowTeam)
     local speedNow = math.abs(pose.speed or 0)
 
     -- at the end of the section: stand, then the next one

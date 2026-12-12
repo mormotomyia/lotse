@@ -372,6 +372,12 @@ function Traffic:prepareWay(id, course, route, yield, yieldEvery)
     return { course = course, run = run, routeS = routeS, points = run.n }
 end
 
+--- two that drive side by side as a team (team.Beside gives both their speeds): their ways beside each other are no
+--- merge. Whoever is in the other's corridor is still ahead of it: rule A holds between them as for anyone.
+function Traffic:setTeam(a, b)
+    self.vehicles[a].team, self.vehicles[b].team = b, a
+end
+
 function Traffic:count()
     return #self.vehicles
 end
@@ -686,7 +692,7 @@ function Traffic:check(r, gather)
     for i = 1, nc do
         local o = cands[i]
         cands[i] = nil
-        if o and not o.done then
+        if o and not o.done and o.team ~= r.id then
             -- a merge or crossing, unless I am ahead of it on its way
             local sA, sB = self:findConflict(r, o, hitS)
             if sA and self:corridorHit(o, r) then sA = nil end
