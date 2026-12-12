@@ -26,9 +26,14 @@ counts as jackknifed (latched).
 
 Chopper: a forage harvester steered by its rear wheels. Reference: the middle of its front axle, which is not steered
 and moves along its heading; the rear swings out. The header is ahead of the front axle.
+
+A vehicle put somewhere (place(pose)) is as a new one there, only without making it again; outline(into) writes into
+the boxes of an outline from before. plan.Planner tries thousands of states with one vehicle so.
 ]]
 
 local Vehicles = {}
+
+local sin, cos, tan, abs, ceil, max = math.sin, math.cos, math.tan, math.abs, math.ceil, math.max
 
 local function normalise(a)
     while a > math.pi do a = a - 2 * math.pi end
@@ -48,10 +53,15 @@ Base.__index = Base
 function Base:init(pose, params, defaults)
     for k, v in pairs(defaults) do self[k] = v end
     for k, v in pairs(params or {}) do self[k] = v end
+    self.maxSteering = math.atan(self.wheelbase / self.minTurningRadius)
+    Base.place(self, pose)
+end
+
+--- puts it there, wheels straight, nothing driven yet: { x, z, yaw, speed }
+function Base:place(pose)
     self.x, self.z, self.yaw = pose.x, pose.z, pose.yaw or 0
     self.speed = pose.speed or 0
     self.steering = 0
-    self.maxSteering = math.atan(self.wheelbase / self.minTurningRadius)
     self.distance = 0
 end
 
@@ -88,8 +98,10 @@ function Base:move(dt, cmd)
     return x0, z0, yaw0, k
 end
 
-local function box(x, z, yaw, front, rear, width)
-    return { x = x, z = z, yaw = yaw, front = front, rear = rear, width = width }
+local function box(x, z, yaw, front, rear, width, into)
+    if into == nil then return { x = x, z = z, yaw = yaw, front = front, rear = rear, width = width } end
+    into.x, into.z, into.yaw, into.front, into.rear, into.width = x, z, yaw, front, rear, width
+    return into
 end
 
 ---------------------------------------------------------------------------------------------------------------------
@@ -229,13 +241,19 @@ function Vehicles.rig(pose, params)
     self.trailerFront, self.trailerRear, self.trailerWidth = t.front, t.rear, t.width
     self.trailerTrack, self.trailerTyreRadius, self.trailerTyreWidth = t.track, t.tyreRadius, t.tyreWidth
     self.towbarLength, self.towbarWidth = t.towbarLength, t.towbarWidth
+    self:place(pose)
+    return self
+end
+
+--- pose = { x, z, yaw, speed, articulation, axleAngle }
+function Rig:place(pose)
+    Base.place(self, pose)
     self.axleAngle = pose.axleAngle or 0        -- A: the forced steering's angle (before each wheel's scale)
     self.trailerYaw = self.yaw - (pose.articulation or 0)
     local hx, hz = self:hitch()
     self.tx = hx - math.sin(self.trailerYaw) * self.drawbarLength
     self.tz = hz - math.cos(self.trailerYaw) * self.drawbarLength
     self.jackknifed = false
-    return self
 end
 
 function Rig:hitch(x, z, yaw)
@@ -243,47 +261,59 @@ function Rig:hitch(x, z, yaw)
     return x - math.sin(yaw) * self.hitchOffset, z - math.cos(yaw) * self.hitchOffset
 end
 
+--- an axle's distance and tan(wheel angle), the forced steering at angle A; none: one that does nothing
+local function axle(a, A)
+    if a == nil then return 0, 0 end
+    return a.distance, a.steerScale == 0 and 0 or tan(clamp(A * a.steerScale, -a.rotMax, a.rotMax))
+end
+
 function Rig:step(dt, cmd)
     self:steerAxles(dt)                         -- from the articulation as it is (tractor and trailer in step)
     local x0, z0, yaw0, k = self:move(dt, cmd)
-    local t = self.trailerSpec
-    local angles = self:axleAngles()
-    local tans, sd2 = {}, 0
-    for i, a in ipairs(t.axles) do
-        tans[i] = math.tan(angles[i])
-        sd2 = sd2 + a.distance * a.distance
-    end
+    local t, A = self.trailerSpec, self.axleAngle
+    local axles, pivot, h = t.axles, t.pivot, self.hitchOffset
+    local na, sd2 = #axles, 0
+    for j = 1, na do sd2 = sd2 + axles[j].distance * axles[j].distance end
+    local d1, t1 = axle(axles[1], A)
+    local d2, t2 = axle(axles[2], A)
+    local d3, t3 = axle(axles[3], A)
     -- the trailer follows the hitch along the tractor's arc in small steps: it turns so that its tyres' side slip
-    -- balances about the hitch
+    -- balances about the hitch (this loop is most of what a plan costs: each sine is worked out once, the first three
+    -- axles are locals)
     local s = self.speed * dt
-    local n = math.max(1, math.ceil(math.abs(s) / 0.01))
-    local hx0, hz0 = self:hitch(x0, z0, yaw0)
+    local n = max(1, ceil(abs(s) / 0.01))
+    local straight = abs(k) < 1e-9
+    local s0, c0 = sin(yaw0), cos(yaw0)
+    local hx0, hz0 = x0 - s0 * h, z0 - c0 * h   -- the hitch
+    local ty = self.trailerYaw
+    local fx, fz = sin(ty), cos(ty)
     for i = 1, n do
         local si = s * i / n
-        local yaw = yaw0 + k * si
-        local px, pz
-        if math.abs(k) < 1e-9 then
-            px, pz = x0 + math.sin(yaw0) * si, z0 + math.cos(yaw0) * si
+        local px, pz, sy, cy
+        if straight then
+            px, pz = x0 + s0 * si, z0 + c0 * si
+            if k == 0 then sy, cy = s0, c0 else sy, cy = sin(yaw0 + k * si), cos(yaw0 + k * si) end
         else
-            px, pz = x0 + (math.cos(yaw0) - math.cos(yaw)) / k, z0 + (math.sin(yaw) - math.sin(yaw0)) / k
+            local yaw = yaw0 + k * si
+            sy, cy = sin(yaw), cos(yaw)
+            px, pz = x0 + (c0 - cy) / k, z0 + (sy - s0) / k
         end
-        local hx, hz = self:hitch(px, pz, yaw)
+        local hx, hz = px - sy * h, pz - cy * h
         local dx, dz = hx - hx0, hz - hz0
-        local ty = self.trailerYaw
-        local fx, fz = math.sin(ty), math.cos(ty)
         local u = dx * fx + dz * fz                 -- along the trailer
         local v = dx * fz - dz * fx                 -- across it, to its left (facing +z the left is +x)
-        local turn = 0
-        for j, a in ipairs(t.axles) do
-            turn = turn + a.distance * (v - u * tans[j])
+        local turn = d1 * (v - u * t1) + d2 * (v - u * t2) + d3 * (v - u * t3)
+        for j = 4, na do
+            local d, tanj = axle(axles[j], A)
+            turn = turn + d * (v - u * tanj)
         end
         ty = ty + turn / sd2
-        self.trailerYaw = ty
-        self.tx, self.tz = hx - math.sin(ty) * t.pivot, hz - math.cos(ty) * t.pivot
+        fx, fz = sin(ty), cos(ty)
         hx0, hz0 = hx, hz
     end
-    self.trailerYaw = normalise(self.trailerYaw)
-    if math.abs(self:articulation()) > self.maxArticulation then
+    self.tx, self.tz = hx0 - fx * pivot, hz0 - fz * pivot
+    self.trailerYaw = normalise(ty)
+    if abs(self:articulation()) > self.maxArticulation then
         self.jackknifed = true
     end
 end
@@ -344,11 +374,13 @@ function Rig:loadPoint(fill)
     return hx - math.sin(self.trailerYaw) * d, hz - math.cos(self.trailerYaw) * d
 end
 
-function Rig:outline()
+function Rig:outline(into)
     local hx, hz = self:hitch()
-    return { box(self.x, self.z, self.yaw, self.tractorFront, self.tractorRear, self.tractorWidth),
-             box(self.tx, self.tz, self.trailerYaw, self.trailerFront, self.trailerRear, self.trailerWidth),
-             box(hx, hz, self.trailerYaw, 0, self.towbarLength, self.towbarWidth) }
+    local o = into or {}
+    o[1] = box(self.x, self.z, self.yaw, self.tractorFront, self.tractorRear, self.tractorWidth, o[1])
+    o[2] = box(self.tx, self.tz, self.trailerYaw, self.trailerFront, self.trailerRear, self.trailerWidth, o[2])
+    o[3] = box(hx, hz, self.trailerYaw, 0, self.towbarLength, self.towbarWidth, o[3])
+    return o
 end
 
 ---------------------------------------------------------------------------------------------------------------------
@@ -390,11 +422,13 @@ function Chopper:rearAxle()
     return { x = self.x - math.sin(self.yaw) * self.wheelbase, z = self.z - math.cos(self.yaw) * self.wheelbase }
 end
 
-function Chopper:outline()
+function Chopper:outline(into)
     local fx, fz = math.sin(self.yaw), math.cos(self.yaw)
     local hx, hz = self.x + fx * self.headerAhead, self.z + fz * self.headerAhead
-    return { box(self.x, self.z, self.yaw, self.bodyFront, self.bodyRear, self.bodyWidth),
-             box(hx, hz, self.yaw, self.headerDepth, 0, self.headerWidth) }
+    local o = into or {}
+    o[1] = box(self.x, self.z, self.yaw, self.bodyFront, self.bodyRear, self.bodyWidth, o[1])
+    o[2] = box(hx, hz, self.yaw, self.headerDepth, 0, self.headerWidth, o[2])
+    return o
 end
 
 return Vehicles

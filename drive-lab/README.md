@@ -16,6 +16,7 @@ Every challenge the user gives must be solved, within that challenge's own limit
 | `lua/sim/Vehicles.lua` | Physics only. The tractor with a one-axle trailer (articulation, jackknifing) and the chopper (rear-wheel steering, header). |
 | `lua/drive/Course.lua` | The drawn course. Sections, driven forwards or backwards, meet at cusps. It is resampled, with heading and curvature, and corners can be rounded. |
 | `lua/drive/Driver.lua` | Drives a course. Forwards, the reference point follows the course: the tractor's rear axle, or the chopper's front axle. Backwards with a trailer, the trailer's axle follows it, steered by the articulation. |
+| `lua/plan/Planner.lua` | Finds a drivable way from a start to a goal around obstacles, in one go (`Planner.plan`) or a small slice of work per frame (`Planner.start`, `job:step`). |
 | `lua/team/Beside.lua` | The unloader beside its chopper: its way beside the chopper's course, and how fast each of the two may drive so the pipe stays over the wagon. |
 | `lua/team/Rows.lua`, `RowTeam.lua`, `TurnOrder.lua` | Up and down rows of maize with one unloader or two: all ways with the turns, all speeds, and who goes first where in a turn (worked out beforehand). |
 | `lua/world/CropField.lua` | The standing maize (simulation). |
