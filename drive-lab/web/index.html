@@ -790,6 +790,7 @@ function vehicleFrom(c, i) {
   return v;
 }
 function setChallenge(c) {
+  S.raw = c;
   S.open = c.open || null;
   S.network = c.network || null;
   S.junctionMode = c.junctionMode || null;
@@ -809,7 +810,9 @@ function setChallenge(c) {
 }
 
 $('run').onclick = async () => {
-  const c = challenge();
+  // a challenge of tours on a network (its vehicles plan their own ways): sent as it was loaded, the page does not
+  // edit tours
+  const c = S.raw && (S.raw.vehicles || []).some(v => v.tour) ? S.raw : challenge();
   const empty = c.vehicles ? c.vehicles.find(v => v.sections.length === 0) : (c.sections.length === 0 ? c : null);
   if (empty) {
     $('result').innerHTML = '<span class="fail">' + (c.vehicles ? `Fahrzeug ${esc(empty.name)}: ` : '') +
