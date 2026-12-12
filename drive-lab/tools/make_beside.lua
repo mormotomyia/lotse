@@ -122,17 +122,23 @@ local FIELDS = {
             .. "Der Häcksler wartet vor dem Mais, bis das Rohr den Wagen trifft." },
     ["l5-8-reihenende-viel-Platz"] = { width = 10.5, headland = 31.5, text = "Wie eben, mit 10,5 m breitem Gebiss und 31,5 m "
             .. "Vorgewende: Hier kommt der Abfahrer in einem Zug herum, ohne zurückzusetzen." },
+    ["l5-9-zwei-Abfahrer"] = { width = 7.5, headland = 22.5, rows = 4, two = true, text = "Vier Reihen, zwei Abfahrer im "
+            .. "Wechsel. Der nächste steht schon außen auf dem Vorgewende und biegt ein, sobald der Häcksler gewendet hat. Der "
+            .. "andere fährt über das abgeerntete Stück zurück und wartet am anderen Ende." },
 }
 for name, f in pairs(FIELDS) do
+    local vehicles = { { name = "H", color = "#2e7d32", vehicle = "chopper", headerWidth = f.width, speed = r4(10 * KMH), sections = {} } }
+    for i = 1, f.two and 2 or 1 do
+        vehicles[1 + i] = { name = ("AB"):sub(i, i), color = i == 1 and "#1f6fd1" or "#d1651f", vehicle = "rig",
+                            tractor = "fendt1050", trailer = "cargos750", beside = { of = "H" }, sections = {} }
+    end
     local file = assert(io.open(LAB .. "/challenges/" .. name .. ".json", "wb"))
     file:write(Json.encode({
-        field = { rows = 3, length = 120, width = f.width, headland = f.headland, strip = 4, litresPerSquareMetre = 10 },
-        vehicles = { { name = "H", color = "#2e7d32", vehicle = "chopper", headerWidth = f.width, speed = r4(10 * KMH), sections = {} },
-                     { name = "A", color = "#1f6fd1", vehicle = "rig", tractor = "fendt1050", trailer = "cargos750",
-                       beside = { of = "H" }, sections = {} } },
+        field = { rows = f.rows or 3, length = 120, width = f.width, headland = f.headland, strip = 4, litresPerSquareMetre = 10 },
+        vehicles = vehicles,
         maxTime = 900, obstacles = {}, gap = 1,
         description = f.text .. " Geprüft: aller Mais landet im Wagen, niemand fährt durch stehenden Mais, niemand berührt "
-                .. "den anderen, Abstand nach Regel A, niemand verlässt den Grasstreifen." }), "\n")
+                .. "einen anderen, Abstand nach Regel A, niemand verlässt den Grasstreifen." }), "\n")
     file:close()
     print("wrote " .. name)
 end

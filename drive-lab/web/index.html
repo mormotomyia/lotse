@@ -861,7 +861,7 @@ function showRun(res) {
   $('fleetNow').style.display = res.vehicles ? '' : 'none';
   const piped = !!res.vehicles && res.vehicles.some(v => v.samples.length && v.samples[0].pipe);
   $('camLabel').style.display = piped ? '' : 'none';
-  if (piped && $('camFollow').checked) cam.scale = res.field ? 9 : 13;
+  if (piped && $('camFollow').checked) cam.scale = !res.field ? 13 : res.vehicles.length > 2 ? 7.5 : 9;
   if (res.vehicles) showMultiResult(res); else showResult(res);
   draw();
 }
@@ -1006,10 +1006,11 @@ function followWay(v) {
 function followCam() {
   const r = S.run;
   if (!r || !r.vehicles || !$('camFollow').checked) return;
-  const i = r.vehicles.findIndex(v => v.samples.length && v.samples[0].pipe);
-  if (i < 0) return;
-  const q = r.vehicles[i].samples[Math.min(S.idx, r.vehicles[i].samples.length - 1)];
-  cam.x = q.pipe.px; cam.z = q.pipe.pz;
+  // (two unloaders: the pipe is at one of them, it turns on the chopper)
+  for (const v of r.vehicles) {
+    const p = v.samples.length && v.samples[Math.min(S.idx, v.samples.length - 1)].pipe;
+    if (p && typeof p.px === 'number') { cam.x = p.px; cam.z = p.pz; return; }
+  }
 }
 function draw() {
   followCam();
@@ -1302,7 +1303,7 @@ function drawMultiRun(r) {
   // the chopper's pipe: from where it turns to the point of the wagon the game aims it at; red: out of its reach
   vs.forEach(rv => {
     const p = at(rv).pipe;
-    if (!p) return;
+    if (!p || typeof p.px !== 'number') return;      // (two unloaders: it is not this one's turn)
     const col = p.reached ? '#1e8a4c' : harvesting(r) ? '#c0392b' : '#8a8a84';      // (not harvesting: no fault)
     const l = Math.hypot(p.x - p.px, p.z - p.pz) || 1, f = Math.min(1, 5.1 / l);
     const end = { x: p.px + (p.x - p.px) * f, z: p.pz + (p.z - p.pz) * f };
@@ -1322,8 +1323,10 @@ function drawMultiRun(r) {
   // under the player: each vehicle's speed and gap at the moment
   $('fleetNow').innerHTML = '<table>' + vs.map((rv, k) => {
     const s = at(rv), ahead = s.ahead ? vs[s.ahead - 1] : null;
-    const gap = s.ahead && typeof s.gap === 'number'
+    const away = s.pipe && typeof s.pipe.px !== 'number';       // (two unloaders: it is not this one's turn)
+    const gap = s.ahead && typeof s.gap === 'number' && !(away && Math.abs(s.speed) < 0.05)
       ? `<span class="${s.gap >= s.requiredGap ? 'ok' : 'bad'}">${gapText(s)}</span> hinter ${esc(ahead ? ahead.name : s.ahead)}`
+      : away ? `<span class="hint">${Math.abs(s.speed) < 0.05 ? 'wartet an der nächsten Reihe' : 'fährt zur nächsten Reihe'}</span> · Wagen ${de(s.pipe.fill * 100, 0)} % voll`
       : s.pipe ? `<span class="${s.pipe.reached ? 'ok' : harvesting(r) ? 'bad' : 'hint'}">${s.pipe.reached ? 'unter dem Rohr' : harvesting(r) ? 'nicht unter dem Rohr' : 'auf dem Weg zum Rohr'}</span> · Wagen ${de(s.pipe.fill * 100, 0)} % voll`
       : '<span class="hint">niemand voraus</span>';
     return `<tr><td><span class="sw" style="background:${esc(colors[k])}"></span><b>${esc(rv.name)}</b></td>` +

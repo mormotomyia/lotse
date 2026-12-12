@@ -311,7 +311,11 @@ function Pipe:observe(t, dt)
     if self.settled then self.worstAlong = math.max(self.worstAlong, math.abs(off)) end
     self.worstAhead = math.max(self.worstAhead, off)
     if self.leader.driver:isFinished() then return end
-    if self.crop then return self:harvest(t, dt) end
+    if self.crop then
+        -- (two unloaders: the pipe is turned to the one whose turn it is, the mod says which)
+        if self.team:rigAtPipe() ~= self.number then self.reached, self.px, self.x = false, nil, nil; return end
+        return self:harvest(t, dt)
+    end
     local ds = math.max(0, c.speed) * dt
     self.harvested = self.harvested + ds
     if ds < 1e-4 then
@@ -327,11 +331,11 @@ end
 --- on a field with standing maize: what the header cuts while it is down (in metres of the row's width)
 function Pipe:harvest(t, dt)
     local c, F = self.chopper, self.crop.field
-    self.row, self.cutTo = nil, nil
+    self.leader.row, self.leader.cutTo = nil, nil
     local m2 = 0
     if self.team:working() then
-        self.row = self.team.row
-        self.cutTo = self.team.plan.rows[self.row].along(c.z) + c.headerAhead + c.headerDepth
+        self.leader.row = self.team.row
+        self.leader.cutTo = self.team.plan.rows[self.team.row].along(c.z) + c.headerAhead + c.headerDepth
         m2 = self.crop:harvest(c:outline()[2])
     end
     -- (standing before the maize of the next row, or in it, without its wagon)
@@ -647,7 +651,8 @@ Beside a chopper (lesson 5): a rig with beside = { of = the chopper's name (earl
 team.Beside (the mod side), the chopper's speed too; its sections are not used. metrics.beside = { fill, harvested,
 lost (m harvested out of the pipe's reach: a failure), waited (s the chopper stood for it), worstAlong, worstAhead (m
 off its place) }; its samples' pipe = { px, pz (where the pipe turns), x, z (where it is aimed), fill, reached }.
-On a field (features/row_end.feature): challenge.field (world.CropField) with one chopper and one rig beside it:
+On a field (features/row_end.feature): challenge.field (world.CropField) with one chopper and one rig beside it, or two
+that take turns (features/two_unloaders.feature):
 team.Rows works out both ways up and down the rows, team.RowTeam their speeds; result.field = { rows, length, width,
 headland, strip, harvested (share), drivenDown (m^2 of standing maize under a vehicle), outside (m beyond the field) };
 the chopper's samples' row and cutTo (m along the row) while it harvests.
@@ -716,22 +721,29 @@ function Lab.runMany(challenge, opts)
     local crop, rows
     if challenge.field then
         crop = CropField.new(challenge.field)
-        local h, a
+        local h, makeRigs, fills, how = nil, {}, {}, {}
         for _, spec in ipairs(challenge.vehicles) do
-            if spec.beside then a = spec elseif spec.vehicle == "chopper" then h = spec end
+            if spec.beside then
+                local k = #makeRigs + 1
+                makeRigs[k] = function(p) return makeVehicle("rig", p, spec.trailer, spec.tractor) end
+                fills[k] = spec.beside.fill or 0
+                how[k] = { reverseSpeed = spec.reverseSpeed or 2,
+                           lateralAcceleration = spec.lateralAcceleration or RowTeam.DEFAULTS.lateralAcceleration }
+            elseif spec.vehicle == "chopper" then
+                h = spec
+            end
         end
         local why
         rows, why = RowTeam.prepare(challenge.field,
-                function(p) return Vehicles.chopper(p, { headerWidth = h.headerWidth }) end,
-                function(p) return makeVehicle("rig", p, a.trailer, a.tractor) end,
-                { fill = a.beside.fill, chopper = { speed = h.speed or Driver.DEFAULTS.speed, reverseSpeed = h.reverseSpeed or 2 },
-                  rig = { reverseSpeed = a.reverseSpeed or 2,
-                          lateralAcceleration = a.lateralAcceleration or RowTeam.DEFAULTS.lateralAcceleration } })
+                function(p) return Vehicles.chopper(p, { headerWidth = h.headerWidth }) end, makeRigs,
+                { fill = fills, chopper = { speed = h.speed or Driver.DEFAULTS.speed, reverseSpeed = h.reverseSpeed or 2 },
+                  rigs = how })
         assert(rows, why and string.format("no way round at the end of row %s: %s", tostring(why.row), tostring(why.reason)))
     end
     local drivenDown, outside = {}, 0
     local nDriven = 0
     local all = {}
+    local rowTeam, unloaders = nil, {}          -- on a field: the mod's team of the chopper and its unloaders
     for i, spec in ipairs(challenge.vehicles) do
         local kind = spec.vehicle or "rig"
         local params
@@ -752,7 +764,7 @@ function Lab.runMany(challenge, opts)
             assert(member.state == "driving", "vehicle " .. tostring(spec.name or i) .. ": no marker of its tour reachable")
             course, route = member.course, member.route
         elseif rows and (spec.beside or kind == "chopper") then
-            course = (spec.beside and rows.rig or rows.chopper).course
+            course = (spec.beside and rows.rigs[#unloaders + 1] or rows.chopper).course
             if spec.beside then
                 for _, other in ipairs(all) do if other.name == spec.beside.of then leader = other end end
             end
@@ -803,14 +815,23 @@ function Lab.runMany(challenge, opts)
         if traffic then traffic:add(v, driver, route and { route = route } or nil) end
         if leader then
             rec.pipe = newPipe(rec, leader, spec.beside)
-            if o.team ~= false then
-                rec.team = rows and RowTeam.new(leader.v, v, rows, leader.driver, driver)
-                        or Beside.new(leader.v, v, leader.course, way)
+            if rows then
+                unloaders[#unloaders + 1] = rec
+                rec.pipe.number = #unloaders
+            elseif o.team ~= false then
+                rec.team = Beside.new(leader.v, v, leader.course, way)
                 rec.leader = leader
-                rec.pipe.crop, rec.pipe.team = crop, rec.team
-                if traffic then traffic:setTeam(i, leader.index) end
+                if traffic then traffic:setTeam({ leader.index, i }) end
             end
         end
+    end
+    if rows then
+        local leader, rigs, drivers, ids = unloaders[1].pipe.leader, {}, {}, {}
+        for k, rec in ipairs(unloaders) do rigs[k], drivers[k], ids[k] = rec.v, rec.driver, rec.index end
+        rowTeam = RowTeam.new(leader.v, rigs, rows, leader.driver, drivers)
+        for _, rec in ipairs(unloaders) do rec.pipe.crop, rec.pipe.team = crop, rowTeam end
+        ids[#ids + 1] = leader.index
+        if traffic then traffic:setTeam(ids) end
     end
     local setupTime = Lab.clock() - setupStart
     if fleet then
@@ -832,7 +853,7 @@ function Lab.runMany(challenge, opts)
     local modTime, timedFrames, level1, checks0 = 0, 0, 0, traffic and traffic.stats.checks or 0
     local worstFrame, worstFrameT, over2, over5, fleetTime, worstFleet = 0, nil, 0, 0, 0, 0
     local firstFrame, worstLater = nil, 0
-    local cmds, states = {}, {}
+    local cmds, states, fills = {}, {}, {}
     local stuck, stuckSince = false, nil
     local stands = {}
     if fleet then fleet.clock = Lab.clock end
@@ -978,11 +999,7 @@ function Lab.runMany(challenge, opts)
             nextSample = nextSample + o.sampleEvery
             for i, rec in ipairs(all) do
                 local s = rec:sample(t, rec.idx)
-                if crop and rec.kind == "chopper" then
-                    for _, other in ipairs(all) do
-                        if other.leader == rec then s.row, s.cutTo = other.pipe.row, other.pipe.cutTo end
-                    end
-                end
+                if crop then s.row, s.cutTo = rec.row, rec.cutTo end
                 if rec.pipe then
                     local p = rec.pipe
                     s.pipe = { px = p.px, pz = p.pz, x = p.x, z = p.z, fill = p.fill, reached = p.reached }
@@ -1044,6 +1061,12 @@ function Lab.runMany(challenge, opts)
         end
         if o.beforeTraffic then o.beforeTraffic(frame, traffic) end
         if traffic then traffic:update(o.dt) end
+        if rowTeam then
+            for k, rec in ipairs(unloaders) do fills[k] = rec.pipe.fill end
+            local speeds
+            unloaders[1].pipe.leader.teamCap, speeds = rowTeam:update(fills)
+            for k, rec in ipairs(unloaders) do rec.teamCap = speeds[k] end
+        end
         for _, rec in ipairs(all) do
             if rec.team then
                 rec.leader.teamCap, rec.teamCap = rec.team:update(rec.pipe.fill)
