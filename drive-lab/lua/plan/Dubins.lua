@@ -34,6 +34,7 @@ rest of the mod; the notice above stays): taken from Courseplay scripts/pathfind
   * no Courseplay classes (CpObject, State3D, AnalyticSolver), everything lives in the global table Dubins
   * Dubins.sampleMany always ends exactly at the goal and keeps samples at most stepSize apart
   * samples carry the curvature of their segment (+1/rho left, -1/rho right, 0 straight)
+  * Dubins.shortest: the shortest path as numbers, nothing made (a search asks for thousands; plan.Planner)
 The path word functions are unchanged. Tests: tests/test_drive_dubins.lua.
 Frame: x, y, heading t counter-clockwise from +x, "L" = turning left.
 ]]
@@ -48,8 +49,8 @@ local function mod2pi(theta)
     return theta - twoPi * floor(theta / twoPi)
 end
 
-local function intermediateResults(q0, q1, rho)
-    local ir = {}
+local function intermediateResults(q0, q1, rho, ir)
+    ir = ir or {}
     if rho <= 0.0 then
         return
     end
@@ -171,6 +172,27 @@ function Dubins.solve(q0, q1, rho, enabledPathTypes)
         end
     end
     return best
+end
+
+local shared = {}           -- (Dubins.shortest's own, filled anew by each call)
+
+--- the shortest path from q0 to q1 (as Dubins.solve finds it) -> its segments' parameters p1, p2, p3 (times rho: m; its
+--- length: (p1 + p2 + p3) * rho) and its word ("LSL", ...), or nil
+function Dubins.shortest(q0, q1, rho)
+    local ir = intermediateResults(q0, q1, rho, shared)
+    if not ir then return nil end
+    local b1, b2, b3, bestWord, bestCost
+    local functions = Dubins.PathTypeFunctions
+    for i = 1, #functions do
+        local p1, p2, p3, word = functions[i](ir)
+        if p1 then
+            local cost = p1 + p2 + p3
+            if bestCost == nil or cost < bestCost then
+                b1, b2, b3, bestWord, bestCost = p1, p2, p3, word, cost
+            end
+        end
+    end
+    return b1, b2, b3, bestWord
 end
 
 function Dubins.length(path)

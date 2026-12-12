@@ -330,3 +330,153 @@ function TestPlannerRealRigs:testItsLimitsComeFromTheVehicle()
         lu.assertTrue(L.trailerRadius > v.drawbarLength, name)
     end
 end
+
+---------------------------------------------------------------------------------------------------------------------
+-- in time slices (a game frame never waits for a plan): Planner.start, job:step, Planner.plan's tick
+
+local SLICED = {
+    -- each kind of work: round a wall; turning where there is little room (searched a second time); backing in (the
+    -- rig: its trailer's way); through a waypoint, smoothed; the chopper; no way
+    wall = SCENARIOS.Wall,
+    lane = SCENARIOS.Lane26m,
+    bay = SCENARIOS.Bay,
+    usersRun = SCENARIOS.UsersRun,
+    chopperBay = function()
+        return { vehicle = "chopper", start = { x = -40, z = 0, yaw = math.pi / 2 }, goal = { x = 0, z = -4, yaw = 0 },
+                 gap = 0.5, obstacles = bay() }
+    end,
+    noWay = function()
+        return { start = { x = 0, z = 0, yaw = 0 }, goal = { x = 0, z = 40, yaw = 0 }, maxExpansions = 400,
+                 obstacles = { rect(-20, 20, 20, 25), rect(-20, 55, 20, 60), rect(-20, 20, -15, 60), rect(15, 20, 20, 60) } }
+    end,
+    startBlocked = function()
+        return { start = { x = 0, z = 0, yaw = 0 }, goal = { x = 0, z = 40, yaw = 0 }, obstacles = { rect(-1, -1, 1, 1) } }
+    end,
+}
+
+--- steps the job to its end, `units` a slice -> its result, the slices it took, the most units one of them used
+local function finish(job, units)
+    local slices, most = 0, 0
+    repeat
+        local done = job:step(units)
+        slices, most = slices + 1, math.max(most, job.lastUnits)
+        lu.assertTrue(slices < 1e6, "it never ends")
+    until done
+    return job.result, slices, most
+end
+
+TestPlannerSlices = {}
+
+-- Scenario: A way planned in small slices is the way planned in one go
+function TestPlannerSlices:testInSlicesItPlansTheSameWay()
+    for name, scenario in pairs(SLICED) do
+        local whole = Planner.plan(scenario())
+        local sliced, slices = finish(Planner.start(scenario()), 200)
+        lu.assertEquals(sliced, whole, name)
+        lu.assertTrue(name == "startBlocked" or slices > 10, name .. ": " .. slices .. " slices")
+    end
+end
+
+-- Scenario: A slice does no more than it may
+function TestPlannerSlices:testASliceKeepsItsUnits()
+    for _, units in ipairs({ 100, 1000 }) do
+        local job = Planner.start(SLICED.usersRun())
+        local _, slices, most = finish(job, units)
+        -- (it stops at the first hand-over past them)
+        lu.assertTrue(most < units + Planner.MOST_AT_ONCE, string.format("%.0f units in a slice of %d", most, units))
+        lu.assertTrue(slices >= job.units / (units + Planner.MOST_AT_ONCE))
+    end
+end
+
+function TestPlannerSlices:testTheWorkIsTheSameHoweverItIsSliced()
+    local a, b = Planner.start(SLICED.bay()), Planner.start(SLICED.bay())
+    finish(a, 100)
+    finish(b, 5000)
+    lu.assertTrue(a.units > 0)
+    lu.assertAlmostEquals(a.units, b.units, 1e-6 * a.units)
+end
+
+--- a piece of the work that forgets to hand on shows here, whatever it says it took: the steps of the Lua machine
+--- between two hand-overs are counted (no timing: the same on every machine)
+function TestPlannerSlices:testNothingRunsOnWithoutHandingOn()
+    local every, most, where = 500, 0, nil
+    for name, scenario in pairs(SLICED) do
+        local since = 0
+        jit.off()
+        jit.flush()
+        debug.sethook(function() since = since + every end, "", every)
+        local ok, why = pcall(Planner.plan, scenario(), function()
+            if since > most then most, where = since, name end
+            since = 0
+        end)
+        debug.sethook()
+        jit.on()
+        lu.assertTrue(ok, tostring(why))
+        if since > most then most, where = since, name end
+    end
+    lu.assertTrue(most <= 150000, string.format("%s: %d steps of the Lua machine at once", tostring(where), most))
+end
+
+function TestPlannerSlices:testASliceCanBeGivenTimeInstead()
+    local now, asked = 0, 0
+    local job = Planner.start(SLICED.wall(), { clock = function() now, asked = now + 0.0001, asked + 1 return now end })
+    local slices = 0
+    repeat
+        asked = 0
+        local done = job:step(nil, 0.001)
+        slices = slices + 1
+        -- 1 ms, each look at the clock 0.1 ms later: it looks at most 10 times after it began
+        lu.assertTrue(asked <= 12, asked .. " looks at the clock")
+    until done
+    lu.assertTrue(slices > 5)
+    lu.assertEquals(job.result, Planner.plan(SLICED.wall()))
+end
+
+-- Scenario: A plan nobody needs any more is dropped
+function TestPlannerSlices:testAJobCanBeAbandoned()
+    local dropped, kept = Planner.start(SLICED.bay()), Planner.start(SLICED.usersRun())
+    for _ = 1, 20 do
+        lu.assertFalse(dropped:step(200))
+        lu.assertFalse(kept:step(200))
+    end
+    dropped:abandon()
+    lu.assertTrue(dropped.done)
+    local units = dropped.units
+    lu.assertTrue(dropped:step(200))            -- nothing more to do
+    lu.assertEquals(dropped.units, units)
+    lu.assertNil(dropped.result)
+    -- the others do not notice
+    lu.assertEquals((finish(kept, 200)), Planner.plan(SLICED.usersRun()))
+end
+
+function TestPlannerSlices:testSeveralPlansAtOnceDoNotMix()
+    local jobs = {}
+    for name, scenario in pairs(SLICED) do jobs[name] = Planner.start(scenario()) end
+    local left = true
+    while left do
+        left = false
+        for _, job in pairs(jobs) do if not job:step(60) then left = true end end
+    end
+    for name, job in pairs(jobs) do lu.assertEquals(job.result, Planner.plan(SLICED[name]()), name) end
+end
+
+--- a planner of its own (team.Rows) hands the time on itself: plan's second argument
+function TestPlannerSlices:testItsTickMayYield()
+    local co = coroutine.create(function()
+        return Planner.plan(SLICED.bay(), function(units) coroutine.yield(units) end)
+    end)
+    local units, ok, value = 0, nil, nil
+    while true do
+        ok, value = coroutine.resume(co)
+        lu.assertTrue(ok, tostring(value))
+        if coroutine.status(co) == "dead" then break end
+        units = units + value
+    end
+    lu.assertTrue(units > 1000)
+    lu.assertEquals(value, Planner.plan(SLICED.bay()))
+end
+
+function TestPlannerSlices:testAnErrorComesOutOfTheStep()
+    local job = Planner.start({ trailer = "no such trailer", start = { x = 0, z = 0 }, goal = { x = 0, z = 40 } })
+    lu.assertErrorMsgContains("no such trailer", function() finish(job, 1000) end)
+end

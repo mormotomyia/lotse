@@ -30,3 +30,22 @@ Feature: Plan a way and stand where the goal says
     When the way is planned
     Then it changes from a left to a right bend at most 2 times
     And it is at most 10 % longer than the straight lines start - waypoint - goal plus 10 m
+
+  # A game frame never waits for a plan: the mod has 5 ms per frame in all (the user 2026-12-12), planning about 1 ms.
+
+  Scenario: A way planned in small slices is the way planned in one go  [TestPlannerSlices.testInSlicesItPlansTheSameWay]
+    Given a wall, a lane to turn round in, a bay to back into, a waypoint, or a goal walled in
+    When the way is planned a small slice of work per frame
+    Then it is exactly the way planned in one go, or the same reason why there is none
+
+  Scenario: A slice does no more than it may  [TestPlannerSlices.testASliceKeepsItsUnits, TestPlannerSlices.testNothingRunsOnWithoutHandingOn]
+    Given the user's run, planned in slices
+    When a frame gives it a number of units of work
+    Then it stops at the first hand-over after them
+    And no part of the plan runs on for long without handing on
+
+  Scenario: A plan nobody needs any more is dropped  [TestPlannerSlices.testAJobCanBeAbandoned]
+    Given two plans under way, a slice each per frame
+    When one of them is abandoned
+    Then it does nothing more
+    And the other one finds its way as if it had been alone
