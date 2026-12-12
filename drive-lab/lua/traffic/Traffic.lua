@@ -131,6 +131,7 @@ function Traffic:setNetwork(g, areas)
         end
         return sqrt(best)
     end
+    if areas and areas[1] and areas[1].lanePoints == nil then Junctions.prepare(areas) end
     self.network = { g = g, areas = areas, ringEdges = ringEdges, ringDistance = ringDistance }
 end
 

@@ -289,7 +289,13 @@ function TestFleetBudget:testAFramesPlanningStopsWhenItsBudgetIsUsed()
     fleet:startPlan(m)
     m.state, m.dwellUntil = "planning", math.huge
     local frames, totalKB, totalReal, lumps = 0, 0, 0, 0
+    -- (only its own allocations: a full collection first, and LuaJIT's compiler off while it is measured. Compiling a
+    -- trace allocates on the same heap; which traces get compiled in which frame depends on the tests run before:
+    -- in the whole suite a frame "made 53 KB, counted 0 KB", alone it passed, 2026-12-12)
     collectgarbage("collect")
+    local jitWasOn = jit and jit.status and jit.status()
+    if jit then jit.off() end
+    local ok, err = pcall(function()
     while m.plan and frames < 5000 do
         collectgarbage("stop")
         local k0 = collectgarbage("count")
@@ -311,6 +317,10 @@ function TestFleetBudget:testAFramesPlanningStopsWhenItsBudgetIsUsed()
         end
         totalKB, totalReal = totalKB + f.kb, totalReal + made
     end
+    end)
+    collectgarbage("restart")
+    if jit and jitWasOn then jit.on() end
+    if not ok then error(err, 0) end
     lu.assertTrue(lumps >= 1, "the course's list of points: a lump")
     lu.assertNil(m.plan, "planned")
     lu.assertNotNil(m.ready[1], "a route")

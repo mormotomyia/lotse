@@ -413,92 +413,21 @@ function TestFollowing:testTheLabCatchesABreachOfRuleA()
 end
 
 ---------------------------------------------------------------------------------------------------------------------
--- the load: 50 vehicles at once (the user, 2026-12-08: 20 at least, 50 the aim)
+-- the load: 50 vehicles at once (the user, 2026-12-08: 20 at least, 50 the aim). The mod's time per frame for this
+-- load (level 0, level 1's work, the total, a switch storm) is measured in tests/bench_traffic.lua
+-- (luajit drive-lab/tests/bench.lua), not here: a busy machine must not turn the suite red.
 
 TestTrafficLoad = {}
 
---- 40 vehicles on a loop road (radius 200 m, every 5th a chopper, speeds 3 to 6 m/s: they catch up), 10 on two
---- straight ways crossing it and each other
-local function loadChallenge()
-    local R, n = 200, 40
-    local vehicles = {}
-    for i = 0, n - 1 do
-        local a0 = 2 * math.pi * i / n
-        local pts = {}
-        for k = 0, 400 do
-            local a = a0 + k / R                -- 1 m steps, anticlockwise seen from above (facing +z the left is +x)
-            table.insert(pts, { x = R * math.cos(a), z = R * math.sin(a) })
-        end
-        local chopper = i % 5 == 0
-        table.insert(vehicles, { name = "loop" .. i, vehicle = chopper and "chopper" or "rig",
-                                 tractor = (not chopper and i % 2 == 1) and "fendt1050" or nil,
-                                 trailer = (not chopper and i % 2 == 1) and "cargos750" or nil,
-                                 sections = { { points = pts } }, speed = 3 + (i * 7) % 4 })
-    end
-    for i = 0, 4 do
-        local d = 260 + 45 * i
-        table.insert(vehicles, { name = "east" .. i, vehicle = "rig", sections = { { points = {
-            { x = -d, z = 5 }, { x = 400, z = 5 } } } }, speed = 5 })
-        table.insert(vehicles, { name = "north" .. i, vehicle = "rig", sections = { { points = {
-            { x = 5, z = -d }, { x = 5, z = 400 } } } }, speed = 5 })
-    end
-    return { vehicles = vehicles, maxTime = 40 }
-end
+local loadChallenge = dofile(LAB .. "/tests/fixture_traffic_load.lua")
 
-function TestTrafficLoad:testFiftyVehiclesWithinTheModsTimeBudget()
-    -- the mod's time per frame (Traffic and the drivers, not the physics), on autopilot in the lab; the natural run
-    -- judged in full (rule A for all 50, touching)
+function TestTrafficLoad:testFiftyVehiclesKeepRuleAAndNoOneTouches()
+    -- on autopilot in the lab, judged in full (rule A for all 50, touching)
     local natural = Lab.runMany(loadChallenge(), { timing = true })
-    -- the timings: the best of two runs each (the machine's other work makes a single timing noisy)
-    local function best(opts)
-        local b
-        for _ = 1, 2 do
-            local t = Lab.runMany(loadChallenge(), opts).metrics.modTime
-            if b == nil or t.perFrame < b.perFrame then b = t end
-        end
-        return b
-    end
-    local m = best({ timing = true, judge = "light" })
-    local m0 = best({ timing = true, judge = "light", trafficParams = { maxLevel = 0 } })
-    print(string.format("\n  50 vehicles: %.3f ms per frame (%.1f in level 1 on average, %.0f checks per frame); " ..
-            "all in level 0: %.3f ms; level 1's work %.3f ms", m.perFrame, m.level1, m.checksPerFrame,
-            m0.perFrame, m.perFrame - m0.perFrame))
-    lu.assertTrue(m.level1 >= 3, "some of them are attentive")
-    lu.assertTrue(m0.perFrame <= 0.5, string.format("level 0 for all 50: %.3f ms per frame > 0.5 ms", m0.perFrame))
-    lu.assertTrue(m.perFrame - m0.perFrame <= 0.5, string.format("level 1's work %.3f ms > 0.5 ms",
-            m.perFrame - m0.perFrame))
-    lu.assertTrue(m.perFrame <= 1, string.format("%.3f ms per frame > 1 ms", m.perFrame))
+    lu.assertTrue(natural.metrics.modTime.level1 >= 3, "some of them are attentive")
     lu.assertEquals(#natural.metrics.breaches, 0, "rule A")
     lu.assertTrue(natural.metrics.minGapMargin >= 0)
     for _, f in ipairs(natural.failures) do
         lu.assertNotStrContains(f, "touched")
     end
-end
-
-function TestTrafficLoad:testASwitchStormCostsNothing()
-    -- every frame all 50 change level (0 <-> 1): the frame costs no more than with the same number of vehicles
-    -- staying in level 1
-    local function run(storm)
-        return Lab.runMany(loadChallenge(), { timing = true, judge = "light", beforeTraffic = function(frame, traffic)
-            for id = 1, traffic:count() do
-                if storm then
-                    traffic:setLevel(id, traffic:level(id) == 1 and 0 or 1)
-                else
-                    traffic:setLevel(id, id % 2)
-                end
-            end
-        end })
-    end
-    run(false)          -- (warm up)
-    -- the machine's other work makes single timings noisy: the best of three of each, taken in turns
-    local steady, storm
-    for _ = 1, 3 do
-        local a, b = run(false).metrics.modTime, run(true).metrics.modTime
-        if steady == nil or a.perFrame < steady.perFrame then steady = a end
-        if storm == nil or b.perFrame < storm.perFrame then storm = b end
-    end
-    print(string.format("\n  switch storm: %.3f ms per frame (%.1f in level 1), steady %.3f ms (%.1f in level 1)",
-            storm.perFrame, storm.level1, steady.perFrame, steady.level1))
-    lu.assertTrue(storm.perFrame <= steady.perFrame * 1.25 + 0.02,
-            string.format("storm %.3f ms, steady %.3f ms", storm.perFrame, steady.perFrame))
 end

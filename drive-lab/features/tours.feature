@@ -4,8 +4,10 @@ Feature: Many vehicles on the user's real AutoDrive network (lesson 4: learning 
   Each vehicle has a tour of markers; it drives to them in turn, waits at each, and drives on.
   The rules of following.feature (rule A) and right_of_way.feature (priorities, rule D) hold everywhere.
 
-  The scenarios marked @decided-2026-12-10 were proposals the user accepted on 2026-12-10 ("Ja, Regeln + B").
-  Scenarios marked @proposed-2026-12-10 are the lock-up fix's details, for the user to decide.
+  The scenarios marked @decided-2026-12-10 were proposals the user accepted on 2026-12-10 ("Ja, Regeln + B"), the
+  lock-up fix's four details and the waiting-time priority included.
+  Scenarios marked @proposed-2026-12-12 are details of rule A at junctions found in the 50-vehicle run, for the user
+  to decide.
   Scenarios marked @wanted are asked for and not built yet. Each scenario names its tests in brackets
   (tests/test_features.lua checks they exist).
 
@@ -13,11 +15,12 @@ Feature: Many vehicles on the user's real AutoDrive network (lesson 4: learning 
     Given the user's network
     And rigs (Fendt 1050 / 930, Axion 960 with Cargos 750 / 760) and choppers
 
-  Scenario: The route is AutoDrive's, found fast  [TestRealRoutes.testTheFastSearchFindsRoutesAsCheapAsAutoDrivesOwn, TestNetworkRoute.testSubPrioRoadsCost20Times, TestRealRoutes.testTheSearchCanRunInTimeSlices, TestRealRoutes.testTheFastSearchIsFast, TestTours.testRoutesArePlannedInTimeSlices]
+  Scenario: The route is AutoDrive's, found fast  [TestRealRoutes.testTheFastSearchFindsRoutesAsCheapAsAutoDrivesOwn, TestNetworkRoute.testSubPrioRoadsCost20Times, TestRealRoutes.testTheSearchCanRunInTimeSlices, TestRealRoutes.testTheFastSearchFindsTheRoutesAcrossTheMap, TestTours.testRoutesArePlannedInTimeSlices]
     Given a vehicle at a marker and the next marker of its tour
     When it plans its way
     Then the route costs exactly what AutoDrive's own search finds (drive time by the turn angles, subprio x 20)
-    And it never takes more than one frame's share of time: the search runs in slices across frames
+    And it never takes more than one frame's share of time: the search runs in slices across frames (how fast: the
+      benchmark tests/bench_real_network.lua)
 
   Scenario: It turns round via the network, not on the spot  [TestRealRoutes.testTheTurnRuleHoldsAtTheStartWhenItIsKnownWhereItCameFrom, TestNetworkRoute.testNoTurnSharperThan80DegAtANode]
     Given a vehicle that arrived at a marker coming from node P
@@ -80,8 +83,8 @@ Feature: Many vehicles on the user's real AutoDrive network (lesson 4: learning 
     And rule D decides on that: it goes only when no one with priority reaches the area before it is through, and the
       others wait for it as long as it is in the area
 
-  # testFiftyVehiclesDoNotLockUp is still red (2026-12-10 night): no circle of waits any more, but in the busy silo
-  # corridor single vehicles wait up to ~4 min for a gap (notes/real-network-status.md)
+  # testFiftyVehiclesDoNotLockUp is still red (2026-12-12): no circle of waits at junctions any more, but in the busy
+  # silo corridor single vehicles wait up to ~3 min (area 37 is the bottleneck; notes/real-network-status.md)
   @decided-2026-12-10
   Scenario: No one enters a junction without a place to stop beyond it (the fix of the lock-up, the user's choice B)  [TestJunctionChain, TestJunctionSafePoint, TestRealScenarios.testTheSiloCorridorDoesNotLockUp, TestRealScenarios.testFiftyVehiclesDoNotLockUp]
     Given two junction areas so close together that a rig and rule A's gap do not fit between them
@@ -90,30 +93,67 @@ Feature: Many vehicles on the user's real AutoDrive network (lesson 4: learning 
       that is not itself inside the next junction area (or it can go through the next one too)
     And the vehicles in the silo corridor of the user's network (x 773/777, z -1263) no longer lock up
 
-  @proposed-2026-12-10
+  @decided-2026-12-10
   Scenario: Through chained junction areas it goes as one  [TestJunctionChain.testWhenBothAreFreeItIsCommittedToBoth, TestJunctionChain.testOneGoingThroughTheChainCountsAtTheSecond]
     Given a vehicle that went into a junction area chained to the next one (no place to stop between them)
     Then it is committed to the next one too: that area's stop line is no place for it to wait
     And for the others in the next area it counts as committed there, unless it stands behind another one
 
-  @proposed-2026-12-10
+  @decided-2026-12-10
   Scenario: One stuck behind me is no reason to wait  [TestJunctionHeldUp.testOneFollowingMeIsNoReasonToWait]
     Given a vehicle at its stop line and another one with priority whose way is blocked by me, or by a queue behind me,
       or by one in that queue waiting for me (on the user's map a route passes an area twice, its second line inside
       the area; and a marker right at a merge)
     Then that other one cannot come before me: I do not wait for it
 
-  @proposed-2026-12-10
+  @decided-2026-12-10
   Scenario: Starting inside a junction area or past a stop line, it waits where it stands  [TestJunctionStartInside]
     Given a vehicle that starts at a marker inside a junction area (Feld 6), or between an approach's stop line and the area
     Then rule D holds for it as at a stop line where its front is: it pulls out only when the area is free for it
 
-  @proposed-2026-12-10
+  @decided-2026-12-10
   Scenario: The place to stop is only free of whoever will not stand there  [TestJunctionSafePoint.testOneClosingUpOnAStandingOneLeavesNoRoom, TestJunctionSafePoint.testOneDrivingOnLeavesRoom]
     Given the place to stop beyond a junction area
     Then one standing there, waiting or held up at its own line, closing up on one standing, or coming up to a line it
       is not yet free to pass, takes the place; one driving on does not
     And where its own course ends before (at its marker), the place is up to that end
+
+  # (the user decided the rule 2026-12-10; the details below are the lab's way to make it work, for review)
+  @decided-2026-12-10
+  Scenario: Whoever has waited long gets priority  [TestJunctionLongWait, TestRealScenarios.testFiftyVehiclesDoNotLockUp]
+    Given a vehicle that has waited at its stop line longer than 60 s (a setting)
+    Then every vehicle that has not entered the area yet yields to it as if it had the higher rank: it stops at its
+      own line and waits until the long waiter has gone, even if it would be through before (unless it cannot stop
+      before its line any more)
+    And one on a road with priority (no stop line) stops where its line would be; one in a ring never yields
+    And of several that have waited long, the one waiting longest goes first; one that waits for room beyond the area
+      has no priority over another long waiter (one standing in its place may wait for that one)
+    And whoever is inside already keeps going (committed, going, in the ring): only new entries yield
+    And rule D still holds for the long waiter: it goes only when no one inside or with priority reaches its conflict
+      point before it is through, and there is room for it beyond the area
+    And through chained areas its priority holds at the next one too
+
+  Scenario: The next stop line is checked in time  [TestJunctionChain.testTheNextLineIsCheckedWhileItIsStillInTheAreaBefore, TestJunctionHeldUp.testARoutesLaterPassageThroughTheSameAreaCounts]
+    Given a vehicle still in a junction area it is committed to, with a place to stop before the next area
+    Then the next area's stop line is checked already, not only once its rear has left the first area
+    And a route through the same area twice counts there with its later passage too
+
+  @proposed-2026-12-12
+  Scenario: One standing where it started is passed only with rule A's gap in front of it  [TestJunctionStartInside.testOneComingThroughTheFrontGapOfOneStandingWhereItStartedWaitsForIt, TestJunctionStartInside.testOneStandingAtItsLineIsNoReasonToWait]
+    Given a vehicle standing at a marker inside a junction area or past its stop line (its line where its front is)
+    And another lane passing nearer to its front than rule A's 5 m (the user's map: G 14 at (782, 1135), 0.9 m)
+    When a vehicle comes along that lane to the area
+    Then it waits at its own stop line for the one standing there, as for one inside the area, and the one standing
+      goes first
+    And one standing at an ordinary stop line (5 m clear of the others' lanes) is still no reason to wait
+
+  @proposed-2026-12-12
+  Scenario: The stop line on the vehicle's own course  [TestJunctionOwnLine]
+    Given a vehicle whose course leaves AutoDrive's line before a junction area (a corner rounded where it starts
+      beside a marker, a corner cut)
+    When its corridor on that course comes nearer to another lane than the area's stop line allows (rule A's 5 m from
+      its front, another's body 1.65 m each side of its lane; the user's map: G 27 at (1394, -1508), 4.1 m)
+    Then its stop line is moved back until rule A's gap fits (at most 15 m)
 
   @wanted
   Scenario: At a dead-end marker it turns round in several moves (the user, 2026-12-10: rule 5 is only the fallback)  [wanted]

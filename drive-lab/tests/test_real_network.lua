@@ -90,26 +90,21 @@ function TestRealRoutes:testTheSearchCanRunInTimeSlices()
     lu.assertEquals(job.result.nodes, whole.nodes)
 end
 
---- fast: across the map (4 km) well within one frame's budget; AutoDrive's own (Dijkstra) for comparison
-function TestRealRoutes:testTheFastSearchIsFast()
-    local Lab = require("Lab")
+--- across the map (up to 4 km, the pairs the benchmark times: tests/bench_real_network.lua) the fast search finds
+--- AutoDrive's route, as cheap, the same way twice (the turn tables cached once per node change nothing)
+function TestRealRoutes:testTheFastSearchFindsTheRoutesAcrossTheMap()
     local g = real()
     local pairs_ = { { "Feld9-real", "Feld 25" }, { "Feld 20", "Silo3" }, { "Feld 22", "Feld 7" },
                      { "GeräteLaden", "Geräte" }, { "14-innen", "Feld8" } }
-    local worstFast, worstSlow = 0, 0
     for _, p in ipairs(pairs_) do
         local a, b = marker(g, p[1]), marker(g, p[2])
-        AD.findRoute(g, a, b)                 -- (the turn tables are cached once per node)
-        local c0 = Lab.clock()
-        AD.findRoute(g, a, b)
-        local c1 = Lab.clock()
-        AD.route(g, a, b)
-        local c2 = Lab.clock()
-        worstFast, worstSlow = math.max(worstFast, c1 - c0), math.max(worstSlow, c2 - c1)
+        local first = AD.findRoute(g, a, b)
+        local again = AD.findRoute(g, a, b)
+        local slow = AD.route(g, a, b)
+        lu.assertNotNil(first, p[1] .. " -> " .. p[2])
+        lu.assertAlmostEquals(first.cost, slow.cost, 1e-6, p[1] .. " -> " .. p[2])
+        lu.assertEquals(again.nodes, first.nodes)
     end
-    lu.assertTrue(worstFast < worstSlow, string.format("fast %.2f ms, AutoDrive's %.2f ms", worstFast * 1000,
-            worstSlow * 1000))
-    lu.assertTrue(worstFast < 0.010, string.format("worst %.2f ms", worstFast * 1000))
 end
 
 ---------------------------------------------------------------------------------------------------------------------
@@ -470,9 +465,10 @@ function TestRealScenarios:testTheScenarioFiles()
     lu.assertTrue(read("networks/savegame3-snapshot.xml") == read(SNAPSHOT_REL), "networks/savegame3-snapshot.xml")
 end
 
---- the farmyard, 10 rigs for its 15 minutes: everyone arrives, no deadlock, rule A, no touching, within the budget
+--- the farmyard, 10 rigs for its 15 minutes: everyone arrives, no deadlock, rule A, no touching (its time per frame:
+--- tests/bench_real_network.lua)
 function TestRealScenarios:testTheFarmyardTenRigs()
-    local r = Lab.runMany(scenario("l4-2-hof-10"), { timing = true })
+    local r = Lab.runMany(scenario("l4-2-hof-10"))
     for _, v in ipairs(r.vehicles) do
         lu.assertTrue(#v.arrivals >= 1, v.name .. " never arrived")
         lu.assertFalse(v.metrics.jackknifed, v.name .. " jackknifed")
@@ -480,7 +476,6 @@ function TestRealScenarios:testTheFarmyardTenRigs()
     lu.assertEquals(#r.deadlocks, 0, table.concat(r.failures, "; "))
     lu.assertEquals(#r.metrics.breaches, 0, table.concat(r.failures, "; "))
     lu.assertEquals(#touches(r), 0, table.concat(touches(r), "; "))
-    lu.assertTrue(r.metrics.modTime.perFrame < 2, string.format("%.2f ms per frame", r.metrics.modTime.perFrame))
     lu.assertTrue(r.passed, table.concat(r.failures, "; "))
 end
 
@@ -545,7 +540,7 @@ end
 --- the whole map, 50 vehicles, the scenario's 20 minutes (once, for the tests below; ~1-2 min of wall time)
 local fifty
 local function fiftyRun()
-    fifty = fifty or Lab.runMany(scenario("l4-1-echtes-netz-50"), { timing = true })
+    fifty = fifty or Lab.runMany(scenario("l4-1-echtes-netz-50"))
     return fifty
 end
 
@@ -569,19 +564,12 @@ function TestRealScenarios:testFiftyVehiclesEachArrive()
     lu.assertEquals(#never, 0, "never arrived: " .. table.concat(never, ", "))
 end
 
---- the 50: rule A, no touching, no jackknife, within the budget
+--- the 50: rule A, no touching, no jackknife (the mod's time per frame: tests/bench_real_network.lua)
 function TestRealScenarios:testFiftyVehiclesOnTheWholeMap()
     local r = fiftyRun()
     for _, v in ipairs(r.vehicles) do lu.assertFalse(v.metrics.jackknifed, v.name .. " jackknifed") end
     lu.assertEquals(#r.metrics.breaches, 0, table.concat(r.failures, "; "))
     lu.assertEquals(#touches(r), 0, table.concat(touches(r), "; "))
-    local M = r.metrics.modTime
-    lu.assertTrue(M.perFrame < 2, string.format("%.2f ms per frame", M.perFrame))
-    -- (the worst frame: the user's ceiling for the whole mod is 5 ms; timing tests flake when the machine is busy)
-    lu.assertTrue(M.planningWorst < 5, string.format("planning: worst frame %.2f ms", M.planningWorst))
-    print(string.format("\n  50 vehicles on the real network: %.2f ms per frame, worst %.2f ms (the first frame %.2f ms, " ..
-            "later %.2f ms; planning %.2f ms; frames over 2 ms: %d, over 5 ms: %d)", M.perFrame, M.worst, M.first,
-            M.worstLater, M.planningWorst, M.over2ms, M.over5ms))
 end
 
 --- focused: the 13 of the 50 that locked up in the silo corridor (2026-12-10), alone, 400 s. There the junction area
@@ -613,10 +601,11 @@ end
 
 TestRealConflictBoxes = {}
 
-function TestRealConflictBoxes:testTheFastBoxIsTheSameBoxAndFaster()
+--- the fast box is the same box (how much faster: tests/bench_real_network.lua)
+function TestRealConflictBoxes:testTheFastBoxIsTheSameBox()
     local g = real()
     local areas = AD.junctionAreas(g, { mode = "area" })
-    local tFast, tSlow, n = 0, 0, 0
+    local n = 0
     for ai = 1, #areas, 5 do
         local area = areas[ai]
         local paths = area.paths
@@ -627,13 +616,10 @@ function TestRealConflictBoxes:testTheFastBoxIsTheSameBoxAndFaster()
                     for _, D in ipairs({ 4.8, 5.3 }) do
                         local key = p.id * 4096 + q.id
                         area.boxes[key] = nil
-                        local c0 = Lab.clock()
                         local fast = AD.conflictBoxFast(area, p, q, D)
-                        local c1 = Lab.clock()
                         area.boxes[key] = nil
                         local slow = AD.conflictBox(area, p, q, D)
-                        local c2 = Lab.clock()
-                        tFast, tSlow, n = tFast + c1 - c0, tSlow + c2 - c1, n + 1
+                        n = n + 1
                         lu.assertEquals(fast, slow, string.format("area %d paths %d %d D %.1f", ai, i, j, D))
                     end
                 end
@@ -641,7 +627,6 @@ function TestRealConflictBoxes:testTheFastBoxIsTheSameBoxAndFaster()
         end
     end
     lu.assertTrue(n > 50, "pairs " .. n)
-    lu.assertTrue(tFast * 5 < tSlow, string.format("fast %.1f ms, slow %.1f ms for %d", tFast * 1000, tSlow * 1000, n))
 end
 
 ---------------------------------------------------------------------------------------------------------------------

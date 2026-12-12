@@ -783,11 +783,9 @@ TestCheckUserNetwork = {}
 function TestCheckUserNetwork:testFindsWhatTheUserSees()
     local raw = readFile(USER_FILE)
     if not raw then lu.skip("the user's AutoDrive_config.xml is not there: " .. USER_FILE) end
-    local t0 = os.clock()
+    -- (how fast it loads and checks: tests/bench_network.lua, run by luajit drive-lab/tests/bench.lua)
     local g = AD.load(raw)
     local r = ADCheck.check(g, { xml = raw })
-    local seconds = os.clock() - t0
-    lu.assertTrue(seconds < 5, "took " .. seconds .. " s")
     -- the two points at x -3700
     local strays = ofKind(r.findings, "stray")
     lu.assertNotNil(findingWith(strays, 6015))

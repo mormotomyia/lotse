@@ -158,3 +158,59 @@ Built:
 arrivals vs 39), no permanent lock-up; still 8-9 stands of 120-260 s in the corridor (a yard path into area 37, ap 6,
 rank 1; the double pass of area 37; the 5 approaches into area 21): long waits for a gap under rule D's time check over
 the long chained areas with wide turners' whole-path conflicts. testFiftyVehiclesDoNotLockUp stays red for them.
+
+## 2026-12-12: waiting-time priority, the two rule-A breaches, the next line in time (traffic/Junctions.lua)
+The user decided (2026-12-10) the four details of the lock-up fix (now @decided in tours.feature) and: whoever has
+waited long gets priority. Built, each with focused tests first (tests/test_junctions.lua):
+- Waiting-time priority (TestJunctionLongWait, Junctions.DEFAULTS.longWait = 60 s, false: off). A vehicle waiting at its
+  line longer than that counts for everyone not entered yet as if it had the higher rank and were in the box already
+  (no time check: with it each one coming was "through in time" and went, G 15 waited 3 min with its line 30 m before
+  its area); they do not count for it unless they cannot stop comfortably before their own line. Of several long
+  waiters the longest first (strict order). One waiting for room beyond keeps priority over the others, not over
+  another long waiter (the one in its place may wait for that one: a circle). A long waiter waiting for one coming is
+  no reason for that one to go (follows' yieldTo shortcut skipped for it). Chained: its priority holds at the area its
+  line is chained to; one that went chained elsewhere but can still stop at that earlier line yields too. On an
+  approach with priority (no line; road before yard path) the one coming stops at its own line from the area's entry
+  (yieldToLong) and waits until the long waiter has gone; a ring never yields (P.ring). Logged: junctions[i].longWait.
+- G 14 (t=864, gap 0.88 < 5 m): it started at a marker past its line (line where its front is, beside the road); G 49
+  passed through its front gap. Not its body in G 49's corridor: G 49's lane in G 14's own rule-A gap. Fix
+  (inFrontGap, @proposed-2026-12-12): one coming whose way passes through the front gap of one standing where it
+  started (startsPastLine / startsInside) waits at its own line for it, as for one in the box; the one standing goes.
+- G 27 (t=915, gap 5.74 < 6.36 m): its course left AutoDrive's line right after its marker (rounded start), so on its
+  own course the lane of G 34 came 4.1 m after the area's line (area stop lines are worked out on AutoDrive's lines, and
+  only from 10 m before the area). Fix (ownLine, @proposed-2026-12-12): at the first check of a line, the line is moved
+  back on the vehicle's own course until rule A's 5 m from its front to the others' lanes fit (their paths with 30 m of
+  their lanes before the area and their trailers' traces; another's body 1.65 m; not lanes running against it, not its
+  own lane; at most 15 m). Area lane points prepared once in Traffic:setNetwork (Junctions.prepare).
+- Found on the way (rule A again, G 28 behind G 43 at t=813): a route through the same area two or three times (area
+  37) was present there only with its first passage; others checked that one only and went while it came through on
+  its second. Now its later passages in the area count too (within 300 m).
+- Found on the way (G 17 past the long-waiting G 15): with a place to stop between two areas, the next line was only
+  checked once the rear had left the first area; areas 50 and 21 are close enough that it then could not stop. Now the
+  next line is checked while still in a committed / priority area (nextLine).
+- Moved to tests/bench_real_network.lua (the coordinator's benchmark group): the fast search's speed, the fast boxes'
+  speed, the farmyard's and the 50's mod time per frame and the worst frame's planning; test_real_network.lua keeps
+  the functional parts (testTheFastSearchFindsTheRoutesAcrossTheMap, testTheFastBoxIsTheSameBox). TestFleetBudget's
+  allocation test measures with LuaJIT's compiler off (compiling a trace allocates; it failed in the whole suite only).
+
+### 20-minute run (make_real_network run l4-1-echtes-netz-50), before -> after
+- arrivals 97 -> 93 (every vehicle 1..4; none never);
+- rule A breaches 2 -> 0, touches 0 -> 0, jackknifes 0 -> 0;
+- stands >= 30 s 33 -> 56, >= 120 s 9 -> 12 (all in the silo corridor x 600..930, z -1300..-1190 and the yard path
+  at x 678..715 z -1263..-1281 next to Feld 6);
+- mod time mean 0.333 -> 0.337 ms, worst 8.2 -> 9.5 ms (the first frame, LuaJIT compiling), frames > 2 ms 23 -> 18,
+  > 5 ms 1 -> 2 (of 24001).
+testFiftyVehiclesOnTheWholeMap is green now; testFiftyVehiclesDoNotLockUp stays red; testTheSiloCorridorDoesNotLockUp
+(13 of the 50, 400 s) went red: G 15 stands 122 s (with longWait 90 s: green, 45 s: 107-109 s; the corridor is
+chaotic: any change moves which one waits longest).
+
+### Why the long waits are left (OPEN 1, plain words)
+Area 37 (x 772..825, z -1201..-1074: 9 ways in, paths up to 122 m, wide turners there count the whole of both paths) is
+the bottleneck: in practice one vehicle at a time goes through it. The ways round the crossing at (773..777, -1262)
+and the road z -1263 feed it from five sides; the long waiter at area 21 (G 15 at (823, -1263)) waits partly for room
+(the queue at area 37's line stands in its place) and partly for ones that went chained through area 37 before it had
+waited long. Waiting-time priority makes the order fairer but cannot make area 37 pass more vehicles. Ideas for the
+user: split area 37 into smaller areas; count a wide turner's whole path only where its course really leaves
+AutoDrive's line; fewer vehicles on tours through the silo.
+Also seen once (run 6 of today): G 8 and G 28 on the OpenSilo spur (x 819..841, z -1101..-1106), one backing in, one
+leaving, each in the other's way for good (OPEN 2: single-lane two-way stretches have no one-at-a-time rule yet).

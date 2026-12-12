@@ -437,16 +437,7 @@ function TestRightOfWayScenarios:testEightInTheRoundaboutAllStartingAtOnce()
     lu.assertTrue(r.metrics.minGapMargin >= 0)
 end
 
-function TestRightOfWayScenarios:testTheModsTimePerFrameInTheRoundabout()
-    local best
-    for _ = 1, 2 do
-        local m = Lab.runMany(challenge("l3-1-kreisverkehr"), { timing = true, judge = "light" }).metrics.modTime
-        if best == nil or m.perFrame < best.perFrame then best = m end
-    end
-    print(string.format("\n  l3-1 (8 vehicles on the roundabout): %.3f ms per frame, %.1f checks per frame",
-            best.perFrame, best.checksPerFrame))
-    lu.assertTrue(best.perFrame <= 0.3, string.format("%.3f ms per frame", best.perFrame))
-end
+-- (the mod's time per frame in l3-1: tests/bench_right_of_way.lua, run by luajit drive-lab/tests/bench.lua)
 
 function TestRightOfWayScenarios:testTheRingGoesFirstEvenIfTheOneEnteringWouldBeThereFirst()
     local r, by, c = run("l3-2-ring-zuerst")

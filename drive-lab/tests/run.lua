@@ -3,6 +3,9 @@
 -- The whole suite (no test names, no -p / -x patterns, no TEST_ONLY) also runs the Pester tests of the web server's
 -- helpers (tools/*.Tests.ps1, Windows PowerShell) at the end and counts them into the exit code. PESTER=0 leaves
 -- them out, PESTER=1 runs them with a selection too.
+-- Red here means broken: the suite asserts no timings. The time budgets are benchmarks (tests/bench_*.lua), run on
+-- their own with luajit drive-lab/tests/bench.lua [name ...] or luajit drive-lab/tests/run.lua --bench [name ...]
+-- (warm-up, best of several runs, a table of measured value against budget; see tests/bench.lua).
 local script = (arg and arg[0] or "drive-lab/tests/run.lua"):gsub("\\", "/")
 local testsDir = script:match("^(.*)/[^/]*$") or "."
 LAB = testsDir:gsub("/?tests$", "")
@@ -10,6 +13,11 @@ if LAB == "" then
     LAB = "."
 end
 package.path = table.concat({ LAB .. "/lua/?.lua", LAB .. "/../tests/lib/?.lua", package.path }, ";")
+
+if (...) == "--bench" then
+    -- the benchmarks instead of the suite (bench.lua exits with their result)
+    assert(loadfile(testsDir .. "/bench.lua"))(select(2, ...))
+end
 
 local lu = require("luaunit")
 local isWindows = package.config:sub(1, 1) == "\\"

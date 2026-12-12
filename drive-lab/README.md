@@ -32,6 +32,18 @@ Tests:
 ```powershell
 luajit drive-lab/tests/run.lua
 ```
+Red means broken: the suite asserts no timings, so a busy machine cannot turn it red.
+
+Benchmarks (the time budgets, run on their own; plain `run.lua` does not run them):
+```powershell
+luajit drive-lab/tests/bench.lua            # or: luajit drive-lab/tests/run.lua --bench
+luajit drive-lab/tests/bench.lua roundabout # only the benchmarks whose name or file contains "roundabout"
+```
+Each benchmark in `tests/bench_*.lua` warms up, measures several runs (`BENCH_RUNS=<n>` overrides how many), and
+prints a table of each measured value (its best and median) against its budget. It fails when the best value is over
+the budget. Run it on an idle machine for meaningful numbers.
+The user's budgets: in the game 5 ms per frame for the whole mod at most (target 3 ms); in the lab level 0 for 50
+vehicles <= 0.5 ms, level 1's work <= 0.5 ms, total <= 2 ms.
 
 Web page:
 ```powershell

@@ -480,12 +480,11 @@ end
 
 TestNetworkUserFile = {}
 
-function TestNetworkUserFile:testLoadsTheUsersNetworkFast()
+--- (how fast it loads: tests/bench_network.lua, run by luajit drive-lab/tests/bench.lua)
+function TestNetworkUserFile:testLoadsTheUsersNetwork()
     local raw = readFile(USER_FILE)
     if not raw then lu.skip("the user's AutoDrive_config.xml is not there: " .. USER_FILE) end
-    local t0 = os.clock()
     local g = AD.load(raw)
-    local seconds = os.clock() - t0
     lu.assertEquals(g.mapName, "Flat_Acres_4X_map")
     -- (the user keeps playing and editing the network: no exact counts)
     lu.assertTrue(#g.nodes >= 9000, "nodes: " .. #g.nodes)
@@ -494,9 +493,8 @@ function TestNetworkUserFile:testLoadsTheUsersNetworkFast()
     for _, j in ipairs(g.junctions) do
         if j.kind == "merge" then merges = merges + 1 else splits = splits + 1 end
     end
-    print(string.format("  user network: %d nodes, %d markers, %d merges, %d splits, %d stop lines, load %.3f s",
-            #g.nodes, #g.markers, merges, splits, #g.stopLines, seconds))
+    print(string.format("  user network: %d nodes, %d markers, %d merges, %d splits, %d stop lines",
+            #g.nodes, #g.markers, merges, splits, #g.stopLines))
     lu.assertTrue(merges > 0 and splits > 0)
     lu.assertTrue(#g.stopLines > 0)
-    lu.assertTrue(seconds < 1.0, string.format("load with junctions and stop lines took %.3f s", seconds))
 end

@@ -79,6 +79,7 @@ local function areaAt(g, areas, x, z)
 end
 
 local function node(g, name)
+    if type(name) == "number" then return name end
     return assert(AD.markerByName(g, name), "no marker " .. name).id
 end
 
@@ -135,6 +136,12 @@ local function world(g, specs, params)
     end
     T:update(0.05)
     return T, T.vehicles
+end
+
+--- one frame in which every vehicle is checked (not only those whose round-robin turn it is)
+local function checkAll(T)
+    for _, r in ipairs(T.vehicles) do r.due = true end
+    T:update(0.05)
 end
 
 local function passage(r, area)
@@ -258,6 +265,34 @@ function TestJunctionHeldUp:testOneFollowingMeIsNoReasonToWait()
     E.ahead, X.ahead = S.id, nil
     S.ahead = E.id
     lu.assertFalse(Junctions.free(T, S, P), "unless E is on S's way too")
+end
+
+--- a route through the same area twice: the others check its later passage too, not only the first (it is present
+--- there with its first passage until that is done; on the user's map, 2026-12-12: G 43 went chained through area 37
+--- two more times, G 28 checked only its first pass there, which did not cross its way, and went: rule A broken)
+function TestJunctionHeldUp:testARoutesLaterPassageThroughTheSameAreaCounts()
+    local g = crossing()
+    local T, vs = world(g, { { from = "von Süd", to = "Nord", before = 0.5 },
+                             { from = "von Ost", to = "West", before = 5, speed = 5 } })
+    local S, E = vs[1], vs[2]
+    local P, Q = S.passages[1], E.passages[1]
+    local D = S.hw + E.hw + T.params.mergeMargin
+    -- E's first pass (as if it came through before): a path that keeps clear of S's way
+    local clear
+    for _, p in ipairs(Q.area.paths) do
+        if p.approach ~= P.approach and AD.conflictBoxFast(Q.area, P.path, p, D) == nil then clear = p end
+    end
+    lu.assertNotNil(clear, "a path clear of S's way")
+    local first = { area = Q.area, approach = clear.approach, path = clear, entryS = E.s - 200, exitS = E.s - 180,
+                    safeS = E.s - 180, state = "committed", vehicle = E.id, index = 1, fits = true, wide = false }
+    E.passages = { first, Q }
+    Q.index, E.pi = 2, 1
+    first.chainTo = 2
+    Q.state = "committed"
+    T.present[Q.area.id][E.id] = first
+    local ok, who = Junctions.free(T, S, P)
+    lu.assertFalse(ok, "E's second pass crosses S's way")
+    lu.assertEquals(who, E.id)
 end
 
 ---------------------------------------------------------------------------------------------------------------------
@@ -416,6 +451,21 @@ function TestJunctionChain:testWithAPlaceBetweenTheSecondIsCheckedAtItsOwnLine()
     lu.assertIs(last, passage(r, a1))
 end
 
+--- still in the first area (its rear in it, committed there), with a place to stop before the second: the second's
+--- line is checked already, not only once its rear has left the first (on the user's map, 2026-12-12: areas 50 and 21
+--- are that close, G 17 came to area 21's line too fast to stop and went past G 15, waiting there 3 min)
+function TestJunctionChain:testTheNextLineIsCheckedWhileItIsStillInTheAreaBefore()
+    local T, vs, a1, a2 = chainWorld({ { from = "von Süd 1", to = "Nord 2", area = 2, before = 12, speed = 3 },
+                                       { from = "von Ost 2", to = "West 2", before = 5, speed = 5 } }, FAR)
+    local r, E = vs[1], vs[2]
+    local P1, P2 = passage(r, a1), passage(r, a2)
+    lu.assertTrue(P1.fits)
+    r.pi, P1.state, P2.state = P1.index, "committed", "approach"
+    checkAll(T)
+    lu.assertEquals(P2.state, "wait", "it waits at the second line for E (from its right)")
+    lu.assertEquals(r.yieldTo, E.id)
+end
+
 --- both free: it goes, and through both without stopping between: committed at the first and, chained, at the second
 --- (the second's line is no place to wait: it would stand in the first; the others count it as committed there)
 function TestJunctionChain:testWhenBothAreFreeItIsCommittedToBoth()
@@ -464,6 +514,240 @@ function TestJunctionChain:testOneGoingThroughTheChainCountsAtTheSecond()
 end
 
 ---------------------------------------------------------------------------------------------------------------------
+-- whoever has waited long gets priority (the user, 2026-12-10): one that has waited at its stop line longer than
+-- longWait s (60) goes before the vehicles that have not entered yet; they yield to it as if it had the higher rank.
+-- The one waiting longest first; whoever is inside (committed, going, on an approach with priority: the ring) still
+-- counts, and so does one that cannot stop before its line any more.
+
+TestJunctionLongWait = {}
+
+--- S (from the south) has E (from the east, its right) before it by the network; S waited `waited` s at its line,
+--- E comes along at 5 m/s, `before` m before its line
+local function longWaitWorld(waited, before, specE)
+    local g = crossing()
+    local E = specE or { from = "von Ost", to = "West", before = before or 20, speed = 5 }
+    local T, vs = world(g, { { from = "von Süd", to = "Nord", before = 0.5 }, E })
+    local S, O = vs[1], vs[2]
+    local P, Q = S.passages[1], O.passages[1]
+    P.state, P.waitFrom, P.waitTo = "wait", T.time - waited, nil
+    if Q.state ~= "wait" then Q.state = "approach" end
+    return T, S, P, O, Q
+end
+
+function TestJunctionLongWait:testTheThresholdIsSixtySecondsAParameter()
+    lu.assertEquals(Junctions.DEFAULTS.longWait, 60)
+    local T = Traffic.new({ junctions = { longWait = 30 } })
+    lu.assertEquals(T.jparams.longWait, 30)
+end
+
+--- after a short wait the network's order holds: E (from S's right) counts for S, S (waiting) not for E
+function TestJunctionLongWait:testAShortWaitChangesNothing()
+    local T, S, P, E, Q = longWaitWorld(30)
+    lu.assertTrue(Junctions.counts(T, S, P, E, Q), "E from S's right")
+    lu.assertFalse(Junctions.counts(T, E, Q, S, P), "S waits at its line: no reason to wait")
+end
+
+--- after 60 s at its line S goes first: it counts for E, E (not entered yet) does not count for S
+function TestJunctionLongWait:testOneWhoWaitedLongGoesBeforeOneArriving()
+    local T, S, P, E, Q = longWaitWorld(61)
+    lu.assertFalse(Junctions.counts(T, S, P, E, Q), "E yields to the long waiter")
+    lu.assertTrue(Junctions.counts(T, E, Q, S, P), "the long waiter counts for E")
+end
+
+--- the long waiter is as good as in the box: one coming waits even when it would be through before the long waiter,
+--- starting now, could reach it (on the user's map, 2026-12-12: G 15 waited 3 min with its line 30 m before its
+--- area, each one coming was "through in time" and went)
+function TestJunctionLongWait:testOneComingWaitsEvenIfItWouldBeThroughInTime()
+    local T, S, P, E, Q = longWaitWorld(61, nil, { from = "von Ost", to = "West", before = 0.5, speed = 3 })
+    Q.state = "approach"
+    -- S stands 60 m before its line: far back from the crossing
+    S.s = S.s - 60
+    local box = AD.conflictBoxFast(Q.area, Q.path, P.path, S.hw + E.hw + T.params.mergeMargin)
+    lu.assertTrue(Junctions.clearOf(T, E, Q, S, P, box), "E would be through before S could come")
+    local ok, who = Junctions.free(T, E, Q)
+    lu.assertFalse(ok, "it waits for the long waiter all the same")
+    lu.assertEquals(who, S.id)
+end
+
+--- several have waited long: the one waiting longest goes first
+function TestJunctionLongWait:testTheLongestWaiterGoesFirst()
+    local T, S, P, E, Q = longWaitWorld(90, 1)
+    Q.state, Q.waitFrom = "wait", T.time - 70
+    lu.assertFalse(Junctions.counts(T, S, P, E, Q), "E waited 70 s, S 90 s: S first")
+    lu.assertTrue(Junctions.counts(T, E, Q, S, P))
+    Q.waitFrom = T.time - 120
+    lu.assertTrue(Junctions.counts(T, S, P, E, Q), "E waited 120 s: E first")
+    lu.assertFalse(Junctions.counts(T, E, Q, S, P))
+end
+
+--- whoever is inside keeps going: one committed, going, or on an approach with priority (the ring) still counts
+function TestJunctionLongWait:testWhoeverIsInsideStillCounts()
+    for _, st in ipairs({ "committed", "go", "priority" }) do
+        local T, S, P, E, Q = longWaitWorld(61)
+        Q.state = st
+        lu.assertTrue(Junctions.counts(T, S, P, E, Q), st)
+    end
+end
+
+--- one that cannot stop before its line any more comes anyway: it counts (rule D's safety)
+function TestJunctionLongWait:testOneThatCannotStopAnyMoreStillCounts()
+    local T, S, P, E, Q = longWaitWorld(61, 2)
+    lu.assertTrue(Junctions.counts(T, S, P, E, Q), "5 m/s, 2 m before its line")
+end
+
+--- a long waiter that has no room beyond (it waits for the place to stop) keeps its priority over those that have not
+--- waited long (else they fill its place again and again or pass it as soon as it waits for room a moment: on the
+--- user's map, 2026-12-12, G 15 and G 43 waited 3-5 min), not over another long waiter: one standing in its place may
+--- be waiting for that one (a circle)
+function TestJunctionLongWait:testALongWaiterWithoutRoomHasNoPriorityOverAnotherLongWaiter()
+    local T, S, P, E, Q = longWaitWorld(61)
+    P.full = true
+    lu.assertFalse(Junctions.counts(T, S, P, E, Q), "E has not waited long: it yields")
+    lu.assertTrue(Junctions.counts(T, E, Q, S, P))
+    local T2, S2, P2, E2, Q2 = longWaitWorld(90, 1)
+    P2.full = true
+    Q2.state, Q2.waitFrom = "wait", T2.time - 70
+    lu.assertTrue(Junctions.counts(T2, S2, P2, E2, Q2), "E waited long too: S (90 s, but no room) does not go first")
+    lu.assertFalse(Junctions.counts(T2, E2, Q2, S2, P2))
+end
+
+--- on a road with priority (no stop line; here the road before a yard path) one coming along stops where its line
+--- would be when one on the yard path has waited long, and lets it go; then it goes on with priority again
+function TestJunctionLongWait:testOneOnARoadWithPriorityYieldsToALongWaiter()
+    for _, waited in ipairs({ 30, 61 }) do
+        local g = ADBuild.yard()
+        AD.prepare(g)
+        local T, vs = world(g, { { from = "Hof", to = "Straße Ende", before = 0.5 },
+                                 { from = "Straße Anfang", to = "Straße Ende", before = 25, speed = 5 } })
+        local Y, R = vs[1], vs[2]
+        local P, Q = Y.passages[1], R.passages[1]
+        lu.assertNil(Q.stopS, "the road has no line")
+        P.state, P.waitFrom, P.waitTo = "wait", T.time - waited, nil
+        checkAll(T)
+        if waited < 60 then
+            lu.assertEquals(Q.state, "priority", "after 30 s nothing changes")
+            lu.assertEquals(P.state, "wait")
+        else
+            lu.assertEquals(Q.state, "wait", "the road yields")
+            lu.assertEquals(R.yieldTo, Y.id)
+            lu.assertTrue(Q.yieldS < Q.entryS and Q.yieldS > R.s + R.front, "its line before the area")
+            checkAll(T)
+            lu.assertTrue(P.state == "go" or P.state == "committed", "the long waiter goes: " .. P.state)
+            lu.assertEquals(Q.state, "wait", "the road waits until it is through")
+        end
+    end
+end
+
+--- the ring never yields: one in the ring passing an entry where one has waited long goes on
+function TestJunctionLongWait:testTheRingDoesNotYield()
+    local g = AD.load(LAB .. "/networks/roundabout.xml")
+    AD.prepare(g)
+    -- the routes of l3-1-kreisverkehr: one going round past another's entry
+    local routes = { { 85, 155 }, { 82, 194 }, { 127, 197 }, { 124, 68 }, { 169, 71 }, { 166, 110 }, { 211, 113 },
+                     { 208, 152 } }
+    local specs = {}
+    for _, rt in ipairs(routes) do specs[#specs + 1] = { from = rt[1], to = rt[2], at = 0 } end
+    local _, all = world(g, specs)
+    local found
+    for a = 1, #all do
+        for k, P in ipairs(all[a].passages) do
+            if P.ring then
+                for b = 1, #all do
+                    local Q = all[b].passages[1]
+                    if b ~= a and Q.area == P.area and Q.stopS then found = { a, k, b } end
+                end
+            end
+        end
+    end
+    lu.assertNotNil(found, "one in the ring passing another's entry")
+    local a, k, b = found[1], found[2], found[3]
+    local T, vs = world(g, { { from = routes[a][1], to = routes[a][2], area = k, before = 25, speed = 0.5 },
+                             { from = routes[b][1], to = routes[b][2], before = 0.5 } })
+    local R, E = vs[1], vs[2]
+    local P, Q = R.passages[k], E.passages[1]
+    lu.assertTrue(P.ring)
+    Q.state, Q.waitFrom = "wait", T.time - 61
+    checkAll(T)
+    checkAll(T)
+    lu.assertEquals(P.state, "priority", "the ring goes on")
+    lu.assertNotEquals(R.yieldTo, E.id)
+end
+
+--- in the frames: S, waiting 61 s, goes; E stops at its line and waits for it. After 30 s S would still wait for E.
+function TestJunctionLongWait:testTheLongWaiterGoesAndTheOtherWaitsAtItsLine()
+    local T, S, P, E, Q = longWaitWorld(30, 15)
+    checkAll(T)
+    lu.assertEquals(P.state, "wait", "after 30 s: S still waits")
+    lu.assertEquals(S.yieldTo, E.id)
+    local T2, S2, P2, E2, Q2 = longWaitWorld(61, 15)
+    checkAll(T2)
+    lu.assertTrue(P2.state == "go" or P2.state == "committed", "after 61 s: S goes, " .. P2.state)
+    lu.assertTrue(P2.longWait, "noted in the log: it went by its long wait")
+    checkAll(T2)
+    lu.assertEquals(Q2.state, "wait", "E waits at its line")
+    lu.assertEquals(E2.yieldTo, S2.id)
+end
+
+--- the long waiter waits for one coming with priority until that one has seen it: that is no reason for the one
+--- coming to go first (on the user's map, 2026-12-12: G 15 waited 3 min at (823, -1263), each one coming saw it
+--- waiting for itself and went)
+function TestJunctionLongWait:testALongWaiterWaitingForOneComingIsStillAReasonForIt()
+    local T, S, P, E, Q = longWaitWorld(61)
+    S.yieldTo = E.id
+    local ok, who = Junctions.free(T, E, Q)
+    lu.assertFalse(ok)
+    lu.assertEquals(who, S.id)
+end
+
+--- one going through an area chained to the long waiter's (decided at its line before), but not past that line yet:
+--- it can still stop there, so it yields; once committed it comes
+function TestJunctionLongWait:testOneGoingChainedThatCanStillStopYields()
+    local T, vs, a1, a2 = chainWorld({ { from = "von Süd 1", to = "Nord 2", before = 25, speed = 5 },
+                                       { from = "von Ost 2", to = "West 2", before = 0.5 } })
+    local r, E = vs[1], vs[2]
+    local P1, P2 = passage(r, a1), passage(r, a2)
+    local QE = E.passages[1]
+    QE.state, QE.waitFrom = "wait", T.time - 61
+    P1.state, P1.chainTo, P2.state = "go", P2.index, "approach"
+    lu.assertFalse(Junctions.counts(T, E, QE, r, P2), "it can stop at its first line: it yields")
+    P1.state = "committed"
+    lu.assertTrue(Junctions.counts(T, E, QE, r, P2), "committed: it comes")
+end
+
+--- one coming out of the area before (committed there, not chained: a place to stop between) can still stop at its
+--- own line here: it yields, though it has the higher rank (on the user's map, 2026-12-12: G 1 out of area 50 went on past G 15, waiting long at
+--- area 21, as if it could not stop any more)
+function TestJunctionLongWait:testOneOutOfTheAreaBeforeYieldsAtItsOwnLine()
+    local T, vs, a1, a2 = chainWorld({ { from = "von Süd 1", to = "Nord 2", area = 2, before = 20, speed = 5 },
+                                       { from = "von West 2", to = "Ost 2", before = 0.5 } }, FAR)
+    local r, E = vs[1], vs[2]
+    local P1, P2 = passage(r, a1), passage(r, a2)
+    lu.assertTrue(P1.fits)
+    -- (its rear still in the first area: that passage is its current one, committed)
+    r.pi, P1.state, P2.state = P1.index, "committed", "approach"
+    local QE = E.passages[1]
+    QE.state, QE.waitFrom = "wait", T.time - 61
+    lu.assertTrue(r.s + r.front < P2.stopS - 10, "20 m before its line")
+    lu.assertFalse(Junctions.counts(T, E, QE, r, P2), "it can stop at its line at the second crossing")
+end
+
+--- chained areas: one waiting long at the first line for the second crossing has priority at the second one too
+function TestJunctionLongWait:testItHasPriorityAtTheChainedAreaToo()
+    local T, vs, a1, a2 = chainWorld({ { from = "von Süd 1", to = "Nord 2", before = 0.3 },
+                                       { from = "von Ost 2", to = "West 2", before = 20, speed = 5 } })
+    local r, E = vs[1], vs[2]
+    local P1, P2 = passage(r, a1), passage(r, a2)
+    lu.assertFalse(P1.fits)
+    P1.state, P1.waitFrom, P1.chainTo = "wait", T.time - 61, nil
+    P2.state = "approach"
+    E.passages[1].state = "approach"
+    lu.assertTrue(Junctions.counts(T, E, E.passages[1], r, P2), "the long waiter counts at the second crossing")
+    lu.assertFalse(Junctions.counts(T, r, P2, E, E.passages[1]), "E yields to it there")
+    P1.waitFrom = T.time - 30
+    lu.assertFalse(Junctions.counts(T, E, E.passages[1], r, P2), "after 30 s not yet")
+end
+
+---------------------------------------------------------------------------------------------------------------------
 -- a route that starts inside a junction area (a marker in it: on the user's map Feld 6, inside the area at x 661..712
 -- on the road z -1260; a rig leaving it pulled out in front of one on the road and touched it)
 
@@ -480,9 +764,80 @@ function TestJunctionStartInside:testItWaitsWhereItStandsUntilTheAreaIsFree()
     lu.assertNotNil(P, "a passage through the area it starts in")
     lu.assertTrue(P.startsInside)
     lu.assertTrue(math.abs(P.stopS - (S.s + S.front)) < 0.5, "its line where its front is")
-    T:update(0.05)
+    checkAll(T)
     lu.assertEquals(P.state, "wait")
     lu.assertEquals(S.yieldTo, E.id)
+end
+
+--- one standing where it started, at a marker inside the area or past its line (its line is where its front is): its
+--- front nearer to the others' lanes than rule A's gap. One coming along a lane through that gap waits at its own
+--- line for it, as for one inside the area; then the one standing goes first (the user's map, 2026-12-11: G 14 stood
+--- at its marker beside the road at (782, 1135), past its line, G 49 passed 0.88 m from its front, rule A asks 5 m)
+function TestJunctionStartInside:testOneComingThroughTheFrontGapOfOneStandingWhereItStartedWaitsForIt()
+    local g = crossing()
+    -- a marker on the south arm's split, 12 m from the centre: the front of one standing there 0.7 m from the lane
+    -- going east (z = 2), 4.7 m from the one going west
+    g.markers[#g.markers + 1] = { id = g.arm.S.split.id, name = "Mitte Süd", group = "All" }
+    local T, vs = world(g, { { from = "Mitte Süd", to = "Nord", at = 0 },
+                             { from = "von Ost", to = "West", before = 8, speed = 5 },
+                             { from = "von West", to = "Ost", before = 20, speed = 5 } })
+    local S, E, W = vs[1], vs[2], vs[3]
+    local P, QE, QW = S.passages[1], E.passages[1], W.passages[1]
+    lu.assertTrue(P.startsInside)
+    lu.assertTrue(Junctions.inFrontGap(T, W, QW, S, P), "W's way through S's front gap")
+    lu.assertFalse(Junctions.inFrontGap(T, E, QE, S, P), "E's way 4.7 m from it")
+    checkAll(T)
+    lu.assertEquals(P.state, "wait", "S waits for E (from its right)")
+    lu.assertEquals(S.yieldTo, E.id)
+    lu.assertEquals(QW.state, "wait", "W waits at its line for S, although S waits itself")
+    lu.assertEquals(W.yieldTo, S.id)
+end
+
+--- one standing at its line (the line keeps rule A's gap to the others' lanes) is no reason to wait, as before
+function TestJunctionStartInside:testOneStandingAtItsLineIsNoReasonToWait()
+    local g = crossing()
+    local T, vs = world(g, { { from = "von Süd", to = "Nord", before = 0.3 },
+                             { from = "von Ost", to = "West", before = 20, speed = 5 } })
+    local S, E = vs[1], vs[2]
+    S.passages[1].state, S.passages[1].waitFrom = "wait", T.time
+    checkAll(T)
+    lu.assertNotEquals(E.passages[1].state, "wait")
+    lu.assertNotEquals(E.yieldTo, S.id)
+end
+
+---------------------------------------------------------------------------------------------------------------------
+-- the stop line on the vehicle's own course: AutoDrive's line is where the area's stop line lies, but a course that
+-- leaves AutoDrive's line (a corner rounded at the start beside a marker, a corner cut) may bring its corridor nearer
+-- to another lane. Where rule A's gap from its front at the line to the others' lanes (their paths through the area
+-- and up to 30 m before it, their trailers' traces) does not fit on its own course, its line is moved back until it
+-- does (the user's map, 2026-12-11: G 27 waited at its line at (1394, -1508), the lane of G 34 was 4.1 m ahead of its
+-- front on its course; at 1.1 m/s, 5.74 m < 6.36 m)
+
+TestJunctionOwnLine = {}
+
+function TestJunctionOwnLine:testALineTooNearAnotherLaneOnItsCourseIsMovedBack()
+    local g = crossing()
+    local T, vs = world(g, { { from = "von Süd", to = "Nord", before = 15 } })
+    local S = vs[1]
+    local P = S.passages[1]
+    -- the crossing lane (2 m west of the centre) is reached by a rig's corridor and another's body (3.6 m) 6.5 m into
+    -- the area; the line as if it were 4 m into the area: its front there 2.5 m from it
+    P.stopS, P.seen, P.ownLine = P.entryS + 4, nil, nil
+    checkAll(T)
+    lu.assertTrue(P.ownLine, "worked out on its own course")
+    lu.assertTrue(P.stopS <= P.entryS + 1.6, string.format("moved back to %.2f (entry %.2f)", P.stopS, P.entryS))
+    lu.assertTrue(P.stopS >= P.entryS - 0.5, string.format("not farther than needed: %.2f", P.stopS))
+end
+
+function TestJunctionOwnLine:testALineThatKeepsTheGapStays()
+    local g = crossing()
+    local T, vs = world(g, { { from = "von Süd", to = "Nord", before = 15 } })
+    local P = vs[1].passages[1]
+    local line = P.stopS
+    P.seen, P.ownLine = nil, nil
+    checkAll(T)
+    lu.assertTrue(P.ownLine)
+    lu.assertTrue(math.abs(P.stopS - line) < 0.6, string.format("%.2f vs %.2f", P.stopS, line))
 end
 
 --- a route that starts between an approach's stop line and the area (a marker there; on the user's map at x 1676..1690,
