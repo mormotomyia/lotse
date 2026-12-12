@@ -32,13 +32,4 @@ Feature: Two unloaders stay with the chopper, at the end of a row too (lesson 5:
     Then the order is worked out for the three at once, the quickest one for the chopper and the unloader at its pipe
     And nobody waits for ever
 
-  @wanted
-  Scenario: The wagon at the pipe is full within a row  [wanted]
-    When the wagon at the pipe is full
-    Then its unloader turns off into the harvested ground
-    And the second one moves up to the pipe
-
-  @wanted
-  Scenario: A full unloader drives to the silo and comes back  [wanted]
-    When it is back
-    Then it drives behind the one at the pipe
+  # The wagon at the pipe is full: change_wagons.feature

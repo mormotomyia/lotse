@@ -114,16 +114,15 @@ local CHALLENGES = {
             unloader("axion960", "cargos760", { side = "left", litresPerMetre = 140 }, T) end },
 }
 
---- a field of maize in a spiral or a bed (features/field_pattern.feature): the mod works out all the ways. One wagon
---- has to hold it all (changing wagons is not built yet): 6 l/m^2
+--- a field of maize in a spiral or a bed (features/field_pattern.feature), two wagons full of it: the second unloader
+--- takes over where the first one's wagon is full (features/change_wagons.feature)
 local FIELDS = {
-    ["l5-7-spirale"] = { pattern = "spiral", across = 80, length = 90, text = "Ein ganzes Feld, 80 x 90 m Mais, Vorgewende "
-            .. "schon abgeerntet. Der Häcksler fährt rundherum und wird immer enger. An der Ecke fährt er vorbei, setzt "
-            .. "herum zurück und fährt in die nächste Seite. Beide Abfahrer bleiben außen und fahren einen Bogen um die Ecke. "
-            .. "In der Mitte schneidet er nur noch die langen Seiten." },
-    ["l5-8-beet"] = { pattern = "bed", across = 45, length = 150, text = "Ein Beet, 45 x 150 m. Der Häcksler fährt die eine "
-            .. "lange Seite hoch, erntet am Kopfende nichts und fährt die andere lange Seite herunter, immer enger. Beide "
-            .. "Abfahrer fahren am Kopfende außen um ihn herum." },
+    ["l5-7-spirale-wechsel"] = { pattern = "spiral", across = 80, length = 90, text = "Ein ganzes Feld, 80 x 90 m Mais, "
+            .. "Vorgewende schon abgeerntet, 10 l je m². Nach etwa 400 s ist der erste Wagen fast voll und die nächste Seite zu "
+            .. "kurz zum Wechseln: Der volle fährt an der Ecke geradeaus weiter und vom Feld, nur der zweite wendet mit." },
+    ["l5-8-beet-wechsel"] = { pattern = "bed", across = 37.5, length = 200, text = "Ein Beet, 37,5 x 200 m, 10 l je m². Der "
+            .. "Wechsel mitten in der Reihe: Der volle schert nach außen aus und wird dabei weiter beladen, der zweite rückt "
+            .. "innen ans Rohr nach. Der Häcksler erntet durch. Der volle dreht um und fährt durchs Tor hinaus." },
 }
 for name, f in pairs(FIELDS) do
     local vehicles = { { name = "H", color = "#2e7d32", vehicle = "chopper", headerWidth = 7.5, speed = r4(10 * KMH), sections = {} } }
@@ -134,7 +133,7 @@ for name, f in pairs(FIELDS) do
     local file = assert(io.open(LAB .. "/challenges/" .. name .. ".json", "wb"))
     file:write(Json.encode({
         field = { pattern = f.pattern, across = f.across, length = f.length, width = 7.5, headland = 22.5, strip = 4,
-                  litresPerSquareMetre = 6 },
+                  litresPerSquareMetre = 10, gate = { x = 3.75 - f.across / 2, z = -26.5, yaw = r4(math.pi) } },
         vehicles = vehicles,
         maxTime = 1500, obstacles = {}, gap = 1,
         description = f.text .. " Geprüft: aller Mais landet im Wagen, niemand fährt durch stehenden Mais, niemand berührt "

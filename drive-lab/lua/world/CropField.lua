@@ -8,7 +8,8 @@ first row's middle begins at (0, 0). Round it the headland is harvested; with ro
 the maize goes on beyond the last one (nobody harvests it here).
 field = { pattern ("rows", the default, "spiral", "bed": team.Pattern), across (m; rows: rows x width), rows (how many
 passes are cut; nil: all), length (m), width (m, of a row: the header's), headland (m), strip (m outside that may be
-driven on), litresPerSquareMetre }
+driven on), litresPerSquareMetre (what stands), expected (what the mod reckons with; nil: the same), gate = { x, z, yaw
+(out of the field), width (12) }: at the outer edge of the strip, a road leads on from it }
 ]]
 local CropField = {}
 CropField.__index = CropField
@@ -71,6 +72,13 @@ function CropField:share() return self.nCut / self.nRows end
 --- how far (m) a point is outside the field (the side where the maize goes on has no edge here)
 function CropField:outside(x, z)
     local F = self.field
+    local G = F.gate
+    if G then
+        -- (on the road, or in the gate)
+        local dx, dz = x - G.x, z - G.z
+        local on, aside = dx * sin(G.yaw) + dz * cos(G.yaw), dx * cos(G.yaw) - dz * sin(G.yaw)
+        if on > -1 and math.abs(aside) <= (G.width or 12) / 2 then return 0 end
+    end
     return max(0, x - (self.left + F.headland), -z - F.headland, z - F.length - F.headland,
                self.open and 0 or self.right - F.headland - x)
 end

@@ -1187,7 +1187,7 @@ function Lab.runMany(challenge, opts)
         local passes = {}
         for i, p in ipairs(Rows.passes(F)) do passes[i] = { x = p.x, z = p.z, yaw = p.yaw, length = p.length, width = p.width } end
         field = { rows = #passes, passes = passes, block = Rows.block(F), open = crop.open, length = F.length, width = F.width,
-                  headland = F.headland, strip = F.strip,
+                  headland = F.headland, strip = F.strip, gate = F.gate,
                   harvested = crop:share(), drivenDown = nDriven * CropField.CELL ^ 2, outside = outside }
         if nDriven > 0 then
             for _, rec in ipairs(all) do

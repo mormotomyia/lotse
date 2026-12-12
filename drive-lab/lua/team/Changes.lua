@@ -1,0 +1,62 @@
+--[[
+drive-lab - team.Changes (the mod side: the decisions)
+Copyright (C) 2026 fs25-ai-perf contributors
+License: GNU General Public License v3.0 or later, see LICENSE.
+
+Where the next unloader takes over from the one at the pipe (features/change_wagons.feature): the last place before the
+wagon would be full. How much stands on each pass is known, so the places are known before they set off.
+  within a pass   the chopper harvests on meanwhile; it has to be long enough: `fromStart` m until the next one is at the
+                  pipe (the one at the pipe pulls out, the next one drives up), `toEnd` m on before the turn begins
+  at its end      the full one drives on, only the next one turns with the chopper; after any pass but the last
+
+Changes.plan(passes (team.Pattern), { litresPerSquareMetre, capacity (l, by unloader), fill (by unloader, 0..1),
+  refused = { [Changes.key] = true } (places that turned out to have no way off the field) })
+  -> { [pass] = { from, to (unloaders), at (m of it cut when the pipe turns over to the next one; nil: at its end) } }
+They take over in their order, each once.
+]]
+local Changes = {}
+Changes.DEFAULTS = {
+    full = 0.95,            -- the wagon is so full then (the rest: it is never quite as reckoned)
+    enough = 0.995,         -- ... without a next change it may become so full
+    fromStart = 80, toEnd = 35,
+}
+
+function Changes.key(from, pass, atEnd) return from .. " " .. pass .. (atEnd and " end" or "") end
+
+function Changes.plan(passes, opts)
+    local D, out = Changes.DEFAULTS, {}
+    local perMetre, capacity, refused = {}, opts.capacity, opts.refused or {}
+    local starts, total = {}, 0             -- l, up to the beginning of each pass
+    for i, p in ipairs(passes) do
+        perMetre[i] = p.width * (opts.litresPerSquareMetre or 10)
+        starts[i] = total
+        total = total + p.length * perMetre[i]
+    end
+    local function fill(k) return opts.fill and opts.fill[k] or 0 end
+    local taken = 0                         -- l harvested when the one at the pipe took over
+    for k = 1, #capacity - 1 do
+        if total - taken <= (D.enough - fill(k)) * capacity[k] then break end
+        local upTo = taken + (D.full - fill(k)) * capacity[k]
+        local change, pass
+        for i = #passes, 1, -1 do
+            if change or starts[i] + passes[i].length * perMetre[i] <= taken then break end
+            local L = passes[i].length
+            if i < #passes and starts[i + 1] <= upTo and not refused[Changes.key(k, i, true)] then
+                change, pass = { from = k, to = k + 1 }, i
+                taken = starts[i + 1]
+            else
+                local at = math.min(L - D.toEnd, (upTo - starts[i]) / perMetre[i])
+                local first = math.max(D.fromStart, (taken - starts[i]) / perMetre[i] + D.fromStart)
+                if at >= first and not refused[Changes.key(k, i)] then
+                    change, pass = { from = k, to = k + 1, at = at }, i
+                    taken = starts[i] + at * perMetre[i]
+                end
+            end
+        end
+        if not change then break end
+        out[pass] = change
+    end
+    return out
+end
+
+return Changes
