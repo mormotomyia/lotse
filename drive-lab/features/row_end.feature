@@ -1,4 +1,6 @@
 Feature: The turn at the end of a row, the unloader to the other side (lesson 5: driving together)
+  (Since 2026-12-12 a chopper cuts in a spiral or a bed, field_pattern.feature; the turn between two rows next to each
+  other is left for the last two of a bed.)
   The chopper harvests rows up and down; the harvested ground is always on the same side of the field, so for the
   chopper it changes from left to right with every row. At the end of a row it turns into the next one, and the
   unloader has to get to the chopper's other side (chopper_escort.feature, unloader_position.feature).

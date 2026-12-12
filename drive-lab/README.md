@@ -18,7 +18,8 @@ Every challenge the user gives must be solved, within that challenge's own limit
 | `lua/drive/Driver.lua` | Drives a course. Forwards, the reference point follows the course: the tractor's rear axle, or the chopper's front axle. Backwards with a trailer, the trailer's axle follows it, steered by the articulation. |
 | `lua/plan/Planner.lua` | Finds a drivable way from a start to a goal around obstacles, in one go (`Planner.plan`) or a small slice of work per frame (`Planner.start`, `job:step`). |
 | `lua/team/Beside.lua` | The unloader beside its chopper: its way beside the chopper's course, and how fast each of the two may drive so the pipe stays over the wagon. |
-| `lua/team/Rows.lua`, `RowTeam.lua`, `TurnOrder.lua` | Up and down rows of maize with one unloader or two: all ways with the turns, all speeds, and who goes first where in a turn (worked out beforehand). |
+| `lua/team/Pattern.lua` | In which order a chopper cuts a field: a spiral, a bed; the field split into beds. |
+| `lua/team/Rows.lua`, `RowTeam.lua`, `TurnOrder.lua` | Pass by pass over a field with one unloader or two: all ways with the turns, all speeds, and who goes first where in a turn (worked out beforehand). |
 | `lua/world/CropField.lua` | The standing maize (simulation). |
 | `tools/make_viewer.lua` | One HTML file with finished runs, to watch without the server. |
 | `lua/Lab.lua` | One run of a challenge. It records the run, measures it against the limits, and adds the swept path of the steering held, forwards and backwards. |

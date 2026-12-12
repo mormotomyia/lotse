@@ -38,6 +38,8 @@ local Junctions = require("traffic.Junctions")
 local Fleet = require("traffic.Fleet")
 local Beside = require("team.Beside")
 local RowTeam = require("team.RowTeam")
+local Pattern = require("team.Pattern")
+local Rows = require("team.Rows")
 local CropField = require("world.CropField")
 local AD = require("network.ADNetwork")
 
@@ -335,13 +337,14 @@ function Pipe:harvest(t, dt)
     local m2 = 0
     if self.team:working() then
         self.leader.row = self.team.row
-        self.leader.cutTo = self.team.plan.rows[self.team.row].along(c.z) + c.headerAhead + c.headerDepth
+        self.leader.cutTo = Pattern.along(self.team.plan.rows[self.team.row].pass, c.x, c.z) + c.headerAhead + c.headerDepth
         m2 = self.crop:harvest(c:outline()[2])
     end
     -- (standing before the maize of the next row, or in it, without its wagon)
     if math.abs(c.speed) < 0.01 and not self.reached then
         local r = self.team.plan.rows[self.team.row]
-        if self.leader.driver:sectionIndex() == r.chopperSection and r.along(c.z) > r.standAt - 1 then
+        if self.leader.driver:sectionIndex() == r.chopperSection and (Pattern.along(r.pass, c.x, c.z)) > r.standAt - 1
+                and math.cos(c.yaw - r.pass.yaw) > 0.9 then
             self.waited = self.waited + dt
         end
     end
@@ -720,7 +723,9 @@ function Lab.runMany(challenge, opts)
     local setupStart = Lab.clock()
     local crop, rows
     if challenge.field then
-        crop = CropField.new(challenge.field)
+        local toCut = 0
+        for _, p in ipairs(Rows.passes(challenge.field)) do toCut = toCut + p.length * p.width end
+        crop = CropField.new(challenge.field, toCut)
         local h, makeRigs, fills, how = nil, {}, {}, {}
         for _, spec in ipairs(challenge.vehicles) do
             if spec.beside then
@@ -1065,7 +1070,10 @@ function Lab.runMany(challenge, opts)
             for k, rec in ipairs(unloaders) do fills[k] = rec.pipe.fill end
             local speeds
             unloaders[1].pipe.leader.teamCap, speeds = rowTeam:update(fills)
-            for k, rec in ipairs(unloaders) do rec.teamCap = speeds[k] end
+            for k, rec in ipairs(unloaders) do
+                rec.teamCap = speeds[k]
+                if rowTeam:isDone(k) then rec.driver:finish() end
+            end
         end
         for _, rec in ipairs(all) do
             if rec.team then
@@ -1175,7 +1183,11 @@ function Lab.runMany(challenge, opts)
     local field
     if crop then
         local F = challenge.field
-        field = { rows = F.rows, length = F.length, width = F.width, headland = F.headland, strip = F.strip,
+        -- (the passes as they are cut, to draw them: where each begins, its way, how long and wide)
+        local passes = {}
+        for i, p in ipairs(Rows.passes(F)) do passes[i] = { x = p.x, z = p.z, yaw = p.yaw, length = p.length, width = p.width } end
+        field = { rows = #passes, passes = passes, block = Rows.block(F), open = crop.open, length = F.length, width = F.width,
+                  headland = F.headland, strip = F.strip,
                   harvested = crop:share(), drivenDown = nDriven * CropField.CELL ^ 2, outside = outside }
         if nDriven > 0 then
             for _, rec in ipairs(all) do

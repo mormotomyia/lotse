@@ -29,7 +29,7 @@ Beside.__index = Beside
 
 Beside.DEFAULTS = {
     lateral = 7,                -- m from middle to middle (agreed: features/chopper_escort.feature) ...
-    sideGap = 1.2,              -- ... more where header and wagon would have less air than this between them
+    sideGap = 1.5,              -- ... more where header and wagon would have less air than this between them
     back = 2,                   -- m its place is behind where the pipe turns
     reachMargin = 0.5,          -- m of the pipe's reach kept in hand
     angleMargin = math.rad(3),  -- and of its angle

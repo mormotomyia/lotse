@@ -114,29 +114,29 @@ local CHALLENGES = {
             unloader("axion960", "cargos760", { side = "left", litresPerMetre = 140 }, T) end },
 }
 
---- up and down rows of maize, with the turns (features/row_end.feature): the mod works out both ways
+--- a field of maize in a spiral or a bed (features/field_pattern.feature): the mod works out all the ways. One wagon
+--- has to hold it all (changing wagons is not built yet): 6 l/m^2
 local FIELDS = {
-    ["l5-7-reihenende"] = { width = 7.5, headland = 22.5, text = "Drei Reihen Mais, 120 m lang, Vorgewende aus drei Runden "
-            .. "(22,5 m). Am Reihenende wendet der Häcksler: vorwärts, rückwärts, vorwärts. Der Abfahrer (Fendt 1050 + "
-            .. "Cargos 750) schwenkt kurz vor dem Reihenende nach außen und fährt vorwärts um den Häcksler herum auf seine "
-            .. "andere Seite." },
-    ["l5-8-reihenende-breites-Gebiss"] = { width = 10.5, headland = 31.5, text = "Wie eben, mit 10,5 m breitem Gebiss und "
-            .. "31,5 m Vorgewende." },
-    ["l5-9-zwei-Abfahrer"] = { width = 7.5, headland = 22.5, length = 190, two = true, text = "Zwei Abfahrer, Reihen mit "
-            .. "190 m. Der erste fährt am Rohr, der zweite hinterher. Am Reihenende fahren beide um den wendenden Häcksler "
-            .. "herum und auf der anderen Seite wieder mit zurück." },
+    ["l5-7-spirale"] = { pattern = "spiral", across = 80, length = 90, text = "Ein ganzes Feld, 80 x 90 m Mais, Vorgewende "
+            .. "schon abgeerntet. Der Häcksler fährt rundherum und wird immer enger. An der Ecke fährt er vorbei, setzt "
+            .. "herum zurück und fährt in die nächste Seite. Beide Abfahrer bleiben außen und fahren einen Bogen um die Ecke. "
+            .. "In der Mitte schneidet er nur noch die langen Seiten." },
+    ["l5-8-beet"] = { pattern = "bed", across = 45, length = 150, text = "Ein Beet, 45 x 150 m. Der Häcksler fährt die eine "
+            .. "lange Seite hoch, erntet am Kopfende nichts und fährt die andere lange Seite herunter, immer enger. Beide "
+            .. "Abfahrer fahren am Kopfende außen um ihn herum." },
 }
 for name, f in pairs(FIELDS) do
-    local vehicles = { { name = "H", color = "#2e7d32", vehicle = "chopper", headerWidth = f.width, speed = r4(10 * KMH), sections = {} } }
-    for i = 1, f.two and 2 or 1 do
+    local vehicles = { { name = "H", color = "#2e7d32", vehicle = "chopper", headerWidth = 7.5, speed = r4(10 * KMH), sections = {} } }
+    for i = 1, 2 do
         vehicles[1 + i] = { name = ("AB"):sub(i, i), color = i == 1 and "#1f6fd1" or "#d1651f", vehicle = "rig",
                             tractor = "fendt1050", trailer = "cargos750", beside = { of = "H" }, sections = {} }
     end
     local file = assert(io.open(LAB .. "/challenges/" .. name .. ".json", "wb"))
     file:write(Json.encode({
-        field = { rows = 3, length = f.length or 120, width = f.width, headland = f.headland, strip = 4, litresPerSquareMetre = 10 },
+        field = { pattern = f.pattern, across = f.across, length = f.length, width = 7.5, headland = 22.5, strip = 4,
+                  litresPerSquareMetre = 6 },
         vehicles = vehicles,
-        maxTime = 900, obstacles = {}, gap = 1,
+        maxTime = 1500, obstacles = {}, gap = 1,
         description = f.text .. " Geprüft: aller Mais landet im Wagen, niemand fährt durch stehenden Mais, niemand berührt "
                 .. "einen anderen, Abstand nach Regel A, niemand verlässt den Grasstreifen." }), "\n")
     file:close()

@@ -3,11 +3,12 @@ drive-lab - world.CropField (simulation: the field)
 Copyright (C) 2026 fs25-ai-perf contributors
 License: GNU General Public License v3.0 or later, see LICENSE.
 
-Standing maize in rows side by side, in squares of `cell` m. The first row begins at (0, 0) and goes along +z, the
-next ones lie beside it towards -x; everything at larger x is harvested, and the headland round the rows too. Beyond
-the last row the maize goes on (nobody harvests it here).
-field = { rows, length (m), width (m, of a row), headland (m), strip (m outside that may be driven on),
-litresPerSquareMetre }
+Standing maize, in squares of `cell` m: a rectangle `across` m wide (towards -x) and `length` m long (along +z); the
+first row's middle begins at (0, 0). Round it the headland is harvested; with rows next to each other (pattern "rows")
+the maize goes on beyond the last one (nobody harvests it here).
+field = { pattern ("rows", the default, "spiral", "bed": team.Pattern), across (m; rows: rows x width), rows (how many
+passes are cut; nil: all), length (m), width (m, of a row: the header's), headland (m), strip (m outside that may be
+driven on), litresPerSquareMetre }
 ]]
 local CropField = {}
 CropField.__index = CropField
@@ -16,15 +17,17 @@ CropField.BEYOND = 20           -- m of standing maize beyond the last row
 
 local sin, cos, floor, max, min = math.sin, math.cos, math.floor, math.max, math.min
 
-function CropField.new(field)
+--- toCut: m^2 that are to be harvested (nil: all)
+function CropField.new(field, toCut)
     local self = setmetatable({}, CropField)
     self.field = field
     self.left = field.width / 2                                 -- the rows' edge towards the harvested ground
-    self.right = self.left - field.rows * field.width           -- and the last row's far edge
-    self.nx = math.ceil((self.left - self.right + CropField.BEYOND) / CropField.CELL)
+    self.open = (field.pattern or "rows") == "rows"
+    self.right = self.left - (field.across or field.rows * field.width)         -- and the far edge
+    self.nx = math.ceil((self.left - self.right + (self.open and CropField.BEYOND or 0)) / CropField.CELL)
     self.nz = math.ceil(field.length / CropField.CELL)
     self.cut, self.nCut = {}, 0
-    self.nRows = floor((self.left - self.right) / CropField.CELL + 0.5) * self.nz
+    self.nRows = (toCut or (self.left - self.right) * field.length) / CropField.CELL ^ 2
     return self
 end
 
@@ -65,10 +68,11 @@ end
 --- the share of the rows harvested
 function CropField:share() return self.nCut / self.nRows end
 
---- how far (m) a point is outside the field (the far side, where the maize goes on, has no edge here)
+--- how far (m) a point is outside the field (the side where the maize goes on has no edge here)
 function CropField:outside(x, z)
     local F = self.field
-    return max(0, x - (self.left + F.headland), -z - F.headland, z - F.length - F.headland)
+    return max(0, x - (self.left + F.headland), -z - F.headland, z - F.length - F.headland,
+               self.open and 0 or self.right - F.headland - x)
 end
 
 return CropField
