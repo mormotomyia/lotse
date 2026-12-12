@@ -6,7 +6,7 @@ License: GNU General Public License v3.0 or later, see LICENSE.
 One HTML file with the page and the finished runs of some challenges, to watch without the local server (the user
 opens it as it is). The page's requests are answered from the file; only these challenges can be played.
 
-  cd drive-lab && luajit tools/make_viewer.lua <out.html> <prefix of the challenges' names>
+  cd drive-lab && luajit tools/make_viewer.lua <out.html> <prefix of the challenges' names> [more prefixes]
 ]]
 local script = (arg and arg[0] or "tools/make_viewer.lua"):gsub("\\", "/")
 local LAB = (script:match("^(.*)/[^/]*$") or "."):gsub("/?tools$", "")
@@ -24,14 +24,17 @@ end
 
 local out, prefix = assert(arg[1], "the file to write"), assert(arg[2], "the challenges' prefix, e.g. l5-")
 local names = {}
-local cmd = package.config:sub(1, 1) == "\\" and ('dir /b "' .. LAB:gsub("/", "\\") .. '\\challenges\\' .. prefix .. '*.json" 2>nul')
-        or ('ls "' .. LAB .. '/challenges"')
-local pipe = io.popen(cmd)
-for line in pipe:lines() do
-    local name = line:match("^([%w_%-]+)%.json%s*$")
-    if name and name:sub(1, #prefix) == prefix then names[#names + 1] = name end
+for i = 2, #arg do
+    prefix = arg[i]
+    local cmd = package.config:sub(1, 1) == "\\" and ('dir /b "' .. LAB:gsub("/", "\\") .. '\\challenges\\' .. prefix .. '*.json" 2>nul')
+            or ('ls "' .. LAB .. '/challenges"')
+    local pipe = io.popen(cmd)
+    for line in pipe:lines() do
+        local name = line:match("^([%w_%-]+)%.json%s*$")
+        if name and name:sub(1, #prefix) == prefix then names[#names + 1] = name end
+    end
+    pipe:close()
 end
-pipe:close()
 table.sort(names)
 assert(#names > 0, "no challenges " .. prefix)
 
