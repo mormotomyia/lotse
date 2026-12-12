@@ -5,34 +5,36 @@ License: GNU General Public License v3.0 or later, see LICENSE.
 
 How fast the chopper and its unloaders may drive on the ways of team.Rows, each frame (features/row_end.feature; with
 two unloaders features/two_unloaders.feature):
-  beside  in a row: team.Beside (the pipe over the wagon); the chopper harvests
-  turn    from the end of a row on each drives its own way on. The ways are known to the end, so who goes first where
-          is worked out beforehand (RowTeam:foresee, team.TurnOrder): each way driven in thought with drive.Driver,
-          then the quickest order without anyone in another's way. In the turn each goes on only as far as the others'
-          progress allows. The chopper goes as far as to stand before the maize.
-          One unloader: the chopper and it. Two: the chopper, the one that comes from its waiting place to the pipe,
-          and the one that leaves until it is out of the way (that one is in no hurry).
+  beside  in a row: team.Beside (the pipe over the first unloader's wagon); the chopper harvests
+  turn    from the end of a row on each drives its own way to the next one. The ways are known to the end, so who goes
+          first where is worked out beforehand (RowTeam:foresee, team.TurnOrder): each way driven in thought with
+          drive.Driver, then the quickest order without anyone in another's way. In the turn each goes on only as far as
+          the others' progress allows. The chopper goes as far as to stand before the maize.
   Beside again once the chopper is on its way into the row and its unloader on the lane beside it; the chopper does
   not go into the maize before the pipe reaches the wagon.
-  Two unloaders: an order counts from each one's first moment on. The next unloader goes no further than its waiting
-  place before the chopper is at the end of the row; if it is not there yet, the other two stay at the end of the row.
+  A second unloader drives behind the first one: rule A (traffic.Traffic) keeps it there; in the turn it is in the
+  order with the other two.
 They are a team all the time (traffic.Traffic: their ways beside each other are no merge); rule A holds between them.
 ]]
 local Beside = require("team.Beside")
 local Rows = require("team.Rows")
 local TurnOrder = require("team.TurnOrder")
 local Driver = require("drive.Driver")
+local Obstacles = require("world.Obstacles")
 local Course = require("drive.Course")
 
 local RowTeam = {}
 RowTeam.__index = RowTeam
 RowTeam.DEFAULTS = {
     turnSpeed = 15 / 3.6,       -- m/s, the unloader on its way round ...
-    backSpeed = 25 / 3.6,       -- m/s, the one on its way back along the rows to its next place
+    followSpeed = 25 / 3.6,     -- m/s, the second one, closing up
+    followGap = 2,              -- m it is further behind than rule A asks for (in a bend the wagon ahead cuts in)
+    clear = 0.2,                -- m between an outline on its way round and the maize or the edge, at least
     lateralAcceleration = 1.0,  -- m/s^2 ... in its bends about as fast as plan.Planner drove them in thought (3 m/s)
     reactionTime = 0.3,
     onLane = 0.5, aligned = math.cos(math.rad(8)),
     slot = 0.5,                 -- s between the moments driven in thought
+    runUp = 20,                 -- m they are driven in thought before that
     longest = 240,              -- s a turn may take at most
     standstillGap = 5.5, sideMargin = 0.5,      -- rule A, with what traffic.Traffic keeps in hand
     offWay = 0.15,              -- m more each side: it does not drive quite as in thought
@@ -71,8 +73,9 @@ function RowTeam.prepare(field, makeChopper, makeRigs, opts)
             self.chopper = driven(plan.chopper, opts.chopper)
             for k, sections in ipairs(plan.rigs) do self.rigs[k] = driven(sections, opts.rigs and opts.rigs[k]) end
             for i = 1, #plan.rows - 1 do
-                self.order[i] = self:foresee(i)
-                if not self.order[i] then why = { row = i, reason = "no order in which all get through" }; break end
+                local reason
+                self.order[i], reason = self:foresee(i)
+                if not self.order[i] then why = { row = i, reason = reason }; break end
             end
             if not why then return self end
         end
@@ -90,14 +93,12 @@ function RowTeam.new(chopper, rigs, prepared, chopperDriver, rigDrivers)
     for k, r in ipairs(prepared.rigs) do self.rigStarts[k] = r.starts end
     self.row, self.beside = 1, true
     self.team, self.rigSpeeds = {}, {}
-    for i, r in ipairs(self.plan.rows) do self.team[i] = Beside.new(chopper, rigs[r.rig], r.course, r.way) end
+    for i, r in ipairs(self.plan.rows) do self.team[i] = Beside.new(chopper, rigs[1], r.course, r.way) end
     return self
 end
 
---- which unloader is at the pipe now, or comes to it
-function RowTeam:rigAtPipe()
-    return self.plan.rows[self.row].rig
-end
+--- which unloader is at the pipe
+function RowTeam:rigAtPipe() return 1 end
 
 --- is the unloader on the lane beside the row
 function RowTeam.onLane(v, row)
@@ -122,8 +123,10 @@ local function moment(v, reverse)
     return { boxes = boxes, front = front, section = nil, speed = math.abs(v.speed), decel = v.deceleration }
 end
 
---- a vehicle driven in thought from (section, pose) on its driver's course until done(v, section): its moments
-local function foreseen(v, like, section, done, speed, capOf)
+--- a vehicle driven in thought from (section, pose) on its driver's course until done(v, section, at): its moments,
+--- nil where it comes too close to `ground` (world.Obstacles). after: moments only from there on (m, over all sections):
+--- it starts before that, so its trailer is as it will be
+local function foreseen(v, like, section, done, speed, capOf, ground, after)
     local starts = like.starts
     local D = RowTeam.DEFAULTS
     local d = Driver.new(v, like.course, { speed = speed, reverseSpeed = like.reverseSpeed, strictJoint = like.strictJoint,
@@ -137,18 +140,21 @@ local function foreseen(v, like, section, done, speed, capOf)
     end
     local q = Course.project(like.course.sections[section], v.x, v.z, near, 6)
     d.hint, d.projected = q.index, true
+    -- (just come to its next section: at its start, d.s is still the last one's end)
+    local function atNow() return (starts[d.index] or 0) + (d.projected and (d.s or q.s) or 0) end
     local out, t, nextT = {}, 0, 0
     while true do
         local cmd = d:update(0.05, { pose = v:pose(), trailer = v.trailerPose and v:trailerPose() or nil,
-                                     speedCap = capOf(v, d.index) })
-        local over = done(v, d.index)
-        if t >= nextT - 1e-9 or over then
+                                     speedCap = capOf(v, d.index, atNow()) })
+        local over = done(v, d.index, atNow())
+        if (t >= nextT - 1e-9 or over) and not (after and atNow() < after) then
+            if #out == 0 then nextT = t end
             nextT = nextT + D.slot
             local sec = like.course.sections[math.min(d.index, #like.course.sections)]
             local m = moment(v, sec.reverse)
-            -- (just come to its next section: at its start, d.s is still the last one's end)
-            m.section, m.at = d.index, (starts[d.index] or 0) + (d.projected and (d.s or q.s) or 0)
+            m.section, m.at = d.index, atNow()
             out[#out + 1] = m
+            if ground and not ground:outlineClear(m.boxes, D.clear) then return nil end
         end
         if over then break end
         if t > D.longest then return nil end
@@ -185,41 +191,77 @@ local function foreseen(v, like, section, done, speed, capOf)
     return out
 end
 
+--- where on its way (m, over all sections) an unloader is at (x, z) facing dir beside row r
+local function onWay(like, r, k, x, z)
+    local i = r.rigSections[k]
+    local sec = like.course.sections[i]
+    local near, best = 1, math.huge
+    for m, p in ipairs(sec.points) do
+        local d = (p.x - x) ^ 2 + (p.z - z) ^ 2
+        if d < best and math.cos(p.yaw) * r.dir > 0.9 then near, best = m, d end
+    end
+    return like.starts[i] + Course.project(sec, x, z, near, 6).s
+end
+
+--- the pose at s (m, over all sections) on a way
+local function poseAt(like, s, speed)
+    local i = #like.starts
+    while i > 1 and like.starts[i] > s do i = i - 1 end
+    local pts = like.course.sections[i].points
+    local k = math.max(1, math.min(#pts, math.floor((s - like.starts[i]) / 0.5 + 1.5)))
+    while k > 1 and pts[k].s > s - like.starts[i] do k = k - 1 end
+    while k < #pts and pts[k + 1].s <= s - like.starts[i] do k = k + 1 end
+    return { x = pts[k].x, z = pts[k].z, yaw = pts[k].yaw, speed = speed }, i
+end
+
+--- how far behind the first unloader's place on its way the second one's is, both standing or at speed v
+local function behind(first, second, v)
+    local D = RowTeam.DEFAULTS
+    return first.hitchOffset + first.trailerSpec.pivot + first.trailerRear + second.tractorFront
+            + D.standstillGap + D.followGap + v + v * v / (2 * second.deceleration)
+end
+
 --- who goes first where in the turn after row i: { who ("chopper" or which unloader), moments, need (team.TurnOrder) }
---- by place in the order: the chopper, the unloader that comes to the next row, the one that leaves (if another)
+--- by place in the order: the chopper, the unloader at the pipe, the one behind it
 function RowTeam:foresee(i)
     local D, P = RowTeam.DEFAULTS, self.plan
     local r, n = P.rows[i], P.rows[i + 1]
-    local function zAt(row, along) return row.along(along) end          -- (its own inverse)
+    local ground = Obstacles.new(r.ground)
     local yaw = r.dir > 0 and 0 or math.pi
-    local c = self.makeChopper({ x = r.x, z = zAt(r, r.workTo), yaw = yaw, speed = self.chopper.speed })
+    local speed = self.chopper.speed
+    local c = self.makeChopper({ x = r.x, z = r.along(r.workTo), yaw = yaw, speed = speed })  -- (along: its own inverse)
     local moments = {}
     moments[1] = foreseen(c, self.chopper, r.chopperSection, function(v, section)
         return section == n.chopperSection and n.along(v.z) >= n.standAt - 0.5 and math.abs(v.speed) < 0.3
-    end, self.chopper.speed, function(v, section)
+    end, speed, function(v, section)
         return section == n.chopperSection and Beside.stopWithin(n.standAt - n.along(v.z), v.deceleration, D.reactionTime)
                 or nil
     end)
-    local atEnd = { x = r.x + r.way.lateral, z = zAt(r, r.rigEnd), yaw = yaw, speed = self.chopper.speed }
-    local two = n.rig ~= r.rig
-    local from, section = atEnd, r.rigSection
-    if two then from, section = { x = n.wait.x, z = n.wait.z, yaw = n.wait.yaw, speed = 0 }, n.waitSection end
-    -- (a way round without reversing is one section with both rows: on the next row's lane, not only on its section)
-    local function inNext(v, s) return s == n.rigSection and RowTeam.onLane(v, n) end
-    moments[2] = foreseen(self.makeRigs[n.rig](from), self.rigs[n.rig], section, function(v, s)
-        return inNext(v, s) and n.along(v.z) >= n.rigStart - 0.5 and math.abs(v.speed) < 0.3
-    end, D.turnSpeed, function(v, s)
-        return inNext(v, s) and Beside.stopWithin(n.rigStart - n.along(v.z), v.deceleration, D.reactionTime) or nil
-    end)
-    if two then
-        moments[3] = foreseen(self.makeRigs[r.rig](atEnd), self.rigs[r.rig], r.rigSection, function(v)
-            return math.cos(v.yaw - r.leave.yaw) > D.aligned and (v.z - r.leave.z) * r.dir < 0.5
-        end, D.turnSpeed, function() return nil end)
+    -- the unloaders: from where they are when the chopper is at the end of the row (the first one may be in its bend
+    -- already) to where they stand when it stands before the next one
+    local first
+    for k, like in ipairs(self.rigs) do
+        local lane = r.x + r.way.lateral
+        local from = onWay(like, r, k, lane, r.along(P.length / 2)) + r.rigEnd - P.length / 2
+        local to = onWay(like, n, k, n.x + n.way.lateral, n.along(P.length / 2)) + n.rigStart - P.length / 2
+        if k == 1 then
+            first = self.makeRigs[1]({ x = 0, z = 0, yaw = 0 })
+        else
+            local own = self.makeRigs[k]({ x = 0, z = 0, yaw = 0 })
+            from, to = from - behind(first, own, speed), to - behind(first, own, 0)
+        end
+        local pose, section = poseAt(like, from - D.runUp, speed)
+        moments[1 + k] = foreseen(self.makeRigs[k](pose), like, section, function(v, _, at)
+            return at >= to - 0.5 and math.abs(v.speed) < 0.3
+        end, D.turnSpeed, function(v, _, at)
+            if at < from then return speed end
+            return Beside.stopWithin(to - at, v.deceleration, D.reactionTime)
+        end, ground, from)
+        if not moments[1 + k] then return nil, "too close to the maize or the edge" end
     end
-    if not (moments[1] and moments[2] and (moments[3] or not two)) then return nil end
-    local order = TurnOrder.solve(moments, { unhurried = { [3] = true } })
-    return order and { who = { "chopper", n.rig, two and r.rig or nil }, moments = moments, need = order.need,
-                       slots = order.slots }
+    local order = moments[1] and TurnOrder.solve(moments, { unhurried = { [3] = true } })
+    if not order then return nil, "no order in which all get through" end
+    return { who = { "chopper", 1, self.rigs[2] and 2 or nil }, moments = moments, need = order.need, slots = order.slots }
 end
 
 --- how far along its whole way a vehicle is
@@ -249,8 +291,7 @@ function RowTeam:allowed(i, p, but)
     for q = 1, #o.who do
         if q ~= p and q ~= but then
             others[q] = momentOf(o.moments[q], now(q))
-            -- (in the turn itself the chopper and who was beside it are past their first moments, or as good as)
-            if i < self.row and not (q == 2 and #o.who > 2) then others[q] = math.max(1, others[q]) end
+            others[q] = math.max(1, others[q])      -- (in the turn all are past their first moments, or behind them)
         end
     end
     local k = 1
@@ -275,7 +316,7 @@ end
 
 --- fills: by unloader (0..1) -> the chopper's speed and the unloaders' (a table by unloader, its own) (m/s)
 function RowTeam:update(fills)
-    local D, c, speeds = RowTeam.DEFAULTS, self.chopper, self.rigSpeeds
+    local D, c, speeds, rig = RowTeam.DEFAULTS, self.chopper, self.rigSpeeds, self.rigs[1]
     local rows = self.plan.rows
     local r = rows[self.row]
     local along = r.along(c.z)
@@ -289,54 +330,47 @@ function RowTeam:update(fills)
             self.over = true
         end
     end
-    local i, rig = self.row, self.rigs[r.rig]
+    local i = self.row
     local intoRow = self.chopperDriver:sectionIndex() == r.chopperSection
     if not self.beside and not self.over then
-        self.beside = intoRow and self.rigDrivers[r.rig]:sectionIndex() == r.rigSection and RowTeam.onLane(rig, r)
+        self.beside = intoRow and self.rigDrivers[1]:sectionIndex() == r.rigSections[1] and RowTeam.onLane(rig, r)
     end
 
     local chopperSpeed = math.huge
-    for k = 1, #self.rigs do speeds[k] = D.backSpeed end
-    if #self.rigs == 1 or self.over then speeds[r.rig] = D.turnSpeed end
-    if self.beside then speeds[r.rig] = math.huge end      -- (team.Beside says)
-    --- what turn t allows the one at place p of its order
-    local function limit(t, p, but)
-        local o = self.order[t]
-        if not (o and o.who[p]) then return end
-        local v, mine, last = self:allowed(t, p, but)
+    speeds[1] = self.beside and math.huge or D.turnSpeed        -- (beside: team.Beside says)
+    local second = self.rigs[2]
+    if second then
+        speeds[2] = D.followSpeed
+        -- (at the very start it stands beside the first one's lane: into it only behind the first one)
+        if self.row == 1 then
+            local room = r.along(rig.z) - r.along(second.z) - behind(rig, second, math.abs(second.speed))
+            speeds[2] = math.min(speeds[2], Beside.stopWithin(room, second.deceleration, D.reactionTime))
+        end
+    end
+    --- what the turn before this row allows the one at place p of its order
+    local o = self.order[i - 1]
+    local function limit(p, but)
+        local v, mine, last = self:allowed(i - 1, p, but)
         if p == 1 then
             chopperSpeed = math.min(chopperSpeed, v)
         else
             if not but and mine >= 1 and mine < last then v = math.min(v, D.turnSpeed) end
-            speeds[o.who[p] ] = math.min(speeds[o.who[p] ], v)
+            speeds[p - 1] = math.min(speeds[p - 1], v)
         end
     end
-    -- the turn they are in (the one that leaves may still be in it when the others are in the row)
-    if self.beside then
-        limit(i - 1, 1, 2)
-        limit(i - 1, 2, 1)
-    else
-        limit(i - 1, 1)
-        limit(i - 1, 2)
-    end
-    limit(i - 1, 3)
-    -- the turn to come: the next unloader no further than its place. Is it not there yet, the others stay in the row
-    local o = self.order[i]
-    if o and o.who[3] then
-        limit(i, 2)
-        local coming = o.who[2]
-        if momentOf(o.moments[2], at(self.rigDrivers[coming], self.rigStarts[coming])) < 1 then
-            limit(i, 1)
-            limit(i, 3)
-        end
+    -- (the second one may still be in the turn when the others are in the row)
+    if o then
+        limit(1, self.beside and 2 or nil)
+        limit(2, self.beside and 1 or nil)
+        if o.who[3] then limit(3) end
     end
     if self.over then return chopperSpeed, speeds end
 
     local before = math.huge        -- how fast it may come up to the maize
     if intoRow then before = Beside.stopWithin(r.standAt - along, c.deceleration, D.reactionTime) end
     if not self.beside then return math.min(before, chopperSpeed), speeds end
-    local cc, cr = self.team[i]:update(fills[r.rig])
-    speeds[r.rig] = math.min(cr, speeds[r.rig])
+    local cc, cr = self.team[i]:update(fills[1])
+    speeds[1] = math.min(cr, speeds[1])
     return math.min(math.max(cc, before), chopperSpeed), speeds
 end
 

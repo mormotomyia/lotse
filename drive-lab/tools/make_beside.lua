@@ -118,13 +118,13 @@ local CHALLENGES = {
 local FIELDS = {
     ["l5-7-reihenende"] = { width = 7.5, headland = 22.5, text = "Drei Reihen Mais, 120 m lang, Vorgewende aus drei Runden "
             .. "(22,5 m). Am Reihenende wendet der Häcksler: vorwärts, rückwärts, vorwärts. Der Abfahrer (Fendt 1050 + "
-            .. "Cargos 750) muss auf seine andere Seite. In einem Zug passt das hier nicht, er holt aus und setzt zurück. "
-            .. "Der Häcksler wartet vor dem Mais, bis das Rohr den Wagen trifft." },
-    ["l5-8-reihenende-viel-Platz"] = { width = 10.5, headland = 31.5, text = "Wie eben, mit 10,5 m breitem Gebiss und 31,5 m "
-            .. "Vorgewende: Hier kommt der Abfahrer in einem Zug herum, ohne zurückzusetzen." },
-    ["l5-9-zwei-Abfahrer"] = { width = 7.5, headland = 22.5, rows = 4, two = true, text = "Vier Reihen, zwei Abfahrer im "
-            .. "Wechsel. Der nächste steht schon außen auf dem Vorgewende und biegt ein, sobald der Häcksler gewendet hat. Der "
-            .. "andere fährt über das abgeerntete Stück zurück und wartet am anderen Ende." },
+            .. "Cargos 750) schwenkt kurz vor dem Reihenende nach außen und fährt vorwärts um den Häcksler herum auf seine "
+            .. "andere Seite." },
+    ["l5-8-reihenende-breites-Gebiss"] = { width = 10.5, headland = 31.5, text = "Wie eben, mit 10,5 m breitem Gebiss und "
+            .. "31,5 m Vorgewende." },
+    ["l5-9-zwei-Abfahrer"] = { width = 7.5, headland = 22.5, length = 190, two = true, text = "Zwei Abfahrer, Reihen mit "
+            .. "190 m. Der erste fährt am Rohr, der zweite hinterher. Am Reihenende fahren beide um den wendenden Häcksler "
+            .. "herum und auf der anderen Seite wieder mit zurück." },
 }
 for name, f in pairs(FIELDS) do
     local vehicles = { { name = "H", color = "#2e7d32", vehicle = "chopper", headerWidth = f.width, speed = r4(10 * KMH), sections = {} } }
@@ -134,7 +134,7 @@ for name, f in pairs(FIELDS) do
     end
     local file = assert(io.open(LAB .. "/challenges/" .. name .. ".json", "wb"))
     file:write(Json.encode({
-        field = { rows = f.rows or 3, length = 120, width = f.width, headland = f.headland, strip = 4, litresPerSquareMetre = 10 },
+        field = { rows = 3, length = f.length or 120, width = f.width, headland = f.headland, strip = 4, litresPerSquareMetre = 10 },
         vehicles = vehicles,
         maxTime = 900, obstacles = {}, gap = 1,
         description = f.text .. " Geprüft: aller Mais landet im Wagen, niemand fährt durch stehenden Mais, niemand berührt "

@@ -1,25 +1,24 @@
 --[[
-Lesson 5, the third part: two unloaders take turns row by row (features/two_unloaders.feature). team.Rows works out the
-ways of all three beforehand, team.RowTeam who may go how fast; the lab judges as for one (tests/test_row_end.lua).
+Lesson 5, the third part: two unloaders that stay with the chopper, at the end of a row too
+(features/two_unloaders.feature). team.Rows works out the ways of all three beforehand, team.RowTeam who may go how
+fast; the lab judges as for one (tests/test_row_end.lua).
 ]]
 local lu = require("luaunit")
 local Lab = require("Lab")
 
 local runs = {}
---- unloaders: how many; hold: the second one held up { from, to } (s)
-local function drive(unloaders, hold)
-    local key = unloaders .. (hold and "held" or "")
-    if runs[key] then return runs[key] end
+--- unloaders: how many
+local function drive(unloaders)
+    if runs[unloaders] then return runs[unloaders] end
     local vehicles = { { name = "H", vehicle = "chopper", headerWidth = 7.5, speed = 10 / 3.6 } }
     for i = 1, unloaders do
         vehicles[1 + i] = { name = string.sub("AB", i, i), vehicle = "rig", tractor = "fendt1050", trailer = "cargos750",
                             beside = { of = "H" } }
     end
-    if hold then vehicles[2].hold = hold end
-    runs[key] = Lab.runMany({
-        field = { rows = 4, length = 120, width = 7.5, headland = 22.5, strip = 4, litresPerSquareMetre = 10 },
+    runs[unloaders] = Lab.runMany({
+        field = { rows = 3, length = 190, width = 7.5, headland = 22.5, strip = 4, litresPerSquareMetre = 10 },
         vehicles = vehicles, maxTime = 900 })
-    return runs[key]
+    return runs[unloaders]
 end
 
 local function assertPassed(r)
@@ -27,38 +26,45 @@ local function assertPassed(r)
     lu.assertTrue(r.finished)
 end
 
---- the samples' numbers at which the chopper comes out of rows 1, 2, ...
-local function rowEnds(r)
-    local out = {}
-    local h = r.vehicles[1].samples
-    for i = 2, #h do
-        if h[i - 1].row and not h[i].row then out[#out + 1] = i end
-    end
-    return out
-end
-
 TestTwoUnloaders = {}
 
-function TestTwoUnloaders:testTheyTakeTurnsAndEveryRowIsHarvestedIntoAWagon()
+function TestTwoUnloaders:testBothTurnWithTheChopperAndTheFirstOneFills()
     local r = drive(2)
     assertPassed(r)
     lu.assertTrue(r.field.harvested >= 0.995, "harvested " .. r.field.harvested)
-    for i = 2, 3 do
-        lu.assertEquals(r.vehicles[i].metrics.beside.lost, 0)
-        lu.assertAlmostEquals(r.vehicles[i].metrics.beside.fill, 2 * 120 * 7.5 * 10 / 44500, 0.01)
-    end
-    -- whose wagon fills in which row
-    local by = {}
+    lu.assertEquals(r.vehicles[2].metrics.beside.lost, 0)
+    lu.assertAlmostEquals(r.vehicles[2].metrics.beside.fill, 3 * 190 * 7.5 * 10 / 44500, 0.01)
+    lu.assertEquals(r.vehicles[3].metrics.beside.fill, 0)
+    local rows = {}
     for i, s in ipairs(r.vehicles[1].samples) do
-        for k = 2, 3 do
-            local v = r.vehicles[k].samples
-            if s.row and i > 1 and v[i].pipe.fill > v[i - 1].pipe.fill then
-                by[s.row] = by[s.row] or k
-                lu.assertEquals(by[s.row], k)
-            end
+        local a, b = r.vehicles[2].samples[i], r.vehicles[3].samples[i]
+        -- (the middle of a row: both are through the turn)
+        if s.row and s.z > 60 and s.z < 130 then
+            rows[s.row] = true
+            local d = s.row % 2 == 1 and 1 or -1
+            lu.assertAlmostEquals(a.x - s.x, 7, 0.5)
+            lu.assertAlmostEquals(b.x - s.x, 7, 0.5)
+            lu.assertTrue((a.z - b.z) * d > 15 and (a.z - b.z) * d < 40, "behind by " .. (a.z - b.z) * d)
         end
     end
-    lu.assertEquals(by, { 2, 3, 2, 3 })
+    lu.assertEquals(#rows, 3)
+end
+
+function TestTwoUnloaders:testBothDriveRoundTheTurningChopperForwards()
+    local r = drive(2)
+    for i = 2, 3 do
+        for _, s in ipairs(r.vehicles[i].samples) do
+            lu.assertTrue(s.speed > -0.05, r.vehicles[i].name .. " reversed at " .. s.t)
+        end
+    end
+    -- round it: further out on the headland than the chopper ever is
+    for i = 2, 3 do
+        local far, chopper = 0, 0
+        for k, s in ipairs(r.vehicles[i].samples) do
+            far, chopper = math.max(far, s.z), math.max(chopper, r.vehicles[1].samples[k].z)
+        end
+        lu.assertTrue(far > chopper, r.vehicles[i].name)
+    end
 end
 
 function TestTwoUnloaders:testNobodyDrivesThroughStandingMaizeOrTouches()
@@ -69,45 +75,13 @@ function TestTwoUnloaders:testNobodyDrivesThroughStandingMaizeOrTouches()
     lu.assertEquals(#r.metrics.breaches, 0)
 end
 
-function TestTwoUnloaders:testTheNextOneWaitsBeforeTheChopperComes()
-    local r = drive(2)
-    local ends = rowEnds(r)
-    lu.assertEquals(#ends, 4)
-    for k = 1, 3 do
-        local v = r.vehicles[k % 2 == 1 and 3 or 2].samples
-        local s, h = v[ends[k] - 5], r.vehicles[1].samples[ends[k] - 5]     -- (1 s before)
-        lu.assertAlmostEquals(s.speed, 0, 0.05)
-        lu.assertTrue(s.z > 120 or s.z < 0, "on the headland")
-        -- the chopper goes on out of the row along z and turns towards -x: the next one is beside where it goes
-        lu.assertTrue(math.abs(s.z - h.z) > 12, "out of the chopper's turn")
-        for i = ends[k], #v do
-            if r.vehicles[1].samples[i].row then break end
-            lu.assertTrue(v[i].speed > -0.05, "backwards at " .. v[i].t)
-        end
-    end
+--- when the chopper has cut the last metre (s)
+local function harvested(r)
+    local at
+    for _, s in ipairs(r.vehicles[1].samples) do if s.row then at = s.t end end
+    return at
 end
 
---- how long the chopper stands between two rows (s, the mean)
-local function standing(r)
-    local n = 0
-    local ends = rowEnds(r)
-    for i, s in ipairs(r.vehicles[1].samples) do
-        if i > ends[1] and i < ends[4] and not s.row and math.abs(s.speed) < 0.05 then n = n + 1 end
-    end
-    return n * 0.2 / 3
-end
-
-function TestTwoUnloaders:testTheChopperWaitsMuchLessThanWithOne()
-    local one, two = standing(drive(1)), standing(drive(2))
-    lu.assertTrue(two < one / 2, string.format("%.1f s with two, %.1f s with one", two, one))
-end
-
-function TestTwoUnloaders:testTheNextOneComesLate()
-    -- the first one on its way back to its place at the near end
-    local free = drive(2)
-    local leaves = free.vehicles[1].samples[rowEnds(free)[1]].t
-    local r = drive(2, { from = leaves + 20, to = leaves + 80 })
-    assertPassed(r)
-    lu.assertTrue(r.time > free.time + 10)
-    lu.assertTrue(r.time < free.time + 70)
+function TestTwoUnloaders:testTheSecondOneCostsTheChopperNoTime()
+    lu.assertAlmostEquals(harvested(drive(2)), harvested(drive(1)), 1)
 end

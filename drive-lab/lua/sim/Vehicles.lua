@@ -370,8 +370,9 @@ Vehicles.CHOPPER = {
     headerAhead = 2.5, headerDepth = 1.5, headerWidth = 7.5,      -- the header: from headerAhead on, this deep
     -- the pipe, from jaguar990TT.xml / .i3d (2026-12-12): it turns at z 1.497, above the middle of the front tracks
     -- (z 0.570 .. 2.418), up to 110 deg each way from straight back; its end is about 5.1 m out. reach: how far from
-    -- where it turns the crop gets at most, assumed (the game's ray goes 20 m, straight, from the end of the pipe).
-    pipe = { behind = 0, length = 5.1, reach = 12, maxAngle = math.rad(110) },
+    -- where it turns the wagon's loading point may be, beside the chopper: 14 m to the side is what the Jaguar 990
+    -- and 900 still load in the game (notes/pipe-reach.md; the 980 about 13).
+    pipe = { behind = 0, length = 5.1, reach = 14, maxAngle = math.rad(110) },
 }
 
 function Vehicles.chopper(pose, params)

@@ -30,8 +30,8 @@ Cargos 750: the fill box is 1.17 to 9.99 behind the hitch.
 
 ## What it means for the lab
 
-- Beside the chopper the lab's `reach = 12` is on the safe side.
-- Behind it `reach = 12` is wrong: the 990's wagon is loaded with up to about 7 m between the two, the 980's hardly.
+- Beside the chopper the lab has `reach = 14` (12 until it was read here).
+- Behind it a reach like that is wrong: the 990's wagon is loaded with up to about 7 m between the two, the 980's hardly.
   There the test is the fill box's front (at most 18 m behind the pivot; 980: 11.5 m), and the wagon need not move
   forwards as it fills.
 - Courseplay 8.1 drives behind on the first headland with a gap of 1 m.

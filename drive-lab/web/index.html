@@ -1324,9 +1324,9 @@ function drawMultiRun(r) {
   $('fleetNow').innerHTML = '<table>' + vs.map((rv, k) => {
     const s = at(rv), ahead = s.ahead ? vs[s.ahead - 1] : null;
     const away = s.pipe && typeof s.pipe.px !== 'number';       // (two unloaders: it is not this one's turn)
-    const gap = s.ahead && typeof s.gap === 'number' && !(away && Math.abs(s.speed) < 0.05)
+    const gap = s.ahead && typeof s.gap === 'number'
       ? `<span class="${s.gap >= s.requiredGap ? 'ok' : 'bad'}">${gapText(s)}</span> hinter ${esc(ahead ? ahead.name : s.ahead)}`
-      : away ? `<span class="hint">${Math.abs(s.speed) < 0.05 ? 'wartet an der nächsten Reihe' : 'fährt zur nächsten Reihe'}</span> · Wagen ${de(s.pipe.fill * 100, 0)} % voll`
+      : away ? `<span class="hint">fährt hinterher</span> · Wagen ${de(s.pipe.fill * 100, 0)} % voll`
       : s.pipe ? `<span class="${s.pipe.reached ? 'ok' : harvesting(r) ? 'bad' : 'hint'}">${s.pipe.reached ? 'unter dem Rohr' : harvesting(r) ? 'nicht unter dem Rohr' : 'auf dem Weg zum Rohr'}</span> · Wagen ${de(s.pipe.fill * 100, 0)} % voll`
       : '<span class="hint">niemand voraus</span>';
     return `<tr><td><span class="sw" style="background:${esc(colors[k])}"></span><b>${esc(rv.name)}</b></td>` +

@@ -312,7 +312,7 @@ function Pipe:observe(t, dt)
     self.worstAhead = math.max(self.worstAhead, off)
     if self.leader.driver:isFinished() then return end
     if self.crop then
-        -- (two unloaders: the pipe is turned to the one whose turn it is, the mod says which)
+        -- (two unloaders: the pipe is turned to one of them, the mod says which)
         if self.team:rigAtPipe() ~= self.number then self.reached, self.px, self.x = false, nil, nil; return end
         return self:harvest(t, dt)
     end
@@ -651,8 +651,8 @@ Beside a chopper (lesson 5): a rig with beside = { of = the chopper's name (earl
 team.Beside (the mod side), the chopper's speed too; its sections are not used. metrics.beside = { fill, harvested,
 lost (m harvested out of the pipe's reach: a failure), waited (s the chopper stood for it), worstAlong, worstAhead (m
 off its place) }; its samples' pipe = { px, pz (where the pipe turns), x, z (where it is aimed), fill, reached }.
-On a field (features/row_end.feature): challenge.field (world.CropField) with one chopper and one rig beside it, or two
-that take turns (features/two_unloaders.feature):
+On a field (features/row_end.feature): challenge.field (world.CropField) with one chopper and one rig beside it, or two,
+the second one behind the first (features/two_unloaders.feature):
 team.Rows works out both ways up and down the rows, team.RowTeam their speeds; result.field = { rows, length, width,
 headland, strip, harvested (share), drivenDown (m^2 of standing maize under a vehicle), outside (m beyond the field) };
 the chopper's samples' row and cutTo (m along the row) while it harvests.

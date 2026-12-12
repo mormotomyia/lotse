@@ -70,15 +70,36 @@ function TestRowEnd:testTheChopperWaitsBeforeTheMaizeForTheUnloader()
     lu.assertTrue(r.vehicles[2].metrics.beside.waited > 1)
 end
 
---- found in a sweep over 72 rigs, fill levels and headlands: the first way round leaves no order, the second one has
---- one in which each waits for the other to get to a place it stands just before
-function TestRowEnd:testWhereItIsTightAnotherWayIsTriedAndNobodyWaitsForEver()
-    local r = Lab.runMany({
-        field = { rows = 4, length = 90, width = 7.5, headland = 22.5, strip = 4, litresPerSquareMetre = 5 },
-        vehicles = { { name = "H", vehicle = "chopper", headerWidth = 7.5, speed = 10 / 3.6 },
-                     { name = "A", vehicle = "rig", tractor = "axion960", trailer = "cargos760",
-                       beside = { of = "H", fill = 0.35 } } }, maxTime = 600 })
+local function reverses(v)
+    for _, s in ipairs(v.samples) do if s.speed < -0.05 then return true end end
+    return false
+end
+
+function TestRowEnd:testTheUnloaderDrivesRoundTheTurningChopperForwards()
+    local r = drive("normal")
     assertPassed(r)
+    lu.assertFalse(reverses(r.vehicles[2]))
+    -- it is swinging out (more than a metre off its lane) while the chopper still cuts the last metres
+    local out, far, chopper = false, 0, 0
+    for i, s in ipairs(r.vehicles[2].samples) do
+        local h = r.vehicles[1].samples[i]
+        if h.row == 1 and s.x - h.x > 8 then out = true end
+        far, chopper = math.max(far, s.z), math.max(chopper, h.z)
+    end
+    lu.assertTrue(out)
+    lu.assertTrue(far > chopper, "round it")
+end
+
+function TestRowEnd:testOnANarrowHeadlandItReverses()
+    local r = Lab.runMany({
+        field = { rows = 3, length = 120, width = 7.5, headland = 15, strip = 4, litresPerSquareMetre = 10 },
+        vehicles = { { name = "H", vehicle = "chopper", headerWidth = 7.5, speed = 10 / 3.6 },
+                     { name = "A", vehicle = "rig", tractor = "fendt1050", trailer = "cargos750", beside = { of = "H" } } },
+        maxTime = 600 })
+    assertPassed(r)
+    lu.assertTrue(reverses(r.vehicles[2]))
+    lu.assertTrue(r.field.harvested >= 0.995)
+    lu.assertEquals(r.vehicles[2].metrics.beside.lost, 0)
 end
 
 function TestRowEnd:testAWideHeaderOnAWideHeadland()
