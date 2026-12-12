@@ -19,8 +19,8 @@ local Json = require("Json")
 local AD = require("network.ADNetwork")
 local ADCheck = require("network.ADCheck")
 
-local USER_FILE = (os.getenv("USERPROFILE") or "") ..
-        "/Documents/My Games/FarmingSimulator2025/savegame3/AutoDrive_config.xml"
+-- the snapshot of the user's savegame3 network (2026-12-10): the live file changes whenever the user edits it
+local USER_FILE = LAB .. "/tests/data/savegame3_ad.xml"
 
 local function readFile(path)
     local f = io.open(path, "rb")
@@ -782,7 +782,7 @@ TestCheckUserNetwork = {}
 
 function TestCheckUserNetwork:testFindsWhatTheUserSees()
     local raw = readFile(USER_FILE)
-    if not raw then lu.skip("the user's AutoDrive_config.xml is not there: " .. USER_FILE) end
+    lu.assertNotNil(raw, USER_FILE)
     -- (how fast it loads and checks: tests/bench_network.lua, run by luajit drive-lab/tests/bench.lua)
     local g = AD.load(raw)
     local r = ADCheck.check(g, { xml = raw })
