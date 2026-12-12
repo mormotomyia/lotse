@@ -336,7 +336,8 @@ Lab.MANY = {
     foldedHeaderWidth = 3.0,-- m: a chopper's header folded for the road (challenge vehicle "header": "folded")
     courseStep = 2,         -- m between the points of a tour's courses in the result (compact: thinned)
     standReport = 30,       -- s: a vehicle on its way standing this long is reported (result.stands)
-    deadlockTime = 120,     -- s: standing this long on its way counts as a deadlock
+    deadlockTime = 120,     -- s: standing this long on its way is a long stand (reported); a deadlock if it is in a
+                            -- circle of waits or lasts until the end (Lab.findDeadlocks)
     gcStep = 0,             -- (timed runs: before the mod's part of each frame the collector's debt is paid, outside
                             -- the mod's time; see runMany)
 }
@@ -947,18 +948,19 @@ function Lab.runMany(challenge, opts)
             vehicles[i].junctions = Junctions.log(traffic.vehicles[i], o.compact)
         end
     end
-    -- who stood long on its way, and the deadlocks (standing deadlockTime s or more), with who waited for whom
-    local deadlocks = {}
+    -- who stood long on its way (reported), and the deadlocks (a circle of waits, or standing until the end), with
+    -- who waited for whom
     for _, st in ipairs(stands) do
         st.duration = st.to - st.from
         st.still = all[st.index].stand == st
         if st.waitsFor then st.waitsForName = all[st.waitsFor] and all[st.waitsFor].name end
         if g then st.node = Lab.nearestNode(g, st.x, st.z) end
-        if st.duration >= Lab.MANY.deadlockTime then
-            deadlocks[#deadlocks + 1] = st
-            table.insert(failures, string.format("vehicle %s stood %.0f s at t=%.0f s (x %.0f, z %.0f)%s", st.vehicle,
-                    st.duration, st.from, st.x, st.z, st.waitsForName and (", waiting for " .. st.waitsForName) or ""))
-        end
+    end
+    local deadlocks, longStands = Lab.findDeadlocks(stands, t)
+    for _, st in ipairs(deadlocks) do
+        table.insert(failures, string.format("vehicle %s deadlocked: stood %.0f s from t=%.0f s (x %.0f, z %.0f)%s%s",
+                st.vehicle, st.duration, st.from, st.x, st.z,
+                st.waitsForName and (", waiting for " .. st.waitsForName) or "", st.circle and ", in a circle" or ""))
     end
     local metrics = { minGapMargin = minGapMargin, breaches = breaches }
     if o.timing then
@@ -980,8 +982,56 @@ function Lab.runMany(challenge, opts)
     end
     if stuck then table.insert(failures, string.format("stuck: no one moved for %.0f s (t=%.1f s)", o.stuckTime, t)) end
     return { finished = finished, passed = #failures == 0, failures = failures, time = t, vehicles = vehicles,
-             stuck = stuck, stands = stands, deadlocks = deadlocks,
+             stuck = stuck, stands = stands, deadlocks = deadlocks, longStands = longStands,
              metrics = metrics }
+end
+
+--- the deadlocks among the stands { vehicle, from, to, waitsForName, still } of a run ending at endTime (decided by
+--- the user 2026-12-12: a long wait at a crossing many want through is no fault; a deadlock is what never resolves):
+---   a circle of waits: following "waits for" at the middle of a stand of deadlockTime s or more, each to the stand
+---     of that vehicle at that moment, comes back to it, and all of the circle stood together deadlockTime s or more
+---     (a circle that resolves soon is none);
+---   or standing deadlockTime s or more until the end.
+--- -> deadlocks, long stands (deadlockTime s or more, reported)
+function Lab.findDeadlocks(stands, endTime)
+    local min = Lab.MANY.deadlockTime
+    local byName = {}
+    for _, st in ipairs(stands) do
+        st.duration = st.duration or (st.to - st.from)
+        byName[st.vehicle] = byName[st.vehicle] or {}
+        table.insert(byName[st.vehicle], st)
+    end
+    local function standAt(name, t)
+        for _, st in ipairs(byName[name] or {}) do
+            if st.from <= t and t <= st.to then return st end
+        end
+    end
+    local dead, long, seen = {}, {}, {}
+    local function mark(st)
+        if not seen[st] then seen[st] = true; dead[#dead + 1] = st end
+    end
+    for _, st in ipairs(stands) do
+        if st.duration >= min then
+            long[#long + 1] = st
+            if st.still then mark(st) end
+            local tm, chain, cur = (st.from + st.to) / 2, { st }, st
+            for _ = 1, #stands do
+                local nxt = cur.waitsForName and standAt(cur.waitsForName, tm)
+                if nxt == nil then break end
+                if nxt == st then
+                    local from, to = -math.huge, math.huge
+                    for _, c in ipairs(chain) do from, to = math.max(from, c.from), math.min(to, c.to) end
+                    if to - from >= min then
+                        for _, c in ipairs(chain) do c.circle = true; mark(c) end
+                    end
+                    break
+                end
+                chain[#chain + 1] = nxt
+                cur = nxt
+            end
+        end
+    end
+    return dead, long
 end
 
 --- a sample as the page needs it for a big run: rounded, without the swept-path parts

@@ -507,7 +507,8 @@ local function atMarker(v, t)
     end
 end
 
---- the lock-ups of a run: every stand of 120 s or more on its way (Lab.MANY.deadlockTime), unless at its end the
+--- the lock-ups of a run: every deadlock (Lab.findDeadlocks: a circle of waits lasting deadlockTime s, or standing
+--- deadlockTime s until the end), unless at its end the
 --- vehicle only queued for its own marker (the ones before it in the queue drive to the same marker, the first of
 --- them stands at it: waiting there 10-30 s each is no lock-up) -> a list of lines
 local function lockUps(r)
@@ -544,7 +545,9 @@ local function fiftyRun()
     return fifty
 end
 
---- no lock-up: no one stands 2 minutes on its way, except in the queue at its own marker. Until 2026-12-10 the
+--- no lock-up: no lasting circle of waits and no one standing on its way until the end, except in the queue at its
+--- own marker. Long waits are no fault (the user, 2026-12-12: 50 vehicles to one farm is no realistic load; the waits
+--- are information in tests/bench_real_network.lua). Until 2026-12-10 the
 --- corridor round the map's crossing at (773..777, -1260) and the road z -1263 (silo area, Feld 6, Sell-Everything)
 --- locked up within 1-3 minutes: junction areas there are closer together than a rig and rule A's gap
 --- (features/tours.feature: "No one enters a junction without a place to stop beyond it")

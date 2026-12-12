@@ -238,3 +238,41 @@ function TestLabMany:testTheCommandLineRunsSeveralVehicles()
     lu.assertNotNil(r.metrics.minGapMargin)
     lu.assertNotNil(r.metrics.breaches)
 end
+
+---------------------------------------------------------------------------------------------------------------------
+-- deadlocks (the user, 2026-12-12: long waits at a crossing everyone wants through are no fault of the driving; a
+-- limit like "no one waits 2 minutes" was made up, not one of the user's rules). A deadlock is a circle of waits,
+-- or a vehicle that stands on its way until the end; long stands are only reported.
+
+TestLabDeadlocks = {}
+
+local function stand(vehicle, from, to, waitsFor, still)
+    return { vehicle = vehicle, from = from, to = to, waitsForName = waitsFor, still = still or false }
+end
+
+function TestLabDeadlocks:testALongWaitForSomeoneWhoDrivesOnIsNoDeadlock()
+    local d, long = Lab.findDeadlocks({ stand("A", 100, 300, "B"), stand("B", 120, 140, "C") }, 1200)
+    lu.assertEquals(#d, 0)
+    lu.assertEquals(#long, 1, "reported as a long stand")
+end
+
+function TestLabDeadlocks:testACircleOfWaitsIsADeadlock()
+    local d = Lab.findDeadlocks({ stand("A", 100, 400, "B"), stand("B", 110, 420, "C"), stand("C", 105, 410, "A") }, 1200)
+    lu.assertEquals(#d, 3, "all three of the circle")
+end
+
+function TestLabDeadlocks:testStandingUntilTheEndIsADeadlock()
+    local d = Lab.findDeadlocks({ stand("A", 900, 1200, "B", true) }, 1200)
+    lu.assertEquals(#d, 1)
+end
+
+function TestLabDeadlocks:testAShortStandAtTheEndIsNot()
+    local d = Lab.findDeadlocks({ stand("A", 1150, 1200, "B", true) }, 1200)
+    lu.assertEquals(#d, 0, "it has only just stopped")
+end
+
+function TestLabDeadlocks:testACircleThatResolvesSoonIsNoDeadlock()
+    -- the silo corridor 2026-12-12: G 15 and G 17 waited for each other 68 s, then it resolved (G 15 stood 122 s)
+    local d = Lab.findDeadlocks({ stand("G 15", 147, 270, "G 17"), stand("G 17", 186, 255, "G 15") }, 400)
+    lu.assertEquals(#d, 0)
+end

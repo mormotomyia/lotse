@@ -129,13 +129,20 @@ Bench.add {
     warmup = 0,
     runs = 1,
     run = function()
-        local M = Lab.runMany(scenario("l4-1-echtes-netz-50"), { timing = true }).metrics.modTime
+        local r = Lab.runMany(scenario("l4-1-echtes-netz-50"), { timing = true })
+        local M = r.metrics.modTime
+        local longest = 0
+        for _, st in ipairs(r.longStands or {}) do longest = math.max(longest, st.duration) end
         return { perFrame = M.perFrame, planningWorst = M.planningWorst, worst = M.worst, worstLater = M.worstLater,
-                 over2 = M.over2ms, over5 = M.over5ms }
+                 over2 = M.over2ms, over5 = M.over5ms, longStands = #(r.longStands or {}), longest = longest }
     end,
     budgets = {
         { what = "the mod's time per frame", unit = "ms", value = function(s) return s.perFrame end, max = 2 },
         { what = "the worst frame's planning", unit = "ms", value = function(s) return s.planningWorst end, max = 5 },
+        -- waiting, information only (the user 2026-12-12: 50 vehicles to one farm is no realistic load; a deadlock is
+        -- tested in TestRealScenarios)
+        { what = "stands of 120 s or more", value = function(s) return s.longStands end },
+        { what = "the longest stand", unit = "s", value = function(s) return s.longest end },
         { what = "the worst frame (the first: LuaJIT compiles)", unit = "ms", value = function(s) return s.worst end },
         { what = "the worst frame after the first", unit = "ms", value = function(s) return s.worstLater end },
         { what = "frames over 2 ms", value = function(s) return s.over2 end },
