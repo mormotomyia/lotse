@@ -208,3 +208,20 @@ function TestVehicles:testTheTrailerHasANarrowDrawbarAndItsBodyBehind()
     local along = (cx - b.x) * fx + (cz - b.z) * fz
     lu.assertTrue(along > b.front, "ahead of the body's front")
 end
+
+--- a planner tries thousands of states with one vehicle: put somewhere (place) it is as a new one there
+function TestVehicles:testPutSomewhereElseItIsAsANewOneThere()
+    local pose = { x = 4, z = -7, yaw = 0.4, articulation = -0.3, axleAngle = 0.1, speed = 0.5 }
+    for _, make in ipairs({
+        function(p) return Vehicles.rig(p, { tractor = "axion960", trailer = "cargos760" }) end,
+        function(p) return Vehicles.chopper(p) end,
+    }) do
+        local used, new = make({ x = 0, z = 0, yaw = 0 }), make(pose)
+        drive(used, { curvature = 1, speed = 3 }, 20)
+        used:place(pose)
+        lu.assertEquals(used, new)
+        drive(used, { curvature = 0.1, speed = -1 }, 2)
+        drive(new, { curvature = 0.1, speed = -1 }, 2)
+        lu.assertEquals(used, new)
+    end
+end

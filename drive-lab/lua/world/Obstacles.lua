@@ -8,13 +8,20 @@ Free polygons the user draws (convex or not). tests/test_obstacles.lua describes
                         (up to `reach` m out; farther counts as `reach`)
   clearance(boxes)      the smallest distance of an outline (boxes { x, z, yaw, front, rear, width }) to the obstacles,
                         sampled on and in the boxes every `sampleStep` m
-  outlineClear(boxes, gap)  clearance >= gap
+  outlineClear(boxes, gap, tick)  clearance >= gap, without working the clearance out: it stops at the first sample
+                        too near and leaves out those that cannot be too near, as one beside them is far from
+                        everything. tick(0), optional: called after each piece of a box (a planner in time slices)
+The grid's points are worked out when they are first asked for (a field's obstacles have 270000 of them, a plan on it
+asks for a few): nothing to wait for when the obstacles are made. worked: how many so far (a planner in time slices
+counts them as work).
 ]]
 
 local Obstacles = {}
 Obstacles.__index = Obstacles
 
 Obstacles.DEFAULTS = { cell = 0.25, reach = 6, sampleStep = 0.5 }
+
+local floor, ceil, min, max, sin, cos, sqrt = math.floor, math.ceil, math.min, math.max, math.sin, math.cos, math.sqrt
 
 local function segDist2(px, pz, a, b)
     local dx, dz = b.x - a.x, b.z - a.z
@@ -37,19 +44,23 @@ local function inside(px, pz, poly)
     return c
 end
 
---- the exact signed distance (slow; used to fill the grid)
+--- the exact signed distance (slow; the grid's points have it)
 function Obstacles.exactDistance(polygons, x, z)
     local best = math.huge
     local isIn = false
     for _, poly in ipairs(polygons) do
         if #poly >= 3 then
             if inside(x, z, poly) then isIn = true end
+            local a = poly[#poly]
             for i = 1, #poly do
-                best = math.min(best, segDist2(x, z, poly[i], poly[i % #poly + 1]))
+                local b = poly[i]
+                local d2 = segDist2(x, z, a, b)
+                if d2 < best then best = d2 end
+                a = b
             end
         end
     end
-    local d = math.sqrt(best)
+    local d = sqrt(best)
     return isIn and -d or d
 end
 
@@ -75,10 +86,9 @@ function Obstacles.new(polygons, params)
     self.x0, self.z0 = minX - r, minZ - r
     self.nx = math.ceil((maxX - minX + 2 * r) / c) + 1
     self.nz = math.ceil((maxZ - minZ + 2 * r) / c) + 1
-    -- per polygon only the cells within reach of its box (the rest stays `reach`)
-    local grid = {}
-    for i = 0, self.nx * self.nz - 1 do grid[i] = r end
-    for _, poly in ipairs(self.polygons) do
+    -- per polygon the cells within reach of its box (the rest stays `reach`)
+    local near = {}
+    for n, poly in ipairs(self.polygons) do
         local pminX, pminZ, pmaxX, pmaxZ = math.huge, math.huge, -math.huge, -math.huge
         for _, p in ipairs(poly) do
             pminX, pmaxX = math.min(pminX, p.x), math.max(pmaxX, p.x)
@@ -86,34 +96,54 @@ function Obstacles.new(polygons, params)
         end
         local i0, i1 = math.floor((pminX - r - self.x0) / c), math.ceil((pmaxX + r - self.x0) / c)
         local j0, j1 = math.floor((pminZ - r - self.z0) / c), math.ceil((pmaxZ + r - self.z0) / c)
-        for i = math.max(0, i0), math.min(self.nx - 1, i1) do
-            local x = self.x0 + i * c
-            for j = math.max(0, j0), math.min(self.nz - 1, j1) do
-                local z = self.z0 + j * c
-                local d = Obstacles.exactDistance({ poly }, x, z)
-                local k = i * self.nz + j
-                if d < grid[k] then grid[k] = d end
-            end
+        near[n] = { only = { poly }, i0 = i0, i1 = i1, j0 = j0, j1 = j1 }
+    end
+    self.near = near
+    self.grid = {}              -- [i][j]: the distance at (x0 + i * cell, z0 + j * cell); nil: not worked out yet
+    self.worked = 0
+    return self
+end
+
+--- the distance at the grid's point i, j, worked out once
+function Obstacles:gridPoint(i, j)
+    local column = self.grid[i]
+    if column == nil then
+        column = {}
+        self.grid[i] = column
+    end
+    local best = column[j]
+    if best then return best end
+    best = self.reach
+    local x, z = self.x0 + i * self.cell, self.z0 + j * self.cell
+    for _, n in ipairs(self.near) do
+        if i >= n.i0 and i <= n.i1 and j >= n.j0 and j <= n.j1 then
+            local d = Obstacles.exactDistance(n.only, x, z)
+            if d < best then best = d end
         end
     end
-    self.grid = grid
-    return self
+    column[j] = best
+    self.worked = self.worked + 1
+    return best
 end
 
 --- m to the nearest obstacle (negative inside), bilinear from the grid; `reach` far away
 function Obstacles:distance(x, z)
-    if self.grid == nil then
+    local grid = self.grid
+    if grid == nil then
         return self.reach
     end
     local fx, fz = (x - self.x0) / self.cell, (z - self.z0) / self.cell
-    local i, j = math.floor(fx), math.floor(fz)
+    local i, j = floor(fx), floor(fz)
     if i < 0 or j < 0 or i >= self.nx - 1 or j >= self.nz - 1 then
         return self.reach
     end
     local u, v = fx - i, fz - j
-    local g, nz = self.grid, self.nz
-    local a, b = g[i * nz + j], g[(i + 1) * nz + j]
-    local c, d = g[i * nz + j + 1], g[(i + 1) * nz + j + 1]
+    local g0, g1 = grid[i], grid[i + 1]
+    local a = g0 and g0[j] or self:gridPoint(i, j)
+    if u == 0 and v == 0 then return a end      -- (on a point of the grid: no need for the others)
+    local b = g1 and g1[j] or self:gridPoint(i + 1, j)
+    local c = g0 and g0[j + 1] or self:gridPoint(i, j + 1)
+    local d = g1 and g1[j + 1] or self:gridPoint(i + 1, j + 1)
     return (a * (1 - u) + b * u) * (1 - v) + (c * (1 - u) + d * u) * v
 end
 
@@ -142,8 +172,49 @@ function Obstacles:clearance(boxes)
     return best
 end
 
-function Obstacles:outlineClear(boxes, gap)
-    return self:clearance(boxes) >= (gap or 0)
+--- clearance(boxes) >= gap, from the same samples. The distance changes at most 1 m per m, and between the grid's
+--- points it is off by cell / sqrt(2) at most (the mean distance to the four points round it, weighted as they are):
+--- D at one place is at least D - r - sqrt(2) cell everywhere within r of it. So a box is looked at in pieces about as
+--- long as it is wide, a piece is left out if its middle is far enough from everything, and along a row of samples
+--- each one says how many of the next ones can be left out.
+function Obstacles:outlineClear(boxes, gap, tick)
+    gap = gap or 0
+    if self.grid == nil then
+        return self.reach >= gap
+    end
+    local step = self.sampleStep
+    local enough = gap + sqrt(2) * self.cell + 1e-6
+    for _, b in ipairs(boxes) do
+        local fx, fz = sin(b.yaw), cos(b.yaw)
+        local lx, lz = fz, -fx
+        local width, rear, length = b.width, b.rear, b.front + b.rear
+        local hw = width / 2
+        local nl = max(1, ceil(length / step))
+        local nw = max(1, ceil(width / step))
+        local piece = max(1, floor(width / step))       -- (rows of samples in a piece, less one)
+        local apart = width / nw
+        local a0 = 0
+        while a0 <= nl do
+            local a1 = min(nl, a0 + piece)
+            local middle = -rear + length * (a0 + a1) / 2 / nl
+            local half = length * (a1 - a0) / 2 / nl
+            if self:distance(b.x + fx * middle, b.z + fz * middle) < sqrt(half * half + hw * hw) + enough then
+                for a = a0, a1 do
+                    local along = -rear + length * a / nl
+                    local x, z, w = b.x + fx * along, b.z + fz * along, 0
+                    while w <= nw do
+                        local across = -hw + width * w / nw
+                        local d = self:distance(x + lx * across, z + lz * across)
+                        if d < gap then return false end
+                        w = w + 1 + max(0, floor((d - enough) / apart))
+                    end
+                end
+            end
+            if tick then tick(0) end
+            a0 = a1 + 1
+        end
+    end
+    return true
 end
 
 return Obstacles

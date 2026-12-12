@@ -42,3 +42,23 @@ function TestObstacles:testWithoutObstaclesEverythingIsFree()
     local o = Obstacles.new({})
     lu.assertTrue(o:outlineClear({ { x = 0, z = 0, yaw = 0, front = 4, rear = 2, width = 3 } }, 1))
 end
+
+--- the quick test (outlineClear leaves out what is far from everything) says what the distance itself says
+function TestObstacles:testTheQuickTestSaysWhatTheDistanceSays()
+    local o = Obstacles.new({ SQUARE, L, { { x = -30, z = -8 }, { x = -5, z = -14 }, { x = -28, z = -20 } } })
+    local seed = 7
+    local function random(lo, hi)
+        seed = (seed * 16807) % 2147483647
+        return lo + (hi - lo) * seed / 2147483647
+    end
+    local clear, all = 0, 4000
+    for _ = 1, all do
+        local box = { x = random(-45, 45), z = random(-35, 25), yaw = random(-4, 4), front = random(0, 6),
+                      rear = random(0, 7), width = random(0.4, 10) }
+        local gap = random(0, 2)
+        local quick = o:outlineClear({ box }, gap)
+        lu.assertEquals(quick, o:clearance({ box }) >= gap)
+        if quick then clear = clear + 1 end
+    end
+    lu.assertTrue(clear > all / 5 and clear < all * 4 / 5, clear .. " of " .. all .. " clear")
+end
