@@ -198,3 +198,15 @@ function TestBeside:testTheLabSeesCropLostWithoutTheTeamsSpeeds()
     lu.assertTrue(r.vehicles[2].metrics.beside.lost > 10)
     lu.assertStrContains(table.concat(r.failures, "; "), "out of the pipe's reach")
 end
+
+--- an unloader that joins in the middle of a long row: its place is right from the first moment
+function TestBeside:testItJoinsInTheMiddleOfARow()
+    local Beside, Course, Vehicles = require("team.Beside"), require("drive.Course"), require("sim.Vehicles")
+    local chopper = Vehicles.chopper({ x = 0, z = 140, yaw = 0 }, {})
+    local rig = Vehicles.rig({ x = 7, z = 139, yaw = 0 }, { tractor = "fendt1050", trailer = "cargos750" })
+    local course = Course.new({ { points = { { x = 0, z = -20 }, { x = 0, z = 280 } } } })
+    local way = Beside.way(course, chopper, rig, { side = "left" })
+    local _, _, behind = Beside.new(chopper, rig, course, way):update(0)
+    local place = Beside.station(way, chopper, rig, 160, 0) - 30 - 20       -- (30 m of lead-in, the row from -20 on)
+    lu.assertAlmostEquals(behind, place - 139, 0.1)
+end

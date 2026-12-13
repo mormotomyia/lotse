@@ -142,8 +142,8 @@ end
 --- ahead of it), reached
 function Beside:update(fill)
     local D, chopper, rig = self.D, self.chopper, self.rig
-    local qc = Course.project(self.chopperSec, chopper.x, chopper.z, self.hintC or 1, self.hintC and D.window or nil)
-    local qr = Course.project(self.rigSec, rig.x, rig.z, self.hintR or 1, self.hintR and D.window or nil)
+    local qc = Course.project(self.chopperSec, chopper.x, chopper.z, self.hintC, D.window)
+    local qr = Course.project(self.rigSec, rig.x, rig.z, self.hintR, D.window)
     self.hintC, self.hintR = qc.index, qr.index
     local place, ratio
     place, ratio, self.stationOpts.hint = Beside.station(self.way, chopper, rig, qc.s, fill, self.stationOpts)
