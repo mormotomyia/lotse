@@ -132,6 +132,18 @@ function TestEnds:testTheFullOneInTheStripGoesOutBeforeTheNextCrew()
     lu.assertEquals(ends:room(crews[2], 7), math.huge)
 end
 
+function TestEnds:testInAWideStripTheFullOneWaitsForTheTurningCrews()
+    -- (field 54 of tools/sweep_several.lua: it drove in between the next crew's chopper and its wagon)
+    local crews = { crew(1, 1, 40), crew(2, 1, 41) }
+    for _, c in ipairs(crews) do for _, r in ipairs(c.rows.rows) do r.pass.strip = 45 end end
+    local ends = Ends.new(FIELD, crews)
+    ends:update(0.1)
+    for n, c in ipairs(crews) do c.row, c.turning, c.chopper = 2, true, { x = n == 1 and -20 or -90, z = 615 } end
+    crews[2].others_, crews[2].boxes[7], crews[2].room = { 7 }, { x = -58, z = 570, tx = -58, tz = 562 }, 10
+    ends:update(0.1)
+    lu.assertEquals(ends:room(crews[2], 7), 10)
+end
+
 function TestEnds:testNotIntoAStripAgainstTheCrewInIt()
     -- the first crew comes down the strip towards the near end; an empty one wants up it for the second crew
     local crews = { crew(1, 2, 300), crew(2, 1, 500) }
@@ -277,4 +289,10 @@ function TestEnds:testItWaitsStraightOnItsLane()
     lu.assertEquals(Ends.straightRoom(points, 23, 44, 2), 2)
     lu.assertEquals(Ends.straightRoom(points, 1, 0, 66), 66)
     lu.assertEquals(Ends.straightRoom(points, 1, 0, math.huge), math.huge)
+    -- waiting for a crew to come by it may stand further back, but along the side, not squarely across the lanes
+    local across = {}
+    for i = 0, 40 do across[i + 1] = { x = i < 20 and 0 or 2 * (i - 20), z = i < 20 and -2 * i or -40, yaw = i < 20 and math.pi or math.pi / 2, s = 2 * i } end
+    lu.assertEquals(Ends.straightRoom(across, 1, 0, 65), 65)
+    local aside = Ends.straightRoom(across, 1, 0, 65, 60, 0)
+    lu.assertTrue(aside <= 40 and aside >= 36, aside)
 end

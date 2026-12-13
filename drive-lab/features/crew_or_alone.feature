@@ -27,6 +27,7 @@ Feature: An unloader belongs to a crew, or it is on its way alone (lesson 5: dri
     Then it waits beside the lane further on in the next row, where it need not pass the place the crew turns at
     Or it sets off for where the one at the pipe will be full, before that is full
     And it never only sets off when the chopper stands already, if it was empty half a minute before
+    And if it is there before the crew it waits along the side on its lane, not across the others' way
 
   Scenario: Too late for this row  [TestCrewOrAlone.testNobodyFollowsRoundTheCorner]
     Given it has not come up before the crew turns

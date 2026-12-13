@@ -22,7 +22,7 @@ Ends.new(field (Rows.block, headland, strip), crews (by bed, from +x on)); a cre
 ends:update(dt) once a frame; then
 ends:holds(crew) -> does its chopper have to stop before the end of its row
 ends:room(crew, k or "chopper") -> m it may drive on (math.huge: no limit)
-Ends.straightRoom(points, k, s, room) -> m it drives on to stand straight on its lane there
+Ends.straightRoom(points, k, s, room, earlier, yaw) -> m it drives on to stand straight on its lane there
 ends:stops(crew, k or "chopper") -> is it to stop somewhere before it goes on: nobody has to give way to it
 ]]
 local Rows = require("team.Rows")
@@ -92,14 +92,19 @@ end
 --- one that has to stop in `room` m, at s on the points { x, z, yaw, s } of its way (from the k-th on): would it stand in a
 --- bend there (changing lanes, half in the others' one), it stops before that, straight on its lane -> m
 --- (only a little earlier: round the corner of the field, or in the bend already, it stops where it has to)
-function Ends.straightRoom(points, k, s, room)
+--- earlier: so much earlier at most (nil: D.earlier); yaw: along that direction, not across it (nil: along any side)
+function Ends.straightRoom(points, k, s, room, earlier, yaw)
     if room == huge then return room end
+    earlier = earlier or Ends.DEFAULTS.earlier
+    local function isSlanted(p)
+        return abs(math.sin(2 * p.yaw)) > 0.05 or yaw ~= nil and abs(math.sin(p.yaw - yaw)) > 0.05
+    end
     local last = k
     while points[last + 1] and points[last + 1].s <= s + room do last = last + 1 end
     if not points[last + 1] then return room end
     local m = last
-    while m > k and abs(math.sin(2 * points[m].yaw)) > 0.05 and s + room - points[m].s < Ends.DEFAULTS.earlier do m = m - 1 end
-    if m == last or abs(math.sin(2 * points[m].yaw)) > 0.05 then return room end
+    while m > k and isSlanted(points[m]) and s + room - points[m].s < earlier do m = m - 1 end
+    if m == last or isSlanted(points[m]) then return room end
     return math.max(0, points[m].s - s)
 end
 
@@ -157,11 +162,13 @@ function Ends:ready(crew, E)
     return crew.rows.rows[i + 1] == nil or self:strip(crew, i + 1, E, true)
 end
 
---- is it in the strip a crew that has been let in here wants to go into: then it has to come out first
+--- is it in the strip a crew that has been let in here wants to go into: then it has to come out first (a strip wide enough
+--- for both: no hurry, Ends:strip does not wait for it either)
 function Ends:isWaitedFor(box, E)
     for crew, g in pairs(E.crews) do
         local b, x = self:border(crew, g.row + 1)
-        if b and crew.rows.rows[g.row + 1] and E.zones[b] ~= crew and abs(box.x - x) < 2 * crew.rows.rows[g.row].pass.width
+        local row = crew.rows.rows[g.row + 1]
+        if b and row and row.pass.strip < self.D.wide and E.zones[b] ~= crew and abs(box.x - x) < 2 * crew.rows.rows[g.row].pass.width
                 and box.z > self.z0 and box.z < self.z1 then return true end
     end
     return false

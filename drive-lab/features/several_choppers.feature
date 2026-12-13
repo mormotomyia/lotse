@@ -57,6 +57,11 @@ Feature: Several choppers on one field, a bed each (lesson 5: driving together)
     Given all crews come to the end of the field at about the same time
     Then each turns as soon as the one whose strip it goes into has left it, without waiting for the others' whole turn
 
+  Scenario: A wide strip has room for both  [TestEnds.testInAWideStripTheFullOneWaitsForTheTurningCrews]
+    Given the strip between two beds is wide enough for a crew and the others
+    When a full one in it comes to the end of the field where crews turn
+    Then it waits before that end until they are through, as nobody needs it out of the strip first
+
   Scenario: The chopper that has done its bed is in nobody's way  [TestSeveralChoppers.testDoneItIsInNobodysWay]
     When a chopper has cut the last of its bed
     Then it reverses into its own bed and stays there, and its unloaders drive to the yard

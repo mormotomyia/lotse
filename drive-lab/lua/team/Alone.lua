@@ -30,6 +30,7 @@ Alone.isWaiting(crew, i): does the one called stand where it waits for them besi
 ]]
 local Beside = require("team.Beside")
 local Round = require("team.Round")
+local Ends = require("team.Ends")
 
 local Alone = {}
 Alone.DEFAULTS = {
@@ -43,6 +44,7 @@ Alone.DEFAULTS = {
     behindFrom = 20,                -- m into the row it comes onto the lane behind them
     upTo = 12,                      -- m behind its place behind the one at the pipe: it has come up
     clearBehind = 15,               -- m more than rule A's gap it comes onto the lane behind the one at the pipe, several crews
+    holdsBack = 60,                 -- m it waits there further back than it has to, to stand along the side on its lane
     straightens = 10,               -- m straight on if its way has ended in a bend, until its wagon stands straight behind it
     beyond = 2,                     -- m its way goes on past its place at the pipe, at least
     again = 5, tries = 4,           -- s until it looks again; so often, then home
@@ -317,7 +319,13 @@ function Alone.speed(crew, i, along)
     end
     if c.holds and (c.row > i or crew.turning) and rows[c.row].enters[k] then
         -- (there before them: it stays well away from the lane until they come by)
-        most = min(most, upTo(rows[c.row].enters[k] - crew:alongRow(k, c.row) - c.holds))
+        -- (along the side on its lane, not across the others' way)
+        local room, d = rows[c.row].enters[k] - crew:alongRow(k, c.row) - c.holds, crew.rigDrivers[k]
+        local sec = crew.ways[k].course.sections[d:sectionIndex()]
+        if sec and d.projected and d.s then
+            room = Ends.straightRoom(sec.points, d.hint or 1, d.s, room, Alone.DEFAULTS.holdsBack, rows[c.row].pass.yaw)
+        end
+        most = min(most, upTo(room - 2))
     end
     if c.row == i and not crew.turning and rows[i].enters[k] then
         local last = crew.second or crew.lead
