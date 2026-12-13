@@ -146,6 +146,36 @@ for name, f in pairs(FIELDS) do
     print("wrote " .. name)
 end
 
+--- several choppers, a bed each, the unloaders one pool (features/several_choppers.feature)
+local SEVERAL = {
+    ["l5-10-zwei-haecksler"] = { choppers = 2, unloaders = 5, across = 120, length = 200, text = "Zwei Häcksler, jeder in seinem "
+            .. "Beet, 120 x 200 m, fünf Abfahrer in einem Pool. Beim ersten Schnitt zwischen den Beeten fahren die Abfahrer "
+            .. "hinter dem Häcksler. Ein leerer fährt zu dem Häcksler, dessen Wagen als Nächstes voll ist." },
+    ["l5-11-drei-haecksler"] = { choppers = 3, unloaders = 9, across = 200, length = 600, text = "Drei Häcksler auf 600 x 200 m, "
+            .. "neun Abfahrer in einem Pool. Ist ein Wagen mitten in der Gasse zwischen zwei Beeten voll, hält der Häcksler kurz, "
+            .. "der leere fährt am vollen vorbei, der volle fährt hinterher bis ans Ende und dort vom Feld." },
+}
+for name, f in pairs(SEVERAL) do
+    local vehicles = {}
+    for c = 1, f.choppers do
+        vehicles[c] = { name = "H" .. c, vehicle = "chopper", headerWidth = 7.5, speed = r4(10 * KMH), bed = c, sections = {} }
+    end
+    for i = 1, f.unloaders do
+        vehicles[#vehicles + 1] = { name = string.char(64 + i), vehicle = "rig", tractor = "fendt1050", trailer = "cargos750",
+                                    beside = { of = "H" .. ((i - 1) % f.choppers + 1) }, sections = {} }
+    end
+    local file = assert(io.open(LAB .. "/challenges/" .. name .. ".json", "wb"))
+    file:write(Json.encode({
+        field = { beds = f.choppers, across = f.across, length = f.length, width = 7.5, headland = 22.5, strip = 4,
+                  litresPerSquareMetre = 10, unload = 30, gate = { x = 3.75 - f.across / 2, z = -26.5, yaw = r4(math.pi) } },
+        vehicles = vehicles, maxTime = 6000, obstacles = {}, gap = 1,
+        description = f.text .. " Geprüft: aller Mais landet im Wagen, niemand fährt durch stehenden Mais, niemand berührt "
+                .. "einen anderen, Abstand nach Regel A (nur beim Laden hinter dem Häcksler sind es 3,5 m), niemand verlässt "
+                .. "den Grasstreifen." }), "\n")
+    file:close()
+    print("wrote " .. name)
+end
+
 for name, c in pairs(CHALLENGES) do
     local h, a = c[1](c.maxTime)
     local f = assert(io.open(LAB .. "/challenges/" .. name .. ".json", "wb"))

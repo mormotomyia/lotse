@@ -5,6 +5,9 @@ License: GNU General Public License v3.0 or later, see LICENSE.
 
 One HTML file with the page and the finished runs of some challenges, to watch without the local server (the user
 opens it as it is). The page's requests are answered from the file; only these challenges can be played.
+A run longer than LONG s keeps a sample every STEP s (the page works out what lies between two), and all samples are
+packed (a list per value instead of one per sample, what stays the same counted): 4 choppers with 16 unloaders for 50
+minutes are 57 MB as they come.
 
   cd drive-lab && luajit tools/make_viewer.lua <out.html> <prefix of the challenges' names> [more prefixes]
 ]]
@@ -38,6 +41,56 @@ end
 table.sort(names)
 assert(#names > 0, "no challenges " .. prefix)
 
+local LONG, STEP = 1200, 1
+
+--- every STEP s of them, and the last one
+local function thin(samples)
+    local out, due = {}, samples[1] and samples[1].t
+    for i, s in ipairs(samples) do
+        if s.t >= due - 1e-6 or i == #samples then
+            out[#out + 1] = s
+            due = due + STEP
+        end
+    end
+    return out
+end
+
+--- samples -> { n, lists = { [key] = values } } (a pipe's: "pipe.<key>"); "" where a sample has none; a list with long
+--- stretches of the same value: { runs = { value, how many, value, how many, ... } }
+local function pack(samples)
+    local n, lists = #samples, {}
+    local function put(key, i, v)
+        local l = lists[key]
+        if not l then
+            l = {}
+            for k = 1, n do l[k] = "" end
+            lists[key] = l
+        end
+        l[i] = v
+    end
+    for i, s in ipairs(samples) do
+        for k, v in pairs(s) do
+            if k == "pipe" then
+                for pk, pv in pairs(v) do put("pipe." .. pk, i, pv) end
+            else
+                put(k, i, v)
+            end
+        end
+    end
+    for key, l in pairs(lists) do
+        local runs = {}
+        for i = 1, n do
+            if i > 1 and l[i] == l[i - 1] then
+                runs[#runs] = runs[#runs] + 1
+            else
+                runs[#runs + 1], runs[#runs + 2] = l[i], 1
+            end
+        end
+        if #runs < n then lists[key] = { runs = runs } end
+    end
+    return { n = n, lists = lists }
+end
+
 local challenges, runs = {}, {}
 for _, name in ipairs(names) do
     local c = Json.decode(read(LAB .. "/challenges/" .. name .. ".json"))
@@ -48,18 +101,34 @@ for _, name in ipairs(names) do
             for i, p in ipairs(sec.points) do pts[i] = { x = p.x, z = p.z } end
             sec.points = pts
         end
+        v.samples = pack(r.time > LONG and thin(v.samples) or v.samples)
     end
     challenges[name], runs[name] = c, r
 end
 local shim = "<script>\n(() => {\nconst names = " .. Json.encode(names) .. ", challenges = " .. Json.encode(challenges)
         .. ", runs = " .. Json.encode(runs) .. ";\n" .. [[
 let now = names[0];
+// (the samples as the page knows them again; see pack above)
+const unpack = p => {
+  const out = Array.from({ length: p.n }, () => ({}));
+  const put = (key, i, v) => {
+    if (v === '') return;
+    if (!key.startsWith('pipe.')) { out[i][key] = v; return; }
+    (out[i].pipe = out[i].pipe || {})[key.slice(5)] = v;
+  };
+  for (const [key, l] of Object.entries(p.lists)) {
+    if (!l.runs) { l.forEach((v, i) => put(key, i, v)); continue; }
+    for (let k = 0, i = 0; k < l.runs.length; k += 2) for (let m = 0; m < l.runs[k + 1]; m++) put(key, i++, l.runs[k]);
+  }
+  return out;
+};
+const unpacked = r => ({ ...r, vehicles: r.vehicles.map(v => ({ ...v, samples: unpack(v.samples) })) });
 const json = v => ({ ok: true, json: async () => JSON.parse(JSON.stringify(v)), text: async () => JSON.stringify(v) });
 window.fetch = async url => {
   const m = String(url).match(/^\/challenges\/(.+)$/);
   if (m) { now = decodeURIComponent(m[1]); return json(challenges[now]); }
   if (url === '/challenges') return json(names);
-  if (url === '/run') return json(runs[now]);
+  if (url === '/run') return { ok: true, json: async () => unpacked(runs[now]) };
   return json([]);
 };
 window.addEventListener('load', () => setTimeout(() => openScenario(names[0]), 300));
