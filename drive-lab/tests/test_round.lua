@@ -576,3 +576,121 @@ function TestRound:testItTurnsRoundOnTheFieldWhereThatIsShorter()
     lu.assertNotNil(points)
     lu.assertTrue(length(points) < 560, length(points))
 end
+
+---------------------------------------------------------------------------------------------------------------------
+-- several crews on one field: the lanes round it are roads, one for each direction (q.with, q.against). Along a side a
+-- way is exactly on one of them, but for short stretches where it joins or leaves it
+
+local WITH, AGAINST = { 10, 12, 14 }, { 3, 4.5 }
+local SHORT = 3 * 1.25 * 11.1       -- m: three of its wide bends' radii
+local HEADINGS = { 0, -math.pi / 2, math.pi, math.pi / 2 }      -- with the chopper: up the left side, over, down, back
+
+--- how a way keeps to the lanes, looked at point by point -> what is wrong with it (nil: nothing)
+---   on a lane: not further than 0.3 m from one of its direction, along the side
+---   in the field's middle: on its line into or out of a lane between two blocks, or straight across to it
+---   all the rest is joining, leaving, a corner, the gate: never longer than it takes, never long at a slant
+local function offTheLanes(q, points)
+    local E = q.edge
+    local function inset(side, p)
+        if side == 1 then return E.x1 - p.x elseif side == 2 then return E.z1 - p.z
+        elseif side == 3 then return p.x - E.x0 else return p.z - E.z0 end
+    end
+    local function middle(p)
+        for side = 1, 4 do if inset(side, p) < 30 then return false end end
+        return true
+    end
+    local between, slanting, wrong, longest = 0, 0, 0, 0
+    for i = 2, #points do
+        local a, p = points[i - 1], points[i]
+        local dx, dz = p.x - a.x, p.z - a.z
+        local l = math.sqrt(dx * dx + dz * dz)
+        local yaw = math.atan2(dx, dz)
+        local inField = p.x > E.x0 and p.x < E.x1 and p.z > E.z0 and p.z < E.z1
+        local upright = math.abs(math.sin(2 * yaw)) < 0.06
+        local lane = false
+        for side, h in ipairs(HEADINGS) do
+            local along, d = math.cos(yaw - h), inset(side, p)
+            if d < 17 and inField then
+                for _, m in ipairs(along > 0 and q.with or q.against) do
+                    if math.abs(along) > 0.998 and math.abs(d - m) < 0.3 then lane = true end
+                end
+                -- (along the side in the lane of those who come the other way: closer than 4.6 m to them)
+                if along > 0.94 and d < 4.5 + 4.6 or along < -0.94 and d > 10 - 4.6 then
+                    wrong = wrong + l
+                    if wrong > SHORT / 2 then return string.format("%.0f m in the others' lane at %.0f %.0f", wrong, p.x, p.z) end
+                end
+            end
+        end
+        -- (beside a place further in: its own line, along the side but off the lanes)
+        local across = false
+        for _, t in ipairs({ q.from or q.to, q.to or q.from }) do
+            local s = math.abs((p.x - t.x) * math.cos(t.yaw) - (p.z - t.z) * math.sin(t.yaw))
+            for side, h in ipairs(HEADINGS) do
+                if math.cos(t.yaw - h) > 0.9 and inset(side, t) > 30 and s < 0.3 and upright then across = true end
+            end
+        end
+        if lane or not inField or across or upright and middle(p) then
+            between, slanting, wrong = 0, 0, 0
+        else
+            between = between + l
+            longest = math.max(longest, between)
+            if not upright and math.abs(math.sin(2 * yaw)) < 0.6 then slanting = slanting + l end
+            if between > 2 * SHORT then return string.format("%.0f m off the lanes at %.0f %.0f", between, p.x, p.z) end
+            if slanting > SHORT then return string.format("%.0f m at a slant at %.0f %.0f", slanting, p.x, p.z) end
+        end
+    end
+    return nil, longest
+end
+
+--- fields split into beds, one crew each: a lane cut between them, or still shut
+local CREWS = { { 120, 200, 2 }, { 200, 300, 3 }, { 200, 600, 2 }, { 200, 600, 3 } }
+
+--- calls visit(name, how ("off" / "back"), q) for every way a crew asks for
+local function forTheCrews(visit)
+    for _, size in ipairs(CREWS) do
+        local f = inBeds(size[1], size[2], size[3], 15)
+        local L = size[2]
+        -- beside the outermost rows (the chopper's lane, the waiting place), from below up and from above down
+        local places = {}
+        for _, aside in ipairs({ 4.5, 10 }) do
+            places[#places + 1] = { x = aside, yaw = 0, what = "left side " .. aside }
+            places[#places + 1] = { x = -size[1] - aside, yaw = math.pi, what = "right side " .. aside }
+        end
+        for b, x in ipairs(f.lanes) do
+            places[#places + 1] = { x = x - 3, yaw = 0, what = "lane " .. b .. " up", inside = true }
+            places[#places + 1] = { x = x + 3, yaw = math.pi, what = "lane " .. b .. " down", inside = true }
+        end
+        for gate, G in pairs(f.gates) do
+            for _, p in ipairs(places) do
+                local function at(along) return { x = p.x, z = p.yaw == 0 and along or L - along, yaw = p.yaw } end
+                for _, along in ipairs({ 30, L / 2, L - 30, L + 1 }) do
+                    local q = standingIn(f, { gate = G, from = at(along), with = WITH, against = AGAINST, withOnly = p.inside, place = 2 })
+                    visit(string.format("%dx%d in %d, gate %s, off from %s at %.0f", size[1], L, size[3], gate, p.what, along), "off", q)
+                end
+                for _, along in ipairs({ 0, 20, 45, L / 2, L - 60 }) do
+                    local q = standingIn(f, { gate = G, to = at(along), with = WITH, against = AGAINST, place = 3 })
+                    visit(string.format("%dx%d in %d, gate %s, back to %s at %.0f", size[1], L, size[3], gate, p.what, along), "back", q)
+                end
+            end
+        end
+    end
+end
+
+TestRoundLanes = {}
+
+function TestRoundLanes:testEveryWayKeepsToTheLanes()
+    local all, none, wrong = 0, {}, {}
+    forTheCrews(function(name, how, q)
+        local points = Round[how](rigs(), q)
+        all = all + 1
+        if not points then
+            none[#none + 1] = name
+        else
+            local what = offTheLanes(q, points)
+            if what then wrong[#wrong + 1] = name .. ": " .. what end
+        end
+    end)
+    lu.assertEquals(#wrong, 0, string.format("%d of %d ways:\n%s", #wrong, all, table.concat(wrong, "\n", 1, math.min(#wrong, 40))))
+    -- (there is hardly ever none)
+    lu.assertTrue(#none <= all / 100, string.format("%d of %d have no way:\n%s", #none, all, table.concat(none, "\n", 1, math.min(#none, 40))))
+end
