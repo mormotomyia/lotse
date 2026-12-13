@@ -24,3 +24,4 @@ Feature: An unloader belongs to a crew, or it is on its way alone (lesson 5: dri
   Scenario: Nobody at the pipe  [TestCrewOrAlone.testTheNextOneTakesThePipe]
     Given the one at the pipe is full and gone before the next one has come up
     Then the chopper stands, and the next one comes to the pipe and belongs to the crew from then on
+    And that holds close to the end of a row too, where one that is on its way alone stops otherwise

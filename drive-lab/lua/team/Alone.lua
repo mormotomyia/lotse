@@ -13,8 +13,9 @@ Where to, the first that will do:
           at the pipe is full); several crews (team.Ends): of the next row too, once they are in it
   pipe    nobody is at the pipe: right there
 It belongs to the crew from the moment it has come up behind the one at the pipe (or to the pipe, if nobody is there). Its
-way ends before the end of the row it was to join them in. Have they gone on without it, it stops where it stands
-straight and in nobody's way, and looks for another place from there; if there is none for a while it drives home.
+way ends before the end of the row it was to join them in; to a chopper without a wagon it goes as far as the pipe. Have
+they gone on without it, it stops where it stands straight and in nobody's way, and looks for another place from there;
+if there is none for a while it drives home.
 
 Alone.send(crew, k, i, cut) -> true, or "later" (nothing will do now), or nil, why
 Alone.update(crew, i, cut, intoRow, dt): has it come up, does it look for another place
@@ -35,6 +36,7 @@ Alone.DEFAULTS = {
     comesIn = 14,                   -- m behind its place at the pipe it comes onto the lane, if nobody is there
     behindFrom = 20,                -- m into the row it comes onto the lane behind them
     upTo = 12,                      -- m behind its place behind the one at the pipe: it has come up
+    beyond = 2,                     -- m its way goes on past its place at the pipe, at least
     again = 5, tries = 4,           -- s until it looks again; so often, then home
     aligned = math.cos(math.rad(6)),
 }
@@ -197,6 +199,11 @@ function Alone.update(crew, i, cut, intoRow, dt)
         if u.spot and here > c.along + 1 then u.spot = nil end
         if not crew.lead then
             local place = crew.rows:place(k, crew.fills[k], cut - crew.rows.headerFront)
+            -- (the chopper stands close to the end of the row: the way of one alone ends before that)
+            if crew.rows:reachesTo(i, k, place + D.beyond, crew.rigDrivers[k]:isFinished()) then
+                crew:newWay(k)
+                here = crew:alongRow(k, i)
+            end
             if here > place - 6 and crew:onLane(k, r) then crew:joins(k, i, cut); return end
         elseif crew.beside and not crew.second and here >= r.enters[k] then
             local ahead = crew:alongRow(crew.lead, i) - here

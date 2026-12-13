@@ -620,6 +620,22 @@ function Rows:runTo(i, k)
     self:runOut(i, k, self.rows[i].length - self.D.stopsBefore)
 end
 
+--- unloader k is needed at the pipe, at `along` beside row i, but its way ends before that: on to there. arrived: it has
+--- come to the end of its way already -> has the way changed
+function Rows:reachesTo(i, k, along, arrived)
+    local u = self.units[k]
+    if not u.ends or u.ends.row ~= i or u.ends.along >= along then return false end
+    if arrived then
+        -- (what it has driven is the same: a section of its own from there on)
+        newSection(u.list)
+        self:enter(i, k, u.ends.along)
+    else
+        self:backTo(i, k)
+    end
+    self:runOut(i, k, along)
+    return true
+end
+
 --- unloader k takes that way
 function Rows:takeBack(k, w)
     local D, u, row = self.D, self.units[k], self.rows[w.row]
