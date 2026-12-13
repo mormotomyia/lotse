@@ -7,27 +7,43 @@ An unloader's ways off the field and back to its chopper (features/change_wagons
 driver takes them: on a lane round the field on the harvested ground, forwards only, and in one bend out of the gate or
 in through it. Everyone drives on the right: with the chopper (the maize on the right) on an inner lane, against it on
 the outer one; on the road beyond the gate too. Several lanes, wider and tighter bends are tried, the shortest way
-first; a way is taken if the rig, driven along it in thought (drive.Driver), keeps `clear` m to the maize, the edge and
-whatever else is there.
+first; a way is taken if the rig, driven along it in thought, keeps `clear` m to the maize, the edge and whatever else
+is there.
+
+In thought it drives as drive.Driver steers and sim.Vehicles moves, but on the bends themselves rather than their points,
+in longer steps, straight on from check to check (tests/test_round.lua holds it against the two). What keeps it cheap:
+a leg (the bends from one pose to the next) is looked at roughly once for all the ways that have it; a way that begins
+with the same legs as one driven before goes on from where they part; one with the legs another one failed in is not
+driven at all.
+In the game it runs in time slices, as plan.Planner's plans (a frame must not wait for it).
 
 q = { edge = { x0, x1, z0, z1 } (the outer edge of what may be driven on), gate = { x, z, yaw (out of the field: one of
   the four directions), width }, standing = { x0, x1, z0, z1 } (the maize; nil: none is left), around = polygons (more
-  to keep off), place (which place in the yard is its own: 1), others = { { trace, at (s: where on it the other one is
+  to keep off), withOnly = true (only the choppers' way round: the next crew comes from the other side), place (which
+  place in the yard is its own: 1), with, against (the lanes round the field: `DEFAULTS`' else), others = { { trace, at (s: where on it the other one is
   when this one sets off; < 0: so long before it sets off) } } (who else is on a way then: never close to each other) }
-Round.off(rig (a model of it, moved about here), q + { from = { x, z, yaw } (along one side, the maize on its right),
-  ahead = true (it may not turn back) }) -> points { x, z } from `from` to the yard, length, s it takes, trace (where
+Round.off(rig (a model of it; it stays as it is), q + { from = { x, z, yaw } (along one side, the maize on its right),
+  ahead = true (it may not turn back before the end of its lane) }) -> points { x, z } from `from` to the yard, length, s it takes, trace (where
   it is every `checkEvery` s: { x, z, tx, tz }); or nil where there is no such way
-Round.back(rig, q + { to = { x, z, yaw } (along one side, the maize on its right), from = the same (a place on the field
+Round.back(rig, q + { to = { x, z, yaw } (along one side, the maize on its right), onRoad = { x, z, yaw } (it waits on the road
+  before the gate: from there), from = the same (a place on the field
   it sets off from; nil: the yard) }) -> points to `to`, length, s it takes, trace; or nil,
   true: there is one, but the others are in the way
+Round.startOff(rig, q, { clock (s; only for a budget of time) }), Round.startBack(the same) -> job
+  job:step(units, seconds) -> done     works until either is used up (nil: no limit), stops at the next hand-over
+  job.result                           once done: { points, length, seconds, trace }, or { met = true: only the others }
+  job:abandon()                        done, without a result
+  job.units, job.lastUnits             the units it took so far, and in its last step
+  (the request belongs to the job until it is done: do not change it, nor the others' traces, meanwhile)
 Where several rounds are cut the lanes by the edge are far out: it may turn off its own lane straight onto the next
 side's, and off a lane by the edge straight onto the one it goes to.
+A lane inside the field, between two blocks of maize (standing, around), is left at its end and entered at its beginning,
+from there on round the field either way: with the chopper, or against it on the outer lanes, whichever is shorter.
 ]]
-local Course = require("drive.Course")
-local Driver = require("drive.Driver")
 local Dubins = require("plan.Dubins")
 local Obstacles = require("world.Obstacles")
 local Planner = require("plan.Planner")
+local Driver = require("drive.Driver")
 
 local Round = {}
 Round.DEFAULTS = {
@@ -39,16 +55,37 @@ Round.DEFAULTS = {
     straight = { 3, 8, 13 },                -- m beyond the gate from which on it is straight on the road
     turn = { 0, 12, -12 },                  -- m further on along the side where it turns round onto its lane
     along = { 2, 1.4, 0 },                  -- bends' radii along the gate's side until it is on the lane there (0: not at all)
-    clear = 0.3,
+    alongKept = { 2, 1.4 },                 -- ... where others come the other way: never across their lane
+    inside = 30,                            -- m from the edge: from there on a lane is one inside the field ...
+    mouth = { 22, 14 },                     -- ... and m from the edge where it is left or entered, straight to the gate
+    swing = 12,                             -- m from the edge it may come along to a gate close to a corner, to swing out
+    clear = 0.3, rough = 0.25,              -- m to keep; so much less when a way is first looked at roughly
     speed = 25 / 3.6, lateralAcceleration = 1,
-    step = 0.5, checkEvery = 0.3,           -- m between the points; s between the checks
+    step = 0.5, checkEvery = 0.3,           -- m between the points; s between the checks ...
+    strides = 3,                            -- ... and so many steps in between in bends
+    road = 31,                              -- m of road from the gate until the yard opens out
+    straightIn = 18,                        -- m straight into a place in the yard
     bays = 6, pullsOn = 6,                  -- m between the places in the yard; straight on from there before it turns
     apart = 4.6, within = 8,                -- m two on their ways keep from each other (middles), s before and after
     tries = 14,                             -- so many ways are tried to keep clear of the others ...
     drives = 40,                            -- ... and so many driven in thought at all
 }
 
-local sin, cos, pi, min, max, floor = math.sin, math.cos, math.pi, math.min, math.max, math.floor
+local HAND_ON = 25                          -- units after which a search hands on
+Round.MOST_AT_ONCE = 100                    -- units it does at most between two hand-overs
+
+-- what the parts of the work take, in units of about a microsecond with LuaJIT, as plan.Planner's (tests/bench_round.lua)
+local UNITS = {
+    leg = 2,                                -- the shortest bends between two poses
+    way = 1,                                -- a way put together
+    look = 0.5,                             -- a place on a way held against the obstacles
+    stride = 0.7,                           -- a step driven in thought
+    outline = 0.8,                          -- the outline against the obstacles, and the others
+    point = 0.1,                            -- a point of the way that is taken
+}
+
+local sin, cos, tan, atan, atan2, sqrt, abs = math.sin, math.cos, math.tan, math.atan, math.atan2, math.sqrt, math.abs
+local pi, min, max, floor, ceil, huge = math.pi, math.min, math.max, math.floor, math.ceil, math.huge
 -- the sides as one drives round the maize with it on the right: up the left edge (+x), then towards -x, down, towards +x
 local HEADING = { 0, -pi / 2, pi, pi / 2 }
 
@@ -80,19 +117,6 @@ local function walls(E, G)
     return all
 end
 
---- the poses it drives through, the shortest bends between them -> its ways, length
-local function chain(poses, radius)
-    local paths, length = {}, 0
-    for i = 2, #poses do
-        local a, b = poses[i - 1], poses[i]
-        local p = Dubins.solve({ x = a.z, y = a.x, t = a.yaw }, { x = b.z, y = b.x, t = b.yaw }, radius)
-        if not p then return nil end
-        paths[#paths + 1] = p
-        length = length + Dubins.length(p)
-    end
-    return paths, length
-end
-
 --- on the road, `on` m beyond the gate, on the right lane out (or in)
 local function onRoad(G, on, inwards)
     local s, c = sin(G.yaw), cos(G.yaw)
@@ -108,22 +132,76 @@ function Round.yard(gate, place)
     return p
 end
 
---- does the rig, t s after it set off, come close to one of the others then or a little before or after
-local function meets(others, t, here)
+--- adds the poses from the road to its place there: aside first, then straight in between those who stand there
+local function intoYard(poses, gate, place)
+    local p = Round.yard(gate, place)
+    if (place or 1) > 1 then
+        local back = Round.DEFAULTS.straightIn
+        poses[#poses + 1] = onRoad(gate, Round.DEFAULTS.road)
+        poses[#poses + 1] = { x = p.x - sin(gate.yaw) * back, z = p.z - cos(gate.yaw) * back, yaw = p.yaw }
+    end
+    poses[#poses + 1] = p
+    return poses
+end
+
+--- the poses from its place there back in through the gate: straight on first, clear of who stands beside it or comes in there;
+--- in the yard everyone drives round the same way: in behind those who stand there, out in front of them
+local function wayIn(gate, place, radius, straight, at)
+    if at then return { at, onRoad(gate, straight, true) } end
+    local D, p = Round.DEFAULTS, Round.yard(gate, place)
+    local s, c = sin(gate.yaw), cos(gate.yaw)
+    local function at(on, aside, yaw) return { x = gate.x + s * on + c * aside, z = gate.z + c * on - s * aside, yaw = yaw } end
+    local poses = { p, { x = p.x + s * D.pullsOn, z = p.z + c * D.pullsOn, yaw = p.yaw } }
+    local from, to = -D.roadLane - D.bays * ((place or 1) - 1) + radius + 1, D.roadLane - radius - 1
+    local front = D.yard + D.pullsOn
+    if (place or 1) > 1 then
+        poses[#poses + 1] = at(front + radius + 1, from, gate.yaw + pi / 2)
+    end
+    if from < to then
+        poses[#poses + 1] = at(front + radius + 1, to, gate.yaw + pi / 2)
+    end
+    poses[#poses + 1] = onRoad(gate, D.yard - 20, true)
+    poses[#poses + 1] = onRoad(gate, straight, true)
+    return poses
+end
+
+--- the others, each with the most it moves from one place of its trace to the next (m; the wagon too)
+local function prepared(others, tick)
+    local all = {}
+    for i, o in ipairs(others or {}) do
+        local trace, most = o.trace, 0
+        for k = 2, #trace do
+            local a, b = trace[k - 1], trace[k]
+            most = max(most, (a.x - b.x) ^ 2 + (a.z - b.z) ^ 2, (a.tx - b.tx) ^ 2 + (a.tz - b.tz) ^ 2)
+            if k % 64 == 0 then tick(64 * UNITS.point) end
+        end
+        all[i] = { trace = trace, at = o.at, moves = max(0.01, sqrt(most)) }
+    end
+    return all
+end
+
+--- does the rig (x, z; its wagon tx, tz), t s after it set off, come close to one of the others then or a little
+--- before or after
+local function meets(others, t, x, z, tx, tz)
     local D = Round.DEFAULTS
-    local d2 = D.apart * D.apart
-    for _, o in ipairs(others) do
-        local from, to = o.at + t - D.within, o.at + t + D.within
-        local n = #o.trace
+    local apart, every = D.apart, D.checkEvery
+    for i = 1, #others do
+        local o = others[i]
+        local trace, from, to = o.trace, o.at + t - D.within, o.at + t + D.within
+        local n = #trace
         -- (at its end it stays there)
-        for k = max(1, min(n, floor(from / D.checkEvery) + 1)), min(n, floor(to / D.checkEvery) + 1) do
-            local p = o.trace[k]
-            if (p.x - here.x) ^ 2 + (p.z - here.z) ^ 2 < d2 or (p.tx - here.x) ^ 2 + (p.tz - here.z) ^ 2 < d2
-                    or (p.x - here.tx) ^ 2 + (p.z - here.tz) ^ 2 < d2 or (p.tx - here.tx) ^ 2 + (p.tz - here.tz) ^ 2 < d2 then
-                return true
-            end
+        local k, last = max(1, min(n, floor(from / every) + 1)), min(n, floor(to / every) + 1)
+        while k <= last do
+            local p = trace[k]
+            local px, pz, ptx, ptz = p.x, p.z, p.tx, p.tz
+            local d2 = min((px - x) ^ 2 + (pz - z) ^ 2, (ptx - x) ^ 2 + (ptz - z) ^ 2,
+                    (px - tx) ^ 2 + (pz - tz) ^ 2, (ptx - tx) ^ 2 + (ptz - tz) ^ 2)
+            if d2 < apart * apart then return true end
+            -- (far away it takes the other one a while to come close)
+            k = k + max(1, floor((sqrt(d2) - apart) / o.moves))
         end
     end
+    return false
 end
 
 --- the corners of the lane `inset` m from the edge: the one at the end of each side, driving with the chopper
@@ -149,74 +227,572 @@ local function onLane(corner, side, x, z, on, against)
     return { x = c.x + ux * d, z = c.z + uz * d, yaw = against and h + pi or h }
 end
 
+---------------------------------------------------------------------------------------------------------------------
+-- the ways that are tried: poses, the shortest bends (Dubins) between them its legs. Many ways share their poses and
+-- their legs: each is worked out once.
 
---- tries(add(poses, radius)) says which ways there are -> the points of the shortest one that can be driven, its length
-local function shortest(rig, q, tries)
-    local D = Round.DEFAULTS
-    local polygons = walls(q.edge, q.gate)
-    local M = q.standing
-    if M then polygons[#polygons + 1] = polygon(M.x0, M.x1, M.z0, M.z1) end
-    for _, p in ipairs(q.around or {}) do polygons[#polygons + 1] = p end
-    local ground = Obstacles.new(polygons)
-    local tightest = Planner.limits({ tractor = rig.tractor, trailer = rig.trailer }).rigRadius
-    local ways = {}
-    for _, times in ipairs(D.radii) do
-        tries(tightest * times, function(poses)
-            local paths, length = chain(poses, tightest * times)
-            -- (a little longer rather than tighter)
-            if paths then
-                ways[#ways + 1] = { paths = paths, length = length, cost = length + (times < 1.1 and 10 or 0), n = #ways,
-                                    from = poses[1] }
-            end
-        end)
+-- the curvature of a Dubins word's three segments, times the bend's radius
+local WORDS = { LSL = { 1, 0, 1 }, LSR = { 1, 0, -1 }, RSL = { -1, 0, 1 }, RSR = { -1, 0, -1 }, RLR = { -1, 1, -1 },
+                LRL = { 1, -1, 1 } }
+
+--- the one table for a pose with these numbers
+local function known(poses, a)
+    local byX = poses[a.x]
+    if not byX then byX = {}; poses[a.x] = byX end
+    local byZ = byX[a.z]
+    if not byZ then byZ = {}; byX[a.z] = byZ end
+    local p = byZ[a.yaw]
+    if not p then
+        p = { x = a.z, y = a.x, t = a.yaw, legs = {} }          -- (as plan.Dubins has it)
+        byZ[a.yaw] = p
     end
-    table.sort(ways, function(a, b)
-        if a.cost ~= b.cost then return a.cost < b.cost end
-        return a.n < b.n
-    end)
-    local others, met, driven = q.others or {}, 0, 0
-    for _, w in ipairs(ways) do
-        local points, trace = {}, {}
-        for _, path in ipairs(w.paths) do
-            for _, p in ipairs(Dubins.sampleMany(path, D.step)) do
-                local l = points[#points]
-                if not l or (l.x - p.y) ^ 2 + (l.z - p.x) ^ 2 > 0.01 then points[#points + 1] = { x = p.y, z = p.x } end
-            end
-        end
-        -- (roughly first: the middle of its way)
-        local ok = true
-        for i = 1, #points - 1, 3 do if ground:distance(points[i].x, points[i].z) < 1 then ok = false; break end end
-        if ok then
-            driven = driven + 1
-            if driven > D.drives then return nil, met > 0 end
-            rig:place({ x = w.from.x, z = w.from.z, yaw = w.from.yaw, speed = 10 / 3.6 })
-            local driver = Driver.new(rig, Course.new({ { points = points } }),
-                    { speed = D.speed, lateralAcceleration = D.lateralAcceleration })
-            local t, nextCheck = 0, 0
-            while not driver:isFinished() do
-                if t >= nextCheck then
-                    nextCheck = nextCheck + D.checkEvery
-                    if t > 900 or rig:isJackknifed() or not ground:outlineClear(rig:outline(), D.clear) then ok = false; break end
-                    local here = { x = rig.x, z = rig.z, tx = rig.tx, tz = rig.tz }
-                    trace[#trace + 1] = here
-                    if meets(others, t, here) then ok, met = false, met + 1; break end
-                end
-                rig:step(0.05, driver:update(0.05, { pose = rig:pose(), trailer = rig:trailerPose() }))
-                t = t + 0.05
-            end
-            if ok then return points, w.length, t, trace end
-            if met >= D.tries then return nil, true end
-        end
-    end
-    return nil, met > 0
+    return p
 end
 
-function Round.off(rig, q)
+--- the leg from a to b, nil where there is none: { x, z, yaw (its start), length, k1, l1, k2, l2, k3, l3 (its segments:
+--- their curvature, > 0 to the left, and length), open (nil: not looked at yet) }
+local function legBetween(s, a, b, radius)
+    local leg = a.legs[b]
+    if leg == nil then
+        local l1, l2, l3, word = Dubins.shortest(a, b, radius)
+        s.tick(UNITS.leg)
+        leg = false
+        if l1 then
+            local w = WORDS[word]
+            leg = { x = a.y, z = a.x, yaw = a.t, length = (l1 + l2 + l3) * radius, k1 = w[1] / radius, l1 = l1 * radius,
+                    k2 = w[2] / radius, l2 = l2 * radius, k3 = w[3] / radius, l3 = l3 * radius }
+        end
+        a.legs[b] = leg
+    end
+    return leg or nil
+end
+
+--- d m on from a pose, on curvature k
+local function onArc(x, z, yaw, k, d)
+    if k == 0 then return x + sin(yaw) * d, z + cos(yaw) * d, yaw end
+    local to = yaw + k * d
+    return x + (cos(yaw) - cos(to)) / k, z + (sin(to) - sin(yaw)) / k, to
+end
+
+--- a segment of a leg, roughly: do the tractor's middle and the one of its front keep clear, as it would drive exactly
+--- on its way. Where they are far from everything the next place to look at is far on.
+local function segmentOpen(s, x, z, yaw, k, length)
+    local ground, need, front = s.ground, s.need, s.front
+    if k == 0 then
+        local line = s.line
+        line.x, line.z, line.yaw, line.front = x, z, yaw, length + front
+        s.tick(UNITS.look)
+        return ground:boxesClear(s.lines, need)
+    end
+    -- (the front moves faster round a bend)
+    local slower = 1 / sqrt(1 + (k * front) ^ 2)
+    local d = 0
+    while true do
+        local px, pz, a = onArc(x, z, yaw, k, d)
+        local far = min(ground:distanceTo(px, pz), ground:distanceTo(px + sin(a) * front, pz + cos(a) * front))
+        s.tick(UNITS.look)
+        if far < need then return false end
+        if d >= length then return true end
+        d = min(length, d + max(1, (far - need) * slower))
+    end
+end
+
+local function legOpen(s, leg)
+    if leg.open == nil then
+        local x, z, yaw = leg.x, leg.z, leg.yaw
+        leg.open = segmentOpen(s, x, z, yaw, leg.k1, leg.l1)
+        if leg.open then
+            x, z, yaw = onArc(x, z, yaw, leg.k1, leg.l1)
+            leg.open = segmentOpen(s, x, z, yaw, leg.k2, leg.l2)
+        end
+        if leg.open then
+            x, z, yaw = onArc(x, z, yaw, leg.k2, leg.l2)
+            leg.open = segmentOpen(s, x, z, yaw, leg.k3, leg.l3)
+        end
+    end
+    return leg.open
+end
+
+-- the ways by what they cost: a binary heap
+local function before(a, b)
+    if a.cost ~= b.cost then return a.cost < b.cost end
+    return a.n < b.n
+end
+
+local function push(heap, way)
+    local i = #heap + 1
+    while i > 1 do
+        local above = floor(i / 2)
+        if not before(way, heap[above]) then break end
+        heap[i] = heap[above]
+        i = above
+    end
+    heap[i] = way
+end
+
+local function pop(heap)
+    local n = #heap
+    local top, way = heap[1], heap[n]
+    heap[n] = nil
+    n = n - 1
+    if n < 1 then return top end
+    local i = 1
+    while true do
+        local c = 2 * i
+        if c > n then break end
+        if c < n and before(heap[c + 1], heap[c]) then c = c + 1 end
+        if not before(heap[c], way) then break end
+        heap[i] = heap[c]
+        i = c
+    end
+    heap[i] = way
+    return top
+end
+
+---------------------------------------------------------------------------------------------------------------------
+-- driving a way in thought: as drive.Driver steers and sim.Vehicles moves the rig, but along the way's segments
+-- themselves (no points), in steps of `stride` s (straight on: from check to check), the trailer in one go a step
+
+local SMOOTH = 1.06         -- m: so far each way drive.Course's points smooth the way's curvature
+local SETTLES = 35        -- m: so far on it does not show any more how the trailer stood
+-- for the speed a bend counts from EASE m inside it on, and it is driven a little faster than its curvature says (its
+-- points are not quite on it): both measured against drive.Driver on 250 ways, its place is then right to 1.5 m
+local EASE, FASTER = 1.2, 1.025
+
+local function clamp(v, lo, hi) return max(lo, min(hi, v)) end
+
+--- the way's segments one after the other, in flat lists: S (m from its start), X, Z, YAW (running on: no jumps), K, L;
+--- V2: the speed (squared) it may have at most where the segment begins, braked in time for all that comes
+local function layOut(s, way)
+    local S, X, Z, YAW, K, L, n = {}, {}, {}, {}, {}, {}, 0
+    local at, yaw = 0, way.legs[1].yaw
+    for _, leg in ipairs(way.legs) do
+        local x, z = leg.x, leg.z
+        for m = 1, 3 do
+            local k, l = leg.k1, leg.l1
+            if m == 2 then k, l = leg.k2, leg.l2 elseif m == 3 then k, l = leg.k3, leg.l3 end
+            if l > 1e-4 then
+                if k == 0 and n > 0 and K[n] == 0 then
+                    L[n] = L[n] + l
+                else
+                    n = n + 1
+                    S[n], X[n], Z[n], YAW[n], K[n], L[n] = at, x, z, yaw, k, l
+                end
+                at = at + l
+                x, z, yaw = onArc(x, z, yaw, k, l)
+            end
+        end
+        s.tick(UNITS.way)
+    end
+    local D, V2, MOST2, braking = Round.DEFAULTS, {}, {}, Driver.DEFAULTS.deceleration
+    local v2 = huge
+    for m = n, 1, -1 do
+        -- (a bend shorter than the smoothing is not driven as tight as it is)
+        local tight = abs(K[m]) * min(1, L[m] / (1.5 * SMOOTH))
+        MOST2[m] = min(D.speed ^ 2, tight > 1e-6 and FASTER * D.lateralAcceleration / tight or huge)
+        v2 = min(MOST2[m], v2 + 2 * braking * L[m])
+        V2[m] = v2
+    end
+    V2[n + 1] = huge
+    way.S, way.X, way.Z, way.YAW, way.K, way.L, way.n, way.V2, way.MOST2 = S, X, Z, YAW, K, L, n, V2, MOST2
+    way.total = at
+end
+
+--- what driving the rig needs of it, worked out once
+local function vehicleOf(rig)
+    local axles, aim = rig.trailerSpec.axles, Driver.aimLimit(rig)
+    local v = { wheelbase = rig.wheelbase, hitch = rig.hitchOffset, pivot = rig.trailerSpec.pivot, axles = axles,
+                forced = rig.trailerSpec.steering, steers = rig.steeringRate, speedsUp = rig.acceleration,
+                brakes = rig.deceleration, joint = rig.maxArticulation, sumD = 0, sumD2 = 0,
+                kMost = 1 / rig.minTurningRadius, lock = atan(rig.wheelbase / rig.minTurningRadius) }
+    for _, a in ipairs(axles) do v.sumD, v.sumD2 = v.sumD + a.distance, v.sumD2 + a.distance ^ 2 end
+    -- (near its joint's limit it steers no tighter: drive.Driver)
+    v.guard, v.kJoint = aim - Driver.DEFAULTS.jointGuard, sin(aim) / (v.pivot + v.hitch * cos(aim))
+    return v
+end
+
+--- the way's heading at `at`, from segment j on
+local function headingAt(way, at, j)
+    local S = way.S
+    while j < way.n and at > S[j + 1] do j = j + 1 end
+    while j > 1 and at < S[j] do j = j - 1 end
+    return way.YAW[j] + way.K[j] * (at - S[j])
+end
+
+--- where on its way the rig m is: m.along, m.j (the segment) -> how far to the left of it, the way's heading there
+local function onItsWay(way, m)
+    while true do
+        local j = m.j
+        local k, yaw, dx, dz = way.K[j], way.YAW[j], m.x - way.X[j], m.z - way.Z[j]
+        local lateral, along
+        if k == 0 then
+            along = dx * sin(yaw) + dz * cos(yaw)
+            lateral = dx * cos(yaw) - dz * sin(yaw)
+        else
+            local side = k > 0 and 1 or -1
+            local rx, rz = dx - cos(yaw) / k, dz + sin(yaw) / k
+            -- (a bend may go round more than half a circle: from where it was)
+            local was = yaw + k * (m.along - way.S[j])
+            local turned = atan2(rz * side, -rx * side) - was
+            along = (was + turned - 2 * pi * floor(turned / (2 * pi) + 0.5) - yaw) / k
+            lateral = 1 / k - side * sqrt(rx * rx + rz * rz)
+        end
+        m.along = way.S[j] + along
+        if j == way.n or along <= way.L[j] then return lateral, yaw + k * along end
+        m.j = j + 1
+    end
+end
+
+--- how the rig m is driven on (drive.Driver) -> the speed, the curvature it steers for, is it straight on its way with
+--- nothing to turn for before the next check
+local function driven(s, way, m, lateral, wayYaw)
+    local D, P, v = Round.DEFAULTS, Driver.DEFAULTS, s.vehicle
+    local S, j, along, braking = way.S, m.j, m.along, P.deceleration
+    -- (a bend's curvature comes and goes smoothly: from EASE m inside it on it counts)
+    local most2 = way.MOST2[j] + 2 * braking * max(0, S[j] + EASE - along)
+    if j < way.n then
+        local rest = S[j + 1] + EASE - along
+        most2 = min(rest < 2 * EASE and D.speed ^ 2 or most2, way.V2[j + 1] + 2 * braking * rest)
+    end
+    local rest = max(0, way.total - along - P.endTolerance)
+    local speed = max(sqrt(min(most2, 2 * braking * rest)), rest > 0.5 and P.creepSpeed or 0)
+    local ahead = max(SMOOTH, min(along + max(0.5, speed * P.preview), way.total - SMOOTH))
+    local kWay = (headingAt(way, ahead + SMOOTH, j) - headingAt(way, ahead - SMOOTH, j)) / (2 * SMOOTH)
+    local off, theta = sin(m.yaw - wayYaw), m.yaw - m.trailerYaw
+    local k = kWay - P.gainLateral * lateral - P.gainHeading * off
+    if abs(theta) >= v.guard and k * theta > 0 then
+        local most = max(v.kJoint, 1.1 * abs(kWay))
+        k = clamp(k, -most, most)
+    end
+    local straight = way.K[j] == 0 and abs(kWay) < 1e-9 and abs(lateral) < 0.05 and abs(off) < 0.02 and abs(theta) < 0.1
+            and abs(m.steering) < 0.02 and S[j] + way.L[j] - along > speed * (D.checkEvery + P.preview) + SMOOTH + EASE
+    return speed, clamp(k, -v.kMost, v.kMost), straight
+end
+
+--- the rig m moves for dt s (sim.Vehicles: the tractor on an arc, its trailer so that its tyres' side slip balances)
+local function move(v, m, speed, k, dt)
+    local forced, axles, factor = v.forced, v.axles, 1
+    if forced.endSpeed ~= forced.startSpeed then
+        factor = clamp(1 - (m.speed * 3.6 - forced.startSpeed) / (forced.endSpeed - forced.startSpeed), 0, 1)
+    end
+    local turns, sideways = forced.rate * dt, 0
+    m.axle = m.axle + clamp((m.yaw - m.trailerYaw) * factor - m.axle, -turns, turns)
+    for i = 1, #axles do
+        local a = axles[i]
+        if a.steerScale ~= 0 then sideways = sideways + a.distance * tan(clamp(m.axle * a.steerScale, -a.rotMax, a.rotMax)) end
+    end
+    m.speed = m.speed + clamp(speed - m.speed, -v.brakes * dt, v.speedsUp * dt)
+    m.steering = m.steering + clamp(clamp(atan(v.wheelbase * k), -v.lock, v.lock) - m.steering, -v.steers * dt, v.steers * dt)
+    local curve, hitch = tan(m.steering) / v.wheelbase, v.hitch
+    local hx, hz = m.x - sin(m.yaw) * hitch, m.z - cos(m.yaw) * hitch
+    local x, z, yaw = onArc(m.x, m.z, m.yaw, abs(curve) < 1e-9 and 0 or curve, m.speed * dt)
+    m.x, m.z, m.yaw = x, z, yaw
+    -- (in one go a step, by its heading halfway)
+    local dx, dz = x - sin(yaw) * hitch - hx, z - cos(yaw) * hitch - hz
+    local fx, fz = sin(m.trailerYaw), cos(m.trailerYaw)
+    local half = ((dx * fz - dz * fx) * v.sumD - (dx * fx + dz * fz) * sideways) / v.sumD2 / 2
+    fx, fz = sin(m.trailerYaw + half), cos(m.trailerYaw + half)
+    m.trailerYaw = m.trailerYaw + ((dx * fz - dz * fx) * v.sumD - (dx * fx + dz * fz) * sideways) / v.sumD2
+end
+
+--- is the rig m, t s on its way, clear of everything; false, true: of all but another one
+local function clearHere(s, m, t)
+    local v, rig = s.vehicle, s.rig
+    local tx = m.x - sin(m.yaw) * v.hitch - sin(m.trailerYaw) * v.pivot
+    local tz = m.z - cos(m.yaw) * v.hitch - cos(m.trailerYaw) * v.pivot
+    m.tx, m.tz = tx, tz
+    s.tick(UNITS.outline)
+    if t > 900 or abs(m.yaw - m.trailerYaw) > v.joint then return false end
+    rig.x, rig.z, rig.yaw, rig.tx, rig.tz, rig.trailerYaw = m.x, m.z, m.yaw, tx, tz, m.trailerYaw
+    if not s.ground:boxesClear(rig:outline(s.outline), Round.DEFAULTS.clear) then return false end
+    if meets(s.others, t, m.x, m.z, tx, tz) then return false, true end
+    return true
+end
+
+local function copy(m)
+    return { x = m.x, z = m.z, yaw = m.yaw, speed = m.speed, steering = m.steering, trailerYaw = m.trailerYaw,
+             axle = m.axle, along = m.along, j = m.j, checks = m.checks }
+end
+
+--- drives the way from `from` on (a state kept on a way that begins alike; nil: from its start), way.trace: where it has
+--- been up to there -> true if it is clear all the way, its seconds; or false, true if another one is in the way.
+--- way.kept: its states every few checks, way.failedAt: so far it came
+local function drive(s, way, from)
+    local D, trace, kept = Round.DEFAULTS, way.trace, way.kept
+    local every, strides = D.checkEvery, D.strides
+    local m = from and copy(from) or { x = way.X[1], z = way.Z[1], yaw = way.YAW[1], trailerYaw = way.YAW[1],
+                                       speed = 10 / 3.6, steering = 0, axle = 0, along = 0, j = 1, checks = 0 }
+    local arrived = way.total - Driver.DEFAULTS.endTolerance
+    while true do
+        local t = m.checks * every
+        local clear, met = clearHere(s, m, t)
+        if not clear then
+            way.failedAt = m.along
+            return false, met
+        end
+        if m.checks % 5 == 0 and not (from and m.checks == from.checks) then kept[#kept + 1] = copy(m) end
+        m.checks = m.checks + 1
+        trace[m.checks] = { x = m.x, z = m.z, tx = m.tx, tz = m.tz }
+        -- on to the next check: straight on in one go
+        local stride = 0
+        while stride < strides do
+            local lateral, wayYaw = onItsWay(way, m)
+            if m.along >= arrived then return true, t + stride * every / strides end
+            local speed, k, straight = driven(s, way, m, lateral, wayYaw)
+            local steps = stride == 0 and straight and strides or 1
+            move(s.vehicle, m, speed, k, every * steps / strides)
+            stride = stride + steps
+            s.tick(UNITS.stride)
+        end
+    end
+end
+
+--- the legs that made a way fail: those from SETTLES m before the place (what lies before does not show there any more)
+--- to what it looks ahead to from there -> the first one's number, the last one's
+local function failedIn(s, way)
+    local at, first, last = 0, 1, #way.legs
+    for i, leg in ipairs(way.legs) do
+        if at <= way.failedAt - SETTLES then first = i end
+        at = at + leg.length
+        if at >= way.failedAt + s.looksAhead then return first, i end
+    end
+    return first, last
+end
+
+--- does the way have the legs, in their order, in which another one failed (all of them: to its end where they were the
+--- other one's end)
+local function failsAlike(way, w)
+    local first, last = w.failsFrom, w.failsTo
+    for i = 0, #way.legs - (last - first + 1) do
+        local same = 0
+        while same <= last - first and way.legs[i + 1 + same] == w.legs[first + same] do same = same + 1 end
+        if same > last - first and (i == 0) == (first == 1) and (last < #w.legs or i + same == #way.legs) then return true end
+    end
+    return false
+end
+
+--- how much of the way is driven already: another one begins with the same legs -> the last state kept there before
+--- what comes after them counts (it brakes, and looks ahead), that way; or nil; or false: it would fail as another one did
+local function drivenAlready(s, way)
+    local best, like
+    for _, w in ipairs(s.driven) do
+        local same, upTo = 0, 0
+        while way.legs[same + 1] and way.legs[same + 1] == w.legs[same + 1] do
+            same = same + 1
+            upTo = upTo + way.legs[same].length
+        end
+        upTo = upTo - s.looksAhead
+        if w.failedAt and w.failedAt <= upTo or w.failsFrom and failsAlike(way, w) then return false end
+        local i = #w.kept
+        while i > 0 and w.kept[i].along > upTo do i = i - 1 end
+        if i > 0 and (best == nil or w.kept[i].along > best.along) then best, like = w.kept[i], w end
+    end
+    return best, like
+end
+
+--- the points of a way, `step` m apart at most
+local function pointsOf(s, way)
+    local points, D = {}, Round.DEFAULTS
+    local lx, lz = huge, huge
+    for _, leg in ipairs(way.legs) do
+        local n = max(1, ceil(leg.length / D.step - 1e-9))
+        local x2, z2, yaw2 = onArc(leg.x, leg.z, leg.yaw, leg.k1, leg.l1)
+        local x3, z3, yaw3 = onArc(x2, z2, yaw2, leg.k2, leg.l2)
+        for i = 0, n do
+            local d, x, z = leg.length * i / n, nil, nil
+            if d < leg.l1 then x, z = onArc(leg.x, leg.z, leg.yaw, leg.k1, d)
+            elseif d < leg.l1 + leg.l2 then x, z = onArc(x2, z2, yaw2, leg.k2, d - leg.l1)
+            else x, z = onArc(x3, z3, yaw3, leg.k3, d - leg.l1 - leg.l2) end
+            if (lx - x) ^ 2 + (lz - z) ^ 2 > 0.01 then
+                points[#points + 1] = { x = x, z = z }
+                lx, lz = x, z
+            end
+            if i % 64 == 63 then s.tick(64 * UNITS.point) end
+        end
+    end
+    return points
+end
+
+local radiusOf = setmetatable({}, { __mode = "k" })     -- by rig: its tightest bend (worked out once)
+
+--- the search for one way: tries(radius, add(poses)) says which ways there are -> the shortest one that can be driven.
+--- A way with a leg that is not even roughly open is none; the rest are driven in thought, the shortest first, as far as
+--- they differ from those driven before.
+local function searcher(rig, q, tick)
+    local D = Round.DEFAULTS
+    return function(tries)
+        local polygons = walls(q.edge, q.gate)
+        local M = q.standing
+        if M then polygons[#polygons + 1] = polygon(M.x0, M.x1, M.z0, M.z1) end
+        for _, p in ipairs(q.around or {}) do polygons[#polygons + 1] = p end
+        local s = { tick = tick, ground = Obstacles.new(polygons), others = prepared(q.others, tick),
+                    vehicle = vehicleOf(rig), outline = {}, driven = {},
+                    -- (the rig as it is in thought: the model itself stays as it is, another search may use it meanwhile)
+                    rig = setmetatable({}, { __index = rig }),
+                    -- what comes so many metres on counts for how it drives: it brakes for it, and looks ahead
+                    looksAhead = D.speed ^ 2 / 2 / Driver.DEFAULTS.deceleration + 2 * SMOOTH + 5,
+                    -- the rough look: so far from its middle, and from the middle of its front so far ahead of it
+                    need = rig.tractorWidth / 2 + D.clear - D.rough, front = rig.tractorFront - rig.tractorWidth / 2,
+                    line = { rear = 0, width = 0 } }
+        s.lines = { s.line }
+        local tightest = radiusOf[rig]
+        if not tightest then
+            tightest = Planner.limits({ tractor = rig.tractor, trailer = rig.trailer }, tick).rigRadius
+            radiusOf[rig] = tightest
+        end
+        local ways, n = {}, 0
+        for _, times in ipairs(D.radii) do
+            local radius, poses = tightest * times, {}
+            tries(radius, function(through)
+                local legs, length = {}, 0
+                local a = known(poses, through[1])
+                for i = 2, #through do
+                    local b = known(poses, through[i])
+                    local leg = legBetween(s, a, b, radius)
+                    if not leg or not legOpen(s, leg) then return end
+                    legs[i - 1], length, a = leg, length + leg.length, b
+                end
+                n = n + 1
+                -- (a little longer rather than tighter)
+                push(ways, { legs = legs, length = length, cost = length + (times < 1.1 and 10 or 0), n = n })
+                s.tick(UNITS.way)
+            end)
+        end
+        local met, anyMet = 0, false
+        while ways[1] do
+            local way = pop(ways)
+            s.tick(UNITS.way)
+            local from, like = drivenAlready(s, way)
+            if from ~= false then
+                if #s.driven >= D.drives then break end
+                s.driven[#s.driven + 1] = way
+                layOut(s, way)
+                way.trace, way.kept = {}, {}
+                if from then
+                    for i = 1, from.checks do way.trace[i] = like.trace[i] end
+                    for i = 1, #like.kept do
+                        if like.kept[i].along > from.along then break end
+                        way.kept[i] = like.kept[i]
+                    end
+                end
+                local clear, what = drive(s, way, from)
+                if clear then return { points = pointsOf(s, way), length = way.length, seconds = what, trace = way.trace } end
+                if what then
+                    met, anyMet = met + 1, true
+                    if met >= D.tries then break end
+                else
+                    way.failsFrom, way.failsTo = failedIn(s, way)
+                end
+            end
+        end
+        return { met = anyMet }
+    end
+end
+
+--- is the place p beside one of the field's sides in its interior (a lane between two blocks of maize, or deep inside a
+--- spiral): so far from the edge on its left that its lane is none of those round the field
+local function isInside(E, p)
+    local side = sideOf(p.yaw)
+    local h, c = HEADING[side], cornersOf(E, 0)[side]
+    return (c.x - p.x) * cos(h) - (c.z - p.z) * sin(h) > Round.DEFAULTS.inside
+end
+
+--- on the line of p, `inset` m from the edge of a side ahead of it or behind it; how far ahead that is
+local function onItsLine(E, p, side, inset)
+    local c = cornersOf(E, inset)[side]
+    local ahead = (c.x - p.x) * sin(p.yaw) + (c.z - p.z) * cos(p.yaw)
+    return { x = p.x + sin(p.yaw) * ahead, z = p.z + cos(p.yaw) * ahead, yaw = p.yaw }, ahead
+end
+
+--- the lanes (m from the edge) for a way with the chopper or against it through the gate, `straight` m beyond it on the
+--- road. With q.with: only where the bend at the gate ends on that lane, not across the one the others come on
+local function lanes(q, straight, against)
+    local D = Round.DEFAULTS
+    if q.with and straight > 0 and against ~= (straight > 5) then return {} end
+    return against and (q.against or D.against) or q.with or D.with
+end
+
+--- adds the ways from a lane's end (from; nil: in through the gate) to a lane's beginning (to; nil: out through it), round
+--- the field either way: with the chopper or against it, on the lanes by the edge. A lane is left and entered straight,
+--- with one bend off or from the lane by the edge.
+local function eitherWayRound(q, radius, add, from, to)
+    local D, E, G = Round.DEFAULTS, q.edge, q.gate
+    local gateSide = Round.gateSide(G)
+    local first = from and sideOf(from.yaw) % 4 + 1 or gateSide
+    local last = to and (sideOf(to.yaw) + 2) % 4 + 1 or gateSide
+    local function begin(straight)
+        return from and { from } or wayIn(G, q.place, radius, straight, q.onRoad)
+    end
+    local function finish(poses, straight, inset)
+        if to then
+            local enters, ahead = onItsLine(E, to, last, inset)
+            if ahead < -0.5 then poses[#poses + 1] = enters end
+            poses[#poses + 1] = to
+        else
+            poses[#poses + 1] = onRoad(G, straight)
+            intoYard(poses, G, q.place)
+        end
+        add(poses)
+    end
+    for _, straight in ipairs(from and to and { 0 } or D.straight) do
+        for _, against in ipairs(q.withOnly and { false } or { false, true }) do
+            local turn = against and -radius or radius
+            for _, inset in ipairs(lanes(q, straight, against)) do
+                local corner = cornersOf(E, inset)
+                for n = 0, 3 do
+                    if (first + (against and -n or n) - last) % 4 == 0 then
+                        for _, along in ipairs(from and { 1 } or q.with and D.alongKept or D.along) do
+                            local poses, p = begin(straight), from or G
+                            if along > 0 then poses[#poses + 1] = onLane(corner, first, p.x, p.z, along * turn, against) end
+                            roundCorners(poses, corner, first, n, radius, against)
+                            finish(poses, straight, inset + radius)
+                        end
+                        -- (the gate close to a corner: the lane between the two left out)
+                        if n > 0 and not from then
+                            local poses = begin(straight)
+                            roundCorners(poses, corner, first, n, radius, against)
+                            local p = poses[#poses - n + 1]
+                            p.x, p.z = p.x + sin(p.yaw) * radius, p.z + cos(p.yaw) * radius
+                            finish(poses, straight, inset + radius)
+                        elseif n > 0 and not to then
+                            local poses = { from, onLane(corner, first, from.x, from.z, turn, against) }
+                            roundCorners(poses, corner, first, n - 1, radius, against)
+                            finish(poses, straight)
+                            if against and not q.with then
+                                -- (or further in on it: room to swing out through the gate)
+                                poses = { from, onLane(corner, first, from.x, from.z, turn, against) }
+                                roundCorners(poses, corner, first, n, radius, against)
+                                local p, swing = poses[#poses], D.swing - inset
+                                p.x, p.z = p.x + cos(p.yaw) * swing, p.z - sin(p.yaw) * swing
+                                finish(poses, straight)
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        -- (the gate in the side where the lane ends or begins: between the two without a lane there)
+        if first == last and not (from and to) then
+            for _, mouth in ipairs(D.mouth) do
+                local poses = begin(straight)
+                if from then
+                    local leaves, ahead = onItsLine(E, from, first, mouth)
+                    if ahead > 0.5 then poses[2] = leaves end
+                end
+                finish(poses, straight, mouth)
+            end
+        end
+    end
+end
+
+local function off(q, search)
     local D, G = Round.DEFAULTS, q.gate
     local from, first, last = q.from, sideOf(q.from.yaw), Round.gateSide(G)
-    return shortest(rig, q, function(radius, add)
+    local inside = isInside(q.edge, from)
+    return search(function(radius, add)
+        if inside then eitherWayRound(q, radius, add, from, nil) end
         for _, straight in ipairs(D.straight) do
-            for _, inset in ipairs(D.with) do
+            for _, inset in ipairs(lanes(q, straight, false)) do
                 local corner = cornersOf(q.edge, inset)
                 local function way(n, straightOff)
                     local poses = { from }
@@ -227,7 +803,7 @@ function Round.off(rig, q)
                         roundCorners(poses, corner, first, n, radius)
                     end
                     poses[#poses + 1] = onRoad(G, straight)
-                    poses[#poses + 1] = Round.yard(G, q.place)
+                    intoYard(poses, G, q.place)
                     add(poses)
                 end
                 for n = 0, 4 do
@@ -238,8 +814,8 @@ function Round.off(rig, q)
                 end
             end
             -- (the gate in the next side: from its lane to it, without the lane there)
-            if (first + 1 - last) % 4 == 0 then add({ from, onRoad(G, straight), Round.yard(G, q.place) }) end
-            for _, inset in ipairs(q.ahead and {} or D.against) do
+            if (first + 1 - last) % 4 == 0 then add(intoYard({ from, onRoad(G, straight) }, G, q.place)) end
+            for _, inset in ipairs((q.ahead or q.withOnly) and {} or lanes(q, straight, true)) do
                 local corner = cornersOf(q.edge, inset)
                 for _, on in ipairs(D.turn) do
                     for n = 0, 4 do
@@ -247,7 +823,7 @@ function Round.off(rig, q)
                             local poses = { from, onLane(corner, first, from.x, from.z, on, true) }
                             roundCorners(poses, corner, first, n, radius, true)
                             poses[#poses + 1] = onRoad(G, straight)
-                            poses[#poses + 1] = Round.yard(G, q.place)
+                            intoYard(poses, G, q.place)
                             add(poses)
                         end
                     end
@@ -257,18 +833,32 @@ function Round.off(rig, q)
     end)
 end
 
-function Round.back(rig, q)
+local function back(q, search)
     local D, G = Round.DEFAULTS, q.gate
     local to, last, first = q.to, sideOf(q.to.yaw), Round.gateSide(G)
-    local out = Round.yard(G, q.place)
-    -- (straight on first: clear of who stands beside it, or comes in there)
-    local further = { x = out.x + sin(G.yaw) * D.pullsOn, z = out.z + cos(G.yaw) * D.pullsOn, yaw = out.yaw }
+    local inside = isInside(q.edge, to)
     if q.from then
         -- from a place on the field: on the way it faces, round to the other side
         local from = q.from
         first = sideOf(from.yaw)
-        return shortest(rig, q, function(radius, add)
-            for _, inset in ipairs(D.with) do
+        inside = inside or isInside(q.edge, from)
+        return search(function(radius, add)
+            if inside then eitherWayRound(q, radius, add, from, to) end
+            if first == last then
+                -- (its place is behind it beside the same side: round, back down, and round again before it)
+                local s, c = sin(from.yaw), cos(from.yaw)
+                local function beside(p, aside, on)
+                    return { x = p.x + c * aside + s * on, z = p.z - s * aside + c * on, yaw = from.yaw + pi }
+                end
+                if (from.x - to.x) * s + (from.z - to.z) * c > 2 * radius then
+                    for _, here in ipairs({ 2, -2 }) do
+                        for _, there in ipairs({ 2, -2 }) do
+                            add({ from, beside(from, here * radius, 0), beside(to, there * radius, -3), to })
+                        end
+                    end
+                end
+            end
+            for _, inset in ipairs(q.with or D.with) do
                 local corner = cornersOf(q.edge, inset)
                 for n = 0, 4 do
                     if (first + n - last) % 4 == 0 then
@@ -287,13 +877,14 @@ function Round.back(rig, q)
             end
         end)
     end
-    return shortest(rig, q, function(radius, add)
+    return search(function(radius, add)
+        if inside then eitherWayRound(q, radius, add, nil, to) end
         for _, straight in ipairs(D.straight) do
-            for _, inset in ipairs(D.with) do
+            for _, inset in ipairs(lanes(q, straight, false)) do
                 local corner = cornersOf(q.edge, inset)
                 for n = 0, 4 do
-                    for _, along in ipairs((first + n - last) % 4 == 0 and (n > 0 and D.along or { 0 }) or {}) do
-                        local poses = { out, further, onRoad(G, D.yard - 20, true), onRoad(G, straight, true) }
+                    for _, along in ipairs((first + n - last) % 4 == 0 and (n > 0 and (q.with and D.alongKept or D.along) or { 0 }) or {}) do
+                        local poses = wayIn(G, q.place, radius, straight, q.onRoad)
                         -- (first onto the lane along the gate's side, then round)
                         if along > 0 then poses[#poses + 1] = onLane(corner, first, G.x, G.z, along * radius) end
                         -- (the last corner off the lane by the edge, or straight onto its lane)
@@ -310,12 +901,12 @@ function Round.back(rig, q)
                     end
                 end
             end
-            for _, inset in ipairs(D.against) do
+            for _, inset in ipairs(lanes(q, straight, true)) do
                 local corner = cornersOf(q.edge, inset)
                 for _, on in ipairs(D.turn) do
                     for n = 0, 4 do
-                        for _, along in ipairs((first - n - last) % 4 == 0 and (n > 0 and D.along or { 2 }) or {}) do
-                            local poses = { out, further, onRoad(G, D.yard - 20, true), onRoad(G, straight, true) }
+                        for _, along in ipairs((first - n - last) % 4 == 0 and (n > 0 and (q.with and D.alongKept or D.along) or { 2 }) or {}) do
+                            local poses = wayIn(G, q.place, radius, straight, q.onRoad)
                             if along > 0 then poses[#poses + 1] = onLane(corner, first, G.x, G.z, -along * radius, true) end
                             roundCorners(poses, corner, first, n, radius, true)
                             -- (past where it comes in, then round)
@@ -329,5 +920,55 @@ function Round.back(rig, q)
         end
     end)
 end
+
+---------------------------------------------------------------------------------------------------------------------
+-- a search as a job in time slices, as plan.Planner's
+
+local Job = {}
+Job.__index = Job
+
+local function start(find, rig, q, opts)
+    local job = setmetatable({ clock = opts and opts.clock, done = false, units = 0, lastUnits = 0, budget = huge }, Job)
+    local count = 0
+    local function tick(units)
+        count = count + units
+        if count < HAND_ON then return end
+        job.units, job.lastUnits, count = job.units + count, job.lastUnits + count, 0
+        if job.lastUnits >= job.budget or (job.ends and job.clock() >= job.ends) then coroutine.yield() end
+    end
+    job.co = coroutine.create(function() return find(q, searcher(rig, q, tick)) end)
+    return job
+end
+
+--- works on it until `units` units or `seconds` s (by its clock) are used up (nil: no limit), at least to the next
+--- hand-over -> done
+function Job:step(units, seconds)
+    self.lastUnits = 0
+    if self.done then return true end
+    self.budget = units or huge
+    self.ends = seconds and assert(self.clock, "a budget of time needs a clock (Round.startOff)")() + seconds
+    local ok, value = coroutine.resume(self.co)
+    if not ok then error(value, 0) end
+    if coroutine.status(self.co) == "dead" then self.done, self.result, self.co = true, value, nil end
+    return self.done
+end
+
+--- nobody needs it any more: nothing more is worked on, what it held is let go
+function Job:abandon()
+    self.done, self.co = true, nil
+end
+
+function Round.startOff(rig, q, opts) return start(off, rig, q, opts) end
+function Round.startBack(rig, q, opts) return start(back, rig, q, opts) end
+
+local function whole(job)
+    job:step()
+    local r = job.result
+    if not r.points then return nil, r.met end
+    return r.points, r.length, r.seconds, r.trace
+end
+
+function Round.off(rig, q) return whole(start(off, rig, q)) end
+function Round.back(rig, q) return whole(start(back, rig, q)) end
 
 return Round

@@ -180,3 +180,399 @@ function TestRound:testEveryoneHasItsPlaceInTheYard()
     lu.assertAlmostEquals(points[#points].x, b.x, 0.1)
     lu.assertAlmostEquals(points[#points].z, b.z, 0.1)
 end
+
+---------------------------------------------------------------------------------------------------------------------
+-- in time slices (a game frame never waits for a way): Round.startOff, Round.startBack, job:step
+
+local function rigs() return Vehicles.rig({ x = 0, z = 0, yaw = 0 }, { tractor = "fendt1050", trailer = "cargos750" }) end
+
+--- off and back through every gate; one with another on its way; one where there is none
+local function slicedWays()
+    local all = {}
+    for name, G in pairs(GATES) do
+        all[name .. " off"] = { start = Round.startOff, whole = Round.off,
+                                q = { edge = EDGE, gate = G, from = { x = 8, z = 150, yaw = 0 }, standing = BLOCK } }
+        all[name .. " back"] = { start = Round.startBack, whole = Round.back,
+                                 q = { edge = EDGE, gate = G, to = { x = 4, z = 60, yaw = 0 }, standing = BLOCK } }
+    end
+    local _, _, _, out = Round.off(rigs(), { edge = EDGE, gate = GATES.left, standing = BLOCK, ahead = true,
+                                             from = { x = 8, z = 60, yaw = 0 } })
+    all.others = { start = Round.startBack, whole = Round.back,
+                   q = { edge = EDGE, gate = GATES.left, to = { x = 4, z = 60, yaw = 0 }, standing = BLOCK,
+                         others = { { trace = out, at = 20 } } } }
+    all.none = { start = Round.startOff, whole = Round.off,
+                 q = { edge = EDGE, gate = GATES.far, from = { x = 8, z = 150, yaw = 0 }, standing = BLOCK,
+                       around = { { { x = -80, z = 205 }, { x = 40, z = 205 }, { x = 40, z = 210 }, { x = -80, z = 210 } } } } }
+    return all
+end
+
+--- steps the job to its end, `units` a slice -> its result, the slices it took, the most units one of them used
+local function finish(job, units)
+    local slices, most = 0, 0
+    repeat
+        local done = job:step(units)
+        slices, most = slices + 1, math.max(most, job.lastUnits)
+        lu.assertTrue(slices < 1e6, "it never ends")
+    until done
+    return job.result, slices, most
+end
+
+TestRoundSlices = {}
+
+function TestRoundSlices:testInSlicesItFindsTheSameWay()
+    for name, w in pairs(slicedWays()) do
+        local points, length, seconds, trace = w.whole(rigs(), w.q)
+        local r, slices = finish(w.start(rigs(), w.q), 100)
+        lu.assertEquals(r.points, points, name)
+        lu.assertEquals(r.trace, trace, name)
+        if points then
+            lu.assertEquals({ r.length, r.seconds }, { length, seconds }, name)
+        else
+            lu.assertEquals(r.met, length, name)
+        end
+        lu.assertTrue(name == "none" or slices > 5, name .. ": " .. slices .. " slices")
+    end
+end
+
+function TestRoundSlices:testASliceKeepsItsUnits()
+    for name, w in pairs(slicedWays()) do
+        local job = w.start(rigs(), w.q)
+        local _, _, most = finish(job, 100)
+        lu.assertTrue(most < 100 + Round.MOST_AT_ONCE, string.format("%s: %.0f units in a slice of 100", name, most))
+        local other = w.start(rigs(), w.q)
+        finish(other, 3000)
+        lu.assertAlmostEquals(other.units, job.units, 1e-6 * job.units)
+    end
+end
+
+--- a piece of the work that forgets to hand on shows here: the steps of the Lua machine in one slice are counted
+function TestRoundSlices:testNothingRunsOnWithoutHandingOn()
+    local every, most, where = 100, 0, nil
+    for name, w in pairs(slicedWays()) do
+        jit.off()
+        jit.flush()
+        local since = 0
+        local job = w.start(rigs(), w.q)
+        -- (a hook belongs to all coroutines in LuaJIT)
+        debug.sethook(function() since = since + every end, "", every)
+        local ok, why = pcall(function()
+            repeat
+                since = 0
+                local done = job:step(1)
+                if since > most then most, where = since, name end
+            until done
+        end)
+        debug.sethook()
+        jit.on()
+        lu.assertTrue(ok, tostring(why))
+    end
+    lu.assertTrue(most <= 100000, string.format("%s: %d steps of the Lua machine at once", tostring(where), most))
+end
+
+function TestRoundSlices:testASliceCanBeGivenTimeInstead()
+    local now, asked = 0, 0
+    local w = slicedWays()["near back"]
+    local job = w.start(rigs(), w.q, { clock = function() now, asked = now + 0.0001, asked + 1 return now end })
+    local slices = 0
+    repeat
+        asked = 0
+        local done = job:step(nil, 0.001)
+        slices = slices + 1
+        lu.assertTrue(asked <= 12, asked .. " looks at the clock")
+    until done
+    lu.assertTrue(slices > 5)
+    lu.assertEquals(job.result.points, (w.whole(rigs(), w.q)))
+end
+
+--- several at once with one model of the rig, one of them dropped: none notices the others
+function TestRoundSlices:testSeveralAtOnceDoNotMix()
+    local jobs, ways, rig = {}, slicedWays(), rigs()
+    for name, w in pairs(ways) do jobs[name] = w.start(rig, w.q) end
+    local dropped = ways.others.start(rig, ways.others.q)
+    local left = true
+    while left do
+        left = false
+        for _, job in pairs(jobs) do if not job:step(60) then left = true end end
+        if dropped.units < 200 then dropped:step(60) else dropped:abandon() end
+    end
+    lu.assertTrue(dropped:step(60))
+    lu.assertNil(dropped.result)
+    for name, job in pairs(jobs) do lu.assertEquals(job.result.points, (ways[name].whole(rigs(), ways[name].q)), name) end
+end
+
+function TestRoundSlices:testAnErrorComesOutOfTheStep()
+    local job = Round.startOff(rigs(), { edge = EDGE, gate = GATES.near })
+    lu.assertError(function() finish(job, 1000) end)
+end
+
+---------------------------------------------------------------------------------------------------------------------
+-- the way is driven in thought by team.Round's own reckoning: it must come out as the vehicle drives it
+
+local Course = require("drive.Course")
+local Driver = require("drive.Driver")
+
+--- the rig driven along a way as the mod drives it, step by step -> its trace as Round's, the seconds it takes, the
+--- least clearance (as team.Round looks: every checkEvery s)
+local function driven(q, points, start)
+    local D, rig = Round.DEFAULTS, rigs()
+    local polygons = { }
+    local M = q.standing
+    if M then polygons[1] = { { x = M.x0, z = M.z0 }, { x = M.x1, z = M.z0 }, { x = M.x1, z = M.z1 }, { x = M.x0, z = M.z1 } } end
+    for _, p in ipairs(q.around or {}) do polygons[#polygons + 1] = p end
+    local O = Obstacles.new(polygons)
+    rig:place({ x = start.x, z = start.z, yaw = start.yaw, speed = 10 / 3.6 })
+    local driver = Driver.new(rig, Course.new({ { points = points } }),
+            { speed = D.speed, lateralAcceleration = D.lateralAcceleration })
+    local t, nextCheck, trace, clear = 0, 0, {}, math.huge
+    while not driver:isFinished() do
+        if t >= nextCheck then
+            nextCheck = nextCheck + D.checkEvery
+            lu.assertFalse(rig:isJackknifed())
+            clear = math.min(clear, O:clearance(rig:outline()))
+            trace[#trace + 1] = { x = rig.x, z = rig.z, tx = rig.tx, tz = rig.tz }
+        end
+        rig:step(0.05, driver:update(0.05, { pose = rig:pose(), trailer = rig:trailerPose() }))
+        t = t + 0.05
+    end
+    return trace, t, clear
+end
+
+function TestRound:testTheVehicleDrivesItAsReckoned()
+    for name, w in pairs(slicedWays()) do
+        local q = w.q
+        local points, _, seconds, trace = w.whole(rigs(), q)
+        if points then
+            local real, t, clear = driven(q, points, q.from or Round.yard(q.gate))
+            lu.assertTrue(clear > Round.DEFAULTS.clear - 0.1, string.format("%s: %.2f m clear", name, clear))
+            lu.assertAlmostEquals(seconds, t, 1, name)
+            for k = 1, math.min(#real, #trace) do
+                local a, b = real[k], trace[k]
+                -- (half a second ahead or behind at most: the others are kept clear of for 8 s before and after)
+                local far = Round.DEFAULTS.speed / 2
+                lu.assertTrue((a.x - b.x) ^ 2 + (a.z - b.z) ^ 2 < far ^ 2 and (a.tx - b.tx) ^ 2 + (a.tz - b.tz) ^ 2 < far ^ 2,
+                        string.format("%s: %.1f m off after %.1f s", name, math.sqrt((a.x - b.x) ^ 2 + (a.z - b.z) ^ 2), k * 0.3))
+            end
+        end
+    end
+end
+
+--- team.Round looks at the obstacles without their grid (world.Obstacles): as near as they really are
+function TestRound:testTheExactLookAtTheObstaclesSaysWhatTheDistanceSays()
+    local polygons = { { { x = 0, z = 0 }, { x = 10, z = 0 }, { x = 10, z = 10 }, { x = 0, z = 10 } },
+                       { { x = 20, z = 0 }, { x = 30, z = 0 }, { x = 30, z = 4 }, { x = 24, z = 4 }, { x = 24, z = 10 }, { x = 20, z = 10 } },
+                       { { x = -30, z = -8 }, { x = -5, z = -14 }, { x = -28, z = -20 } } }
+    local O = Obstacles.new(polygons, { cell = 0.1, sampleStep = 0.1 })
+    math.randomseed(7)
+    local function random(lo, hi) return lo + (hi - lo) * math.random() end
+    local clear, all = 0, 1500
+    for _ = 1, all do
+        local x, z = random(-45, 45), random(-35, 25)
+        lu.assertAlmostEquals(O:distanceTo(x, z), Obstacles.exactDistance(polygons, x, z), 1e-9)
+        local box = { x = x, z = z, yaw = random(-4, 4), front = random(0, 6), rear = random(0, 7), width = random(0.2, 10) }
+        local gap, far = random(0.1, 2), nil
+        far = O:clearance({ box })
+        -- (the samples miss a little)
+        if math.abs(far - gap) > 0.1 then lu.assertEquals(O:boxesClear({ box }, gap), far > gap) end
+        if far > gap then clear = clear + 1 end
+    end
+    lu.assertTrue(clear > all / 5 and clear < all * 4 / 5, clear .. " of " .. all .. " clear")
+    lu.assertTrue(Obstacles.new({}):boxesClear({ { x = 0, z = 0, yaw = 0, front = 4, rear = 2, width = 3 } }, 1))
+    lu.assertEquals(Obstacles.new({}):distanceTo(0, 0), math.huge)
+end
+
+---------------------------------------------------------------------------------------------------------------------
+-- a field in beds worked by several choppers: the lane between two blocks of maize, off it at its end and into it at its
+-- beginning, whichever way round the field is shorter
+
+local OUT = 22.5 + 4            -- m of headland and strip round the maize
+
+--- `across` m x `length` m of maize from (0, 0) on towards -x, in `beds` beds, a lane `lane` m wide cut between them
+local function inBeds(across, length, beds, lane)
+    local f = { edge = { x0 = -across - OUT, x1 = OUT, z0 = -OUT, z1 = length + OUT }, blocks = {}, lanes = {}, length = length,
+                across = across }
+    local x1 = 0
+    for b = 1, beds do
+        local x0 = -across * b / beds + (b < beds and lane / 2 or 0)
+        f.blocks[b] = { x0 = x0, x1 = x1, z0 = 0, z1 = length }
+        if b < beds then f.lanes[b] = x0 - lane / 2 end
+        x1 = x0 - lane
+    end
+    f.gates = { near = { x = -across / 2, z = -OUT, yaw = math.pi }, far = { x = -across / 2, z = length + OUT, yaw = 0 },
+                left = { x = OUT, z = length / 2, yaw = math.pi / 2 },
+                right = { x = -across - OUT, z = length / 2, yaw = -math.pi / 2 } }
+    return f
+end
+
+local FIELDS = { { 200, 600, 3, 7.5 }, { 300, 900, 3, 7.5 }, { 300, 900, 4, 7.5 }, { 200, 600, 3, 15 } }
+
+--- what stands, as a request has it: one block, the others as polygons
+local function standingIn(f, q)
+    q.edge, q.standing, q.around = f.edge, f.blocks[1], {}
+    for b = 2, #f.blocks do
+        local M = f.blocks[b]
+        q.around[b - 1] = { { x = M.x0, z = M.z0 }, { x = M.x1, z = M.z0 }, { x = M.x1, z = M.z1 }, { x = M.x0, z = M.z1 } }
+    end
+    return q
+end
+
+--- the way round the field with square corners, from the end of a lane at x (the side z of the edge) to the gate, the
+--- shorter way round; and the road
+local function square(f, x, z, gate)
+    local E, G = f.edge, f.gates[gate]
+    local W, H = E.x1 - E.x0, E.z1 - E.z0
+    -- round the edge: from (x1, z0) up, over, down, back
+    local function at(px, pz)
+        if px >= E.x1 - 0.01 then return pz - E.z0 elseif pz >= E.z1 - 0.01 then return H + E.x1 - px
+        elseif px <= E.x0 + 0.01 then return H + W + E.z1 - pz else return 2 * H + W + px - E.x0 end
+    end
+    local d = math.abs(at(x, z) - at(G.x, G.z))
+    return math.min(d, 2 * (W + H) - d) + Round.DEFAULTS.yard
+end
+
+local function assertBetweenTheBlocks(q, points, name)
+    local _, _, clear = driven(q, points, q.from or Round.yard(q.gate))
+    lu.assertTrue(clear > Round.DEFAULTS.clear - 0.1, string.format("%s: %.2f m to the maize", name, clear))
+end
+
+TestRoundBeds = {}
+
+function TestRoundBeds:testOffALaneBetweenTwoBlocks()
+    for n, size in ipairs(FIELDS) do
+        local f = inBeds(unpack(size))
+        for side in pairs(f.gates) do
+            for b, x in ipairs(f.lanes) do
+                for _, yaw in ipairs({ 0, math.pi }) do
+                    local z = f.length / 2 + 20
+                    local q = standingIn(f, { gate = f.gates[side], from = { x = x, z = z, yaw = yaw }, ahead = b == 1 })
+                    local name = string.format("field %d, gate %s, lane %d, %s", n, side, b, yaw == 0 and "up" or "down")
+                    local points, length = Round.off(rigs(), q)
+                    lu.assertNotNil(points, name)
+                    local ends = yaw == 0 and f.edge.z1 or f.edge.z0
+                    local most = math.abs(ends - z) + square(f, x, ends, side)
+                    lu.assertTrue(length < most + 10, string.format("%s: %.0f m, round the edge %.0f", name, length, most))
+                    assertBetweenTheBlocks(q, points, name)
+                end
+            end
+        end
+    end
+end
+
+--- where the change is near the end of the lane there is just the headland to turn on
+function TestRoundBeds:testOffJustBeforeTheEndOfTheLane()
+    local f = inBeds(200, 600, 3, 7.5)
+    for side in pairs(f.gates) do
+        local q = standingIn(f, { gate = f.gates[side], from = { x = f.lanes[2], z = f.length - 4, yaw = 0 } })
+        local points, length = Round.off(rigs(), q)
+        lu.assertNotNil(points, side)
+        lu.assertTrue(length < 4 + OUT + square(f, f.lanes[2], f.edge.z1, side) + 10, side .. " " .. length)
+        assertBetweenTheBlocks(q, points, side)
+    end
+end
+
+function TestRoundBeds:testBackIntoALaneBetweenTwoBlocks()
+    for n, size in ipairs(FIELDS) do
+        local f = inBeds(unpack(size))
+        for side in pairs(f.gates) do
+            for b, x in ipairs(f.lanes) do
+                for _, yaw in ipairs({ 0, math.pi }) do
+                    for _, on in ipairs({ 20, 200 }) do
+                        local z = yaw == 0 and on or f.length - on
+                        local q = standingIn(f, { gate = f.gates[side], to = { x = x, z = z, yaw = yaw } })
+                        local name = string.format("field %d, gate %s, lane %d, %s, %d m in it", n, side, b, yaw == 0 and "up" or "down", on)
+                        local points, length = Round.back(rigs(), q)
+                        lu.assertNotNil(points, name)
+                        local e = points[#points]
+                        lu.assertAlmostEquals(e.x, x, 0.1)
+                        lu.assertAlmostEquals(e.z, z, 0.1)
+                        local most = on + OUT + square(f, x, yaw == 0 and f.edge.z0 or f.edge.z1, side)
+                        -- (50 m of it round in the yard)
+                        lu.assertTrue(length < most + 60, string.format("%s: %.0f m, round the edge %.0f", name, length, most))
+                        assertBetweenTheBlocks(q, points, name)
+                    end
+                end
+            end
+        end
+    end
+end
+
+--- gates anywhere along the sides, to a little before the corners of the maize
+function TestRoundBeds:testTheGateFurtherAlongTheSide()
+    local f = inBeds(200, 600, 3, 7.5)
+    local x = f.lanes[1]
+    for _, G in ipairs({ { x = OUT, z = 30, yaw = math.pi / 2 }, { x = OUT, z = 570, yaw = math.pi / 2 },
+                         { x = -200 - OUT, z = 30, yaw = -math.pi / 2 }, { x = x + 3, z = -OUT, yaw = math.pi },
+                         { x = x - 15, z = -OUT, yaw = math.pi }, { x = -30, z = -OUT, yaw = math.pi } }) do
+        f.gates.here = G
+        local name = string.format("gate %.0f %.0f", G.x, G.z)
+        local off = standingIn(f, { gate = G, from = { x = x, z = 40, yaw = math.pi } })
+        local points, length = Round.off(rigs(), off)
+        lu.assertNotNil(points, name)
+        local round = OUT + square(f, x, f.edge.z0, "here")
+        lu.assertTrue(length < 40 + round + 10, string.format("%s: off %.0f m, round the edge %.0f", name, length, 40 + round))
+        assertBetweenTheBlocks(off, points, name)
+        local back = standingIn(f, { gate = G, to = { x = x, z = 40, yaw = 0 } })
+        points, length = Round.back(rigs(), back)
+        lu.assertNotNil(points, name)
+        lu.assertTrue(length < 40 + round + 60, string.format("%s: back %.0f m, round the edge %.0f", name, length, 40 + round))
+        assertBetweenTheBlocks(back, points, name)
+    end
+end
+
+--- out of one lane and into another, without the gate: either way round
+function TestRoundBeds:testFromLaneToLane()
+    local f = inBeds(300, 900, 4, 7.5)
+    for _, c in ipairs({ { 1, 3 }, { 3, 1 }, { 1, 2 }, { 2, 1 } }) do
+        -- (on at the end of the one into the other one's beginning there)
+        local q = standingIn(f, { gate = f.gates.near, from = { x = f.lanes[c[1]], z = 800, yaw = 0 },
+                                  to = { x = f.lanes[c[2]], z = 860, yaw = math.pi } })
+        local points, length = Round.back(rigs(), q)
+        lu.assertNotNil(points, c[1] .. " to " .. c[2])
+        lu.assertTrue(length < 100 + 40 + 2 * OUT + math.abs(f.lanes[c[1]] - f.lanes[c[2]]), length)
+        assertBetweenTheBlocks(q, points, c[1] .. " to " .. c[2])
+    end
+    -- from beside the field's edge into a lane: against the chopper's way round it is much shorter
+    local q = standingIn(f, { gate = f.gates.near, from = { x = -300 - 4, z = 800, yaw = 0 }, to = { x = f.lanes[3], z = 860, yaw = math.pi } })
+    local points, length = Round.back(rigs(), q)
+    lu.assertNotNil(points)
+    lu.assertTrue(length < 300, length)
+    assertBetweenTheBlocks(q, points, "from the edge")
+end
+
+function TestRound:testOutOfALaneOnlyTheChoppersWay()
+    -- two beds, a lane between them, the gate nearer the other way round: at its end it turns right all the same
+    local E = { x0 = -142.75, x1 = 30.25, z0 = -26.5, z1 = 226.5 }
+    local q = { edge = E, gate = { x = 30.25, z = 180, yaw = math.pi / 2 }, from = { x = -59, z = 201, yaw = 0 },
+                standing = { x0 = -116, x1 = -64, z0 = 0, z1 = 200 }, around = { { { x = -56, z = 0 }, { x = 4, z = 0 },
+                { x = 4, z = 200 }, { x = -56, z = 200 } } } }
+    local rig = Vehicles.rig({ x = 0, z = 0, yaw = 0 }, { tractor = "fendt1050", trailer = "cargos750" })
+    local free = Round.off(rig, q)
+    q.withOnly = true
+    local with = Round.off(rig, q)
+    lu.assertNotNil(free)
+    lu.assertNotNil(with)
+    lu.assertTrue(length(with) > length(free) + 100)
+    for i = 1, 60 do lu.assertTrue(with[i].x < -58.5, i .. " " .. with[i].x) end
+end
+
+function TestRound:testBackFromAPlaceOnTheRoad()
+    -- it waits on the road before the gate: from there on, not from the yard
+    local G = GATES.near
+    local at = { x = G.x - Round.DEFAULTS.roadLane, z = G.z - 22, yaw = 0 }
+    local points, _, seconds = back("near", 60, { onRoad = at })
+    lu.assertNotNil(points)
+    lu.assertAlmostEquals(points[1].x, at.x, 0.1)
+    lu.assertAlmostEquals(points[1].z, at.z, 0.1)
+    lu.assertAlmostEquals(points[#points].z, 60, 0.1)
+    local _, _, whole = back("near", 60)
+    lu.assertTrue(seconds < whole - 15)
+end
+
+function TestRound:testItTurnsRoundOnTheFieldWhereThatIsShorter()
+    -- it waits far up beside the maize, its place is further down the same side: back down and round, not once round the field
+    local rig = Vehicles.rig({ x = 0, z = 0, yaw = 0 }, { tractor = "fendt1050", trailer = "cargos750" })
+    local maize = { x0 = -60, x1 = -15, z0 = 0, z1 = 600 }
+    local points = Round.back(rig, { edge = { x0 = -86, x1 = 26, z0 = -26, z1 = 626 }, gate = { x = -20, z = -26, yaw = math.pi },
+                                     standing = maize, from = { x = 16, z = 560, yaw = 0 }, to = { x = -9, z = 200, yaw = 0 } })
+    lu.assertNotNil(points)
+    lu.assertTrue(length(points) < 560, length(points))
+end

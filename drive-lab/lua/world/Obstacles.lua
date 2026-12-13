@@ -11,6 +11,10 @@ Free polygons the user draws (convex or not). tests/test_obstacles.lua describes
   outlineClear(boxes, gap, tick)  clearance >= gap, without working the clearance out: it stops at the first sample
                         too near and leaves out those that cannot be too near, as one beside them is far from
                         everything. tick(0), optional: called after each piece of a box (a planner in time slices)
+  distanceTo(x, z)      the exact distance, worked out at once, without the grid (huge where there is no obstacle)
+  boxesClear(boxes, gap)  is every box at least `gap` m (> 0) from every obstacle: worked out exactly, edge by edge,
+                        without the grid: cheaper where every look is at a new place and the obstacles are few and simple
+                        (team.Round: long ways round a field)
 The grid's points are worked out when they are first asked for (a field's obstacles have 270000 of them, a plan on it
 asks for a few): nothing to wait for when the obstacles are made. worked: how many so far (a planner in time slices
 counts them as work).
@@ -22,6 +26,7 @@ Obstacles.__index = Obstacles
 Obstacles.DEFAULTS = { cell = 0.25, reach = 6, sampleStep = 0.5 }
 
 local floor, ceil, min, max, sin, cos, sqrt = math.floor, math.ceil, math.min, math.max, math.sin, math.cos, math.sqrt
+local abs = math.abs
 
 local function segDist2(px, pz, a, b)
     local dx, dz = b.x - a.x, b.z - a.z
@@ -64,6 +69,13 @@ function Obstacles.exactDistance(polygons, x, z)
     return isIn and -d or d
 end
 
+--- is the polygon a rectangle along x and z
+local function isUpright(poly)
+    if #poly ~= 4 then return false end
+    local a, b, c, d = poly[1], poly[2], poly[3], poly[4]
+    return (a.x == b.x and b.z == c.z and c.x == d.x and d.z == a.z) or (a.z == b.z and b.x == c.x and c.z == d.z and d.x == a.x)
+end
+
 function Obstacles.new(polygons, params)
     local self = setmetatable({}, Obstacles)
     for k, v in pairs(Obstacles.DEFAULTS) do self[k] = v end
@@ -96,7 +108,8 @@ function Obstacles.new(polygons, params)
         end
         local i0, i1 = math.floor((pminX - r - self.x0) / c), math.ceil((pmaxX + r - self.x0) / c)
         local j0, j1 = math.floor((pminZ - r - self.z0) / c), math.ceil((pmaxZ + r - self.z0) / c)
-        near[n] = { only = { poly }, i0 = i0, i1 = i1, j0 = j0, j1 = j1 }
+        near[n] = { only = { poly }, i0 = i0, i1 = i1, j0 = j0, j1 = j1, minX = pminX, maxX = pmaxX, minZ = pminZ,
+                    maxZ = pmaxZ, upright = isUpright(poly) }
     end
     self.near = near
     self.grid = {}              -- [i][j]: the distance at (x0 + i * cell, z0 + j * cell); nil: not worked out yet
@@ -145,6 +158,93 @@ function Obstacles:distance(x, z)
     local c = g0 and g0[j + 1] or self:gridPoint(i, j + 1)
     local d = g1 and g1[j + 1] or self:gridPoint(i + 1, j + 1)
     return (a * (1 - u) + b * u) * (1 - v) + (c * (1 - u) + d * u) * v
+end
+
+--- the exact distance to the nearest obstacle (negative inside one)
+function Obstacles:distanceTo(x, z)
+    local best, near = math.huge, self.near
+    for i = 1, near and #near or 0 do
+        local n = near[i]
+        -- (no nearer than the rectangle round it)
+        local dx, dz = max(n.minX - x, x - n.maxX), max(n.minZ - z, z - n.maxZ)
+        local d
+        if dx > 0 and dz > 0 then d = sqrt(dx * dx + dz * dz) else d = max(dx, dz) end
+        if d < best then
+            if n.upright then best = d else best = min(best, Obstacles.exactDistance(n.only, x, z)) end
+        end
+    end
+    return best
+end
+
+--- does the edge from (ax, az) to (bx, bz) come within `gap` of the box |x| <= hx, |z| <= hz
+local function edgeNear(ax, az, bx, bz, hx, hz, gap)
+    local gx, gz = hx + gap, hz + gap
+    if (ax >= gx and bx >= gx) or (ax <= -gx and bx <= -gx) or (az >= gz and bz >= gz) or (az <= -gz and bz <= -gz) then
+        return false
+    end
+    -- an end near the box
+    local g2 = gap * gap
+    local ox, oz = max(0, abs(ax) - hx), max(0, abs(az) - hz)
+    if ox * ox + oz * oz < g2 then return true end
+    ox, oz = max(0, abs(bx) - hx), max(0, abs(bz) - hz)
+    if ox * ox + oz * oz < g2 then return true end
+    -- a corner of the box near the edge; or the corners on both sides of it: it goes through
+    local dx, dz = bx - ax, bz - az
+    local l2 = dx * dx + dz * dz
+    local left, right = false, false
+    for corner = 1, 4 do
+        local cx, cz = (corner <= 2 and hx or -hx) - ax, (corner % 2 == 0 and hz or -hz) - az
+        local across, u = dx * cz - dz * cx, dx * cx + dz * cz
+        if across > 0 then left = true else right = true end
+        if u >= 0 and u <= l2 and across * across < g2 * l2 then return true end
+    end
+    -- (its ends are not near the box, and it is not all on one side: it can only go through)
+    if not (left and right) then return false end
+    local t0, t1 = 0, 1
+    if dx ~= 0 then
+        local p, q = (-hx - ax) / dx, (hx - ax) / dx
+        t0, t1 = max(t0, min(p, q)), min(t1, max(p, q))
+    elseif abs(ax) > hx then
+        return false
+    end
+    if dz ~= 0 then
+        local p, q = (-hz - az) / dz, (hz - az) / dz
+        t0, t1 = max(t0, min(p, q)), min(t1, max(p, q))
+    elseif abs(az) > hz then
+        return false
+    end
+    return t0 <= t1
+end
+
+--- is every box (as clearance's) at least `gap` from every obstacle
+function Obstacles:boxesClear(boxes, gap)
+    local near = self.near
+    if near == nil then return true end
+    for b = 1, #boxes do
+        local box = boxes[b]
+        local s, c = sin(box.yaw), cos(box.yaw)
+        local hz, hx, on = (box.front + box.rear) / 2, box.width / 2, (box.front - box.rear) / 2
+        local x, z = box.x + s * on, box.z + c * on         -- (its middle)
+        local round2 = (sqrt(hx * hx + hz * hz) + gap) ^ 2
+        for i = 1, #near do
+            local n = near[i]
+            local dx, dz = max(0, n.minX - x, x - n.maxX), max(0, n.minZ - z, z - n.maxZ)
+            if dx * dx + dz * dz < round2 then
+                local poly = n.only[1]
+                if inside(x, z, poly) then return false end
+                -- the polygon's edges as the box sees them
+                local p = poly[#poly]
+                local ax, az = (p.x - x) * c - (p.z - z) * s, (p.x - x) * s + (p.z - z) * c
+                for m = 1, #poly do
+                    p = poly[m]
+                    local bx, bz = (p.x - x) * c - (p.z - z) * s, (p.x - x) * s + (p.z - z) * c
+                    if edgeNear(ax, az, bx, bz, hx, hz, gap) then return false end
+                    ax, az = bx, bz
+                end
+            end
+        end
+    end
+    return true
 end
 
 --- the smallest distance of the outline's boxes to the obstacles (sampled on and in the boxes)
