@@ -955,7 +955,7 @@ local function onLanes(q, search)
             end
             return
         end
-        -- (on the road the others come the other way: no swinging out there)
+        -- (one that waits on the road closer than that to the gate turns in from there)
         local onRoadAt = q.onRoad and (q.onRoad.x - G.x) * sin(G.yaw) + (q.onRoad.z - G.z) * cos(G.yaw)
         local function roadIn(straight)
             if onRoadAt and onRoadAt < straight + 1 then return { q.onRoad } end

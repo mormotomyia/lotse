@@ -195,6 +195,11 @@ local function slicedWays()
         all[name .. " back"] = { start = Round.startBack, whole = Round.back,
                                  q = { edge = EDGE, gate = G, to = { x = 4, z = 60, yaw = 0 }, standing = BLOCK } }
     end
+    for _, how in ipairs({ "off", "back" }) do
+        all["lanes " .. how] = { start = how == "off" and Round.startOff or Round.startBack, whole = Round[how],
+                                 q = { edge = EDGE, gate = GATES.left, [how == "off" and "from" or "to"] = { x = 8, z = 60, yaw = 0 },
+                                       standing = BLOCK, with = { 10, 12, 14 }, against = { 3, 4.5 } } }
+    end
     local _, _, _, out = Round.off(rigs(), { edge = EDGE, gate = GATES.left, standing = BLOCK, ahead = true,
                                              from = { x = 8, z = 60, yaw = 0 } })
     all.others = { start = Round.startBack, whole = Round.back,
