@@ -13,6 +13,8 @@ Where to, the first that will do:
   behind  onto the lane at the beginning of this row, if it comes up behind them before the row ends (or before the one
           at the pipe is full); several crews (team.Ends): of the next row too, once they are in it
   pipe    nobody is at the pipe: right there
+One chopper alone on the field: that far on, and `full`, and it counts on one that waits (below); with several crews they
+got in each other's way there (7 of 60 fields stood still, notes/sweep-several-choppers.md).
 It belongs to the crew from the moment it has come up behind the one at the pipe (or to the pipe, if nobody is there);
 where it stands waiting beside the lane already as they come into that row, from then on (Alone.isWaiting): they come by
 for sure, and in a short row there is no time left to work out the turn again once it has come up. Its
@@ -84,7 +86,7 @@ local function places(crew, k, i, cut)
         -- it has to have come up by then
         local last = full < r.length and full or r.length - D.lastPlace - 10
         -- (one that stands there waiting as they come into the row: just before its end will do)
-        local lastWaiting = j > i and min(full, r.length) or last
+        local lastWaiting = j > i and not crew.ends and min(full, r.length) or last
         if crew.rows:canWait(j, k) and not (j == i and crew:leavesBeside(i)) then
             local first = crew:clearOfTurn(k, j)
             local along = j > i and first or max(first, cut + 30 * v)
@@ -93,7 +95,7 @@ local function places(crew, k, i, cut)
                 for n, share in ipairs(D.further) do
                     local on = along + share * (most - along)
                     -- (this row: worked out from how long it takes, inTime)
-                    if n == 1 or j > i and on > out[#out].along + 10 then
+                    if n == 1 or j > i and not crew.ends and on > out[#out].along + 10 then
                         out[#out + 1] = { row = j, along = on, waits = true, starts = starts, most = most, next = j > i,
                                           mostLate = last - over - gap }
                     end
@@ -105,7 +107,7 @@ local function places(crew, k, i, cut)
                               -- s after the row has begun it may come onto the lane at the latest
                               latest = (last - gap - D.behindFrom) * (1 / v - 1 / up), upTo = last }
         end
-        if full < r.length and j <= i + 1 then
+        if full < r.length and j <= i + 1 and not crew.ends then
             local place = crew.rows:place(k, 0, full - crew.rows.headerFront) - D.comesIn
             for _, back in ipairs({ 0, 15, 40 }) do
                 out[#out + 1] = { row = j, along = place - back, starts = starts, next = j > i, full = true }
@@ -191,7 +193,7 @@ end
 
 function Alone.isWaiting(crew, i)
     local c = crew.called
-    if not c or not c.waits or c.row ~= i or c.stale or not crew.rows.units[c.k].spot then return nil end
+    if not c or crew.ends or not c.waits or c.row ~= i or c.stale or not crew.rows.units[c.k].spot then return nil end
     local there = abs(crew.rigs[c.k].speed) < 0.05 and crew:alongRow(c.k, i) > c.along - 3
     return there and crew.lead and crew:alongRow(crew.lead, i) < c.along and c.k or nil
 end

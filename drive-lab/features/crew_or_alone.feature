@@ -11,6 +11,7 @@ Feature: An unloader belongs to a crew, or it is on its way alone (lesson 5: dri
     When it has come up behind the one at the pipe
     Then it belongs to the crew, and the turn at the end of the row is worked out with it
 
+  # (one chopper alone on the field: with several they got in each other's way there)
   # (2026-12-13: in rows shorter than 100 m nobody ever came up in time before, the chopper stood for every change)
   Scenario: Short rows: it stands there waiting when they come  [TestCrewOrAlone.testInShortRowsItIsThereInTime]
     Given a spiral of 120 m by 130 m
@@ -20,6 +21,7 @@ Feature: An unloader belongs to a crew, or it is on its way alone (lesson 5: dri
     And it stays where it is until the one at the pipe has gone by
     And the chopper hardly ever stands without a wagon: less than 15 s over the whole field
 
+  # (one chopper alone on the field, as well)
   Scenario: It sets off in time  [TestCrewOrAlone.testItSetsOffBeforeTheChopperStands]
     Given the empty one stands in the yard and it is known where the one at the pipe will be full
     Then it waits beside the lane further on in the next row, where it need not pass the place the crew turns at
