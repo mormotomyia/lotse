@@ -894,6 +894,7 @@ function showMultiResult(r) {
       h += `<tr><td>daneben geerntet</td><td><span class="${b.lost > 0 ? 'bad' : 'ok'}">${de(b.lost)} m</span> von ${de(b.harvested, 0)} m</td></tr>`;
       h += `<tr><td>Häcksler hat gewartet</td><td>${de(b.waited)} s</td></tr>`;
       h += `<tr><td>Wagen am Ende</td><td>${de(b.fill * 100, 0)} % voll</td></tr>`;
+      if (b.trips) h += `<tr><td>abgeladen</td><td>${b.trips} mal</td></tr>`;
     }
     if (vm.jackknifed) h += '<tr><td colspan="2" class="fail">eingeknickt</td></tr>';
   });
@@ -1262,9 +1263,14 @@ function drawField(r) {
   rect(far - more, b.x1 + hl + s, b.z0 - hl - s, b.z1 + hl + s, '#cfe0b4');        // the strip of grass
   rect(far, b.x1 + hl, b.z0 - hl, b.z1 + hl, '#e9dcbf');                            // harvested ground
   if (f.gate) {                                                                    // the gate and the road from it
-    const g = f.gate, c = Math.round(Math.cos(g.yaw)), n = Math.round(Math.sin(g.yaw)), w = (g.width || 12) / 2, l = 70;
+    const g = f.gate, c = Math.round(Math.cos(g.yaw)), n = Math.round(Math.sin(g.yaw)), w = (g.width || 20) / 2, l = 70;
     rect(Math.min(g.x - w * Math.abs(c), g.x + n * l), Math.max(g.x + w * Math.abs(c), g.x + n * l),
          Math.min(g.z - w * Math.abs(n), g.z + c * l), Math.max(g.z + w * Math.abs(n), g.z + c * l), '#c9c4b8');
+    // (the yard at its end, where they unload)
+    const y0 = 62, y1 = 108, yw = 28;
+    rect(Math.min(g.x + n * y0, g.x + n * y1) - yw * Math.abs(c), Math.max(g.x + n * y0, g.x + n * y1) + yw * Math.abs(c),
+         Math.min(g.z + c * y0, g.z + c * y1) - yw * Math.abs(n), Math.max(g.z + c * y0, g.z + c * y1) + yw * Math.abs(n), '#c9c4b8');
+    nameTag('Hof', X(g.x + n * (y1 - 6) + 18 * Math.abs(c)), Y(g.z + c * (y1 - 6) + 18 * Math.abs(n)), '#6f6c64');
   }
   if (f.open) rect(far, b.x0, b.z0, b.z1, '#6f9445');                              // the maize goes on
   rect(b.x0, b.x1, b.z0, b.z1, '#7fa650');
@@ -1340,9 +1346,11 @@ function drawMultiRun(r) {
   $('fleetNow').innerHTML = '<table>' + vs.map((rv, k) => {
     const s = at(rv), ahead = s.ahead ? vs[s.ahead - 1] : null;
     const away = s.pipe && typeof s.pipe.px !== 'number';       // (two unloaders: it is not this one's turn)
+    const job = s.pipe && { leaving: 'voll, fährt zum Hof', coming: 'leer, fährt zum Häcksler', waiting: 'wartet, bis der Häcksler vorbeikommt',
+      behind: 'fährt hinterher', yard: s.pipe.fill > 0 ? 'lädt auf dem Hof ab' : 'leer, steht auf dem Hof' }[s.pipe.job];
     const gap = s.ahead && typeof s.gap === 'number'
       ? `<span class="${s.gap >= s.requiredGap ? 'ok' : 'bad'}">${gapText(s)}</span> hinter ${esc(ahead ? ahead.name : s.ahead)}`
-      : away ? `<span class="hint">${s.pipe.fill > 0.5 ? (s.section > rv.course.sections.length ? 'voll, vom Feld' : 'voll, fährt vom Feld') : 'fährt hinterher'}</span> · Wagen ${de(s.pipe.fill * 100, 0)} % voll`
+      : away ? `<span class="hint">${job || (s.pipe.fill > 0.5 ? (s.section > rv.course.sections.length ? 'voll, vom Feld' : 'voll, fährt vom Feld') : 'fährt hinterher')}</span> · Wagen ${de(s.pipe.fill * 100, 0)} % voll`
       : s.pipe ? `<span class="${s.pipe.reached ? 'ok' : harvesting(r) ? 'bad' : 'hint'}">${s.pipe.reached ? 'unter dem Rohr' : harvesting(r) ? 'nicht unter dem Rohr' : 'auf dem Weg zum Rohr'}</span> · Wagen ${de(s.pipe.fill * 100, 0)} % voll`
       : '<span class="hint">niemand voraus</span>';
     return `<tr><td><span class="sw" style="background:${esc(colors[k])}"></span><b>${esc(rv.name)}</b></td>` +

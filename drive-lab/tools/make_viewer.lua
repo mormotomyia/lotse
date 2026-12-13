@@ -41,7 +41,7 @@ assert(#names > 0, "no challenges " .. prefix)
 local challenges, runs = {}, {}
 for _, name in ipairs(names) do
     local c = Json.decode(read(LAB .. "/challenges/" .. name .. ".json"))
-    local r = Lab.runMany(c)
+    local r = Lab.runMany(c, { compact = true })
     for _, v in ipairs(r.vehicles) do
         for _, sec in ipairs(v.course.sections) do
             local pts = {}

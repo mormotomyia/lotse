@@ -114,28 +114,32 @@ local CHALLENGES = {
             unloader("axion960", "cargos760", { side = "left", litresPerMetre = 140 }, T) end },
 }
 
---- a field of maize in a spiral or a bed (features/field_pattern.feature), two wagons full of it: the second unloader
---- takes over where the first one's wagon is full (features/change_wagons.feature)
+--- a field of maize in a spiral or a bed (features/field_pattern.feature), more than two wagons full of it: the second
+--- unloader takes over where the first one's wagon is full (features/change_wagons.feature), the full one unloads and
+--- comes back (features/silo_trips.feature)
 local FIELDS = {
-    ["l5-7-spirale-wechsel"] = { pattern = "spiral", across = 80, length = 90, text = "Ein ganzes Feld, 80 x 90 m Mais, "
-            .. "Vorgewende schon abgeerntet, 10 l je m². Nach etwa 400 s ist der erste Wagen fast voll und die nächste Seite zu "
-            .. "kurz zum Wechseln: Der volle fährt an der Ecke geradeaus weiter und vom Feld, nur der zweite wendet mit." },
-    ["l5-8-beet-wechsel"] = { pattern = "bed", across = 37.5, length = 200, text = "Ein Beet, 37,5 x 200 m, 10 l je m². Der "
-            .. "Wechsel mitten in der Reihe: Der volle schert nach außen aus und wird dabei weiter beladen, der zweite rückt "
-            .. "innen ans Rohr nach. Der Häcksler erntet durch. Der volle dreht um und fährt durchs Tor hinaus." },
+    ["l5-7-spirale-abladen"] = { pattern = "spiral", across = 120, length = 130, text = "Ein ganzes Feld, 120 x 130 m Mais, "
+            .. "3,5 Wagen voll. Der volle Wagen fährt zum Hof, lädt ab und kommt leer zurück. Er fährt nicht hinterher, "
+            .. "sondern dahin, wo der Häcksler gleich vorbeikommt, wartet neben der Spur und reiht sich hinter dem anderen ein." },
+    ["l5-8-beet-abladen"] = { pattern = "bed", across = 45, length = 260, text = "Ein Beet, 45 x 260 m, 2,6 Wagen voll. Der "
+            .. "Wechsel mitten in der Reihe, der volle fährt zum Hof, lädt ab und kommt leer zurück." },
+    ["l5-9-drei-abfahrer"] = { pattern = "spiral", across = 200, length = 220, unloaders = 3, unload = 120, maxTime = 5000,
+            text = "Ein großes Feld, 200 x 220 m, mit drei Abfahrern. Abladen dauert 2 Minuten. Oft fährt einer voll hinaus, "
+            .. "während ein anderer leer hereinkommt: Jeder kennt den Weg des anderen, sie kommen sich nicht in die Quere." },
 }
 for name, f in pairs(FIELDS) do
     local vehicles = { { name = "H", color = "#2e7d32", vehicle = "chopper", headerWidth = 7.5, speed = r4(10 * KMH), sections = {} } }
-    for i = 1, 2 do
-        vehicles[1 + i] = { name = ("AB"):sub(i, i), color = i == 1 and "#1f6fd1" or "#d1651f", vehicle = "rig",
+    for i = 1, f.unloaders or 2 do
+        vehicles[1 + i] = { name = ("ABC"):sub(i, i), color = ({ "#1f6fd1", "#d1651f", "#7b3fb5" })[i], vehicle = "rig",
                             tractor = "fendt1050", trailer = "cargos750", beside = { of = "H" }, sections = {} }
     end
     local file = assert(io.open(LAB .. "/challenges/" .. name .. ".json", "wb"))
     file:write(Json.encode({
         field = { pattern = f.pattern, across = f.across, length = f.length, width = 7.5, headland = 22.5, strip = 4,
-                  litresPerSquareMetre = 10, gate = { x = 3.75 - f.across / 2, z = -26.5, yaw = r4(math.pi) } },
+                  litresPerSquareMetre = 10, unload = f.unload or 20,
+                  gate = { x = 3.75 - f.across / 2, z = -26.5, yaw = r4(math.pi) } },
         vehicles = vehicles,
-        maxTime = 1500, obstacles = {}, gap = 1,
+        maxTime = f.maxTime or 1500, obstacles = {}, gap = 1,
         description = f.text .. " Geprüft: aller Mais landet im Wagen, niemand fährt durch stehenden Mais, niemand berührt "
                 .. "einen anderen, Abstand nach Regel A, niemand verlässt den Grasstreifen." }), "\n")
     file:close()
