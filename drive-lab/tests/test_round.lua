@@ -694,3 +694,55 @@ function TestRoundLanes:testEveryWayKeepsToTheLanes()
     -- (there is hardly ever none)
     lu.assertTrue(#none <= all / 100, string.format("%d of %d have no way:\n%s", #none, all, table.concat(none, "\n", 1, math.min(#none, 40))))
 end
+
+--- rows later the outermost beds are narrow, the places beside them further in: nothing but the lanes by the edge is a road
+function TestRoundLanes:testFromFurtherInTheFieldToo()
+    local all, none, wrong = 0, {}, {}
+    for _, size in ipairs({ { 120, 200 }, { 200, 600 } }) do
+        local f = inBeds(size[1], size[2], 2, 15)
+        local L = size[2]
+        f.blocks[1].x1, f.blocks[2].x0 = -15, -size[1] + 15
+        for gate, G in pairs(f.gates) do
+            for _, place in ipairs({ { x = -15 + 5, yaw = 0 }, { x = -size[1] + 15 - 5, yaw = math.pi } }) do
+                for _, along in ipairs({ 5, 45, L / 2 - 30, L / 2, L / 2 + 30, L - 20 }) do
+                    local p = { x = place.x, z = place.yaw == 0 and along or L - along, yaw = place.yaw }
+                    for _, how in ipairs({ "off", "back" }) do
+                        local q = standingIn(f, { gate = G, with = WITH, against = AGAINST, [how == "off" and "from" or "to"] = p })
+                        local points = Round[how](rigs(), q)
+                        local name = string.format("%dx%d, gate %s, %s %.0f %.0f %.0f", size[1], L, gate, how, p.x, p.z, math.deg(p.yaw))
+                        all = all + 1
+                        if points then
+                            local what = offTheLanes(q, points)
+                            if what then wrong[#wrong + 1] = name .. ": " .. what end
+                        else none[#none + 1] = name end
+                    end
+                end
+            end
+        end
+    end
+    lu.assertEquals(#wrong, 0, string.format("%d of %d ways:\n%s", #wrong, all, table.concat(wrong, "\n")))
+    lu.assertEquals(#none, 0, table.concat(none, "\n"))
+end
+
+--- the gate is beside the place: straight across the lanes, not once round the field
+function TestRoundLanes:testStraightAcrossToAGateCloseBy()
+    local f = inBeds(150, 260, 2, 15)
+    for _, side in ipairs({ { gate = "left", x = 4.5, yaw = 0, on = 1 }, { gate = "right", x = -150 - 4.5, yaw = math.pi, on = -1 } }) do
+        for _, before in ipairs({ 8, 12, 25 }) do
+            local q = standingIn(f, { gate = f.gates[side.gate], with = WITH, against = AGAINST, withOnly = true,
+                                      from = { x = side.x, z = 130 - side.on * before, yaw = side.yaw } })
+            local points, length = Round.off(rigs(), q)
+            local name = side.gate .. " " .. before
+            lu.assertNotNil(points, name)
+            lu.assertTrue(length < 80 + 26 + 45, string.format("%s: off %.0f m", name, length))
+            lu.assertNil((offTheLanes(q, points)), name)
+            q = standingIn(f, { gate = f.gates[side.gate], with = WITH, against = AGAINST,
+                                to = { x = side.x, z = 130 + side.on * (before + 3), yaw = side.yaw } })
+            points, length = Round.back(rigs(), q)
+            lu.assertNotNil(points, name)
+            -- (50 m of it round in the yard)
+            lu.assertTrue(length < 80 + 26 + 45 + 50, string.format("%s: back %.0f m", name, length))
+            lu.assertNil((offTheLanes(q, points)), name)
+        end
+    end
+end
