@@ -22,6 +22,7 @@ Ends.new(field (Rows.block, headland, strip), crews (by bed, from +x on)); a cre
 ends:update(dt) once a frame; then
 ends:holds(crew) -> does its chopper have to stop before the end of its row
 ends:room(crew, k or "chopper") -> m it may drive on (math.huge: no limit)
+Ends.straightRoom(points, k, s, room) -> m it drives on to stand straight on its lane there
 ends:stops(crew, k or "chopper") -> is it to stop somewhere before it goes on: nobody has to give way to it
 ]]
 local Rows = require("team.Rows")
@@ -37,6 +38,7 @@ Ends.DEFAULTS = {
     looksAhead = 45,        -- m ahead on its way one of the others asks
     wide = 37,              -- m harvested between two beds: from then on both may be in there, their unloaders too
     gives = 8,              -- s one that has been let in may stand before it gets there
+    earlier = 15,           -- m one that waits outside stops earlier than it has to, to stand straight
     body = 5,               -- m round a tractor's and a wagon's middle that belong to it
 }
 
@@ -85,6 +87,20 @@ function Ends.new(field, crews, opts)
     self.byBed = {}
     for _, c in ipairs(crews) do self.rooms[c], self.byBed[c.bed] = {}, c end
     return self
+end
+
+--- one that has to stop in `room` m, at s on the points { x, z, yaw, s } of its way (from the k-th on): would it stand in a
+--- bend there (changing lanes, half in the others' one), it stops before that, straight on its lane -> m
+--- (only a little earlier: round the corner of the field, or in the bend already, it stops where it has to)
+function Ends.straightRoom(points, k, s, room)
+    if room == huge then return room end
+    local last = k
+    while points[last + 1] and points[last + 1].s <= s + room do last = last + 1 end
+    if not points[last + 1] then return room end
+    local m = last
+    while m > k and abs(math.sin(2 * points[m].yaw)) > 0.05 and s + room - points[m].s < Ends.DEFAULTS.earlier do m = m - 1 end
+    if m == last or abs(math.sin(2 * points[m].yaw)) > 0.05 then return room end
+    return math.max(0, points[m].s - s)
 end
 
 --- the end a crew comes to in its row i

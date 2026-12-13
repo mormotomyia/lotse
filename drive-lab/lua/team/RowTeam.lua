@@ -40,6 +40,7 @@ local Changes = require("team.Changes")
 local Rows = require("team.Rows")
 local Round = require("team.Round")
 local Alone = require("team.Alone")
+local Ends = require("team.Ends")
 local Pattern = require("team.Pattern")
 local TurnOrder = require("team.TurnOrder")
 local Driver = require("drive.Driver")
@@ -879,6 +880,9 @@ function RowTeam:keepToEnds(speeds)
     for k, rig in ipairs(self.rigs) do
         if self:owns(k) then
             room = ends:room(self, k)
+            local d = self.rigDrivers[k]
+            local sec = self.ways[k].course.sections[d.index]
+            if room < math.huge and sec and d.projected and d.s then room = Ends.straightRoom(sec.points, d.hint or 1, d.s, room) end
             if room < math.huge then speeds[k] = math.min(speeds[k], Beside.stopWithin(room - 2, rig.deceleration, 1)) end
         end
     end

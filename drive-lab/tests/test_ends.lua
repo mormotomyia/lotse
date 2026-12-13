@@ -257,3 +257,24 @@ function TestEnds:testBesideTheEndItIsNotInThereYet()
     ends:update(0.1)
     lu.assertEquals(ends:room(a, 7), 3)
 end
+
+function TestEnds:testItWaitsStraightOnItsLane()
+    -- straight down a lane for 40 m, then a bend to the side (2 m points, as drive.Course has them)
+    local points, yaw, x, z = {}, math.pi, 25.75, 60
+    for i = 0, 35 do
+        points[#points + 1] = { x = x, z = z, yaw = yaw, s = 2 * i }
+        if i >= 20 then yaw = yaw + 0.1 end
+        x, z = x + 2 * math.sin(yaw), z + 2 * math.cos(yaw)
+    end
+    -- room to somewhere on the straight: as it is
+    lu.assertEquals(Ends.straightRoom(points, 1, 0, 30), 30)
+    -- into the bend: back to its beginning (what is ahead of it is straight there)
+    local room = Ends.straightRoom(points, 1, 0, 46)
+    lu.assertTrue(room <= 40 and room >= 34, room)
+    -- the same from where it is by then
+    lu.assertAlmostEquals(Ends.straightRoom(points, 11, 20, 26), room - 20, 0.01)
+    -- it is past that already, or the bend began long before: where it was to stop
+    lu.assertEquals(Ends.straightRoom(points, 23, 44, 2), 2)
+    lu.assertEquals(Ends.straightRoom(points, 1, 0, 66), 66)
+    lu.assertEquals(Ends.straightRoom(points, 1, 0, math.huge), math.huge)
+end

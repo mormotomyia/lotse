@@ -39,6 +39,11 @@ Feature: Several choppers on one field, a bed each (lesson 5: driving together)
     Given an unloader whose crew does not need it yet waits, and behind it one a chopper stands and waits for
     Then they change places: the first one drives to that chopper, the one behind it to the other crew
 
+  Scenario: Who waits before the end of the field waits straight on its lane  [TestEnds.testItWaitsStraightOnItsLane]
+    Given an empty one comes along the side of the field and may not drive in where the crews turn yet
+    When it would have to stop in the middle of changing over to another lane
+    Then it stops a few metres earlier, still straight on its own one, and the others pass beside it
+
   Scenario: Crews turn, or the others drive through  [TestEnds.testCrewsOrTheOthers]
     Given a crew turns at the end of the field
     When a full one on its way to the yard comes there
