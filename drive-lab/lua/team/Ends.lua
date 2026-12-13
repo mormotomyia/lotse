@@ -18,7 +18,7 @@ Ends.new(field (Rows.block, headland, strip), crews (by bed, from +x on)); a cre
   toEnd() (m its chopper has to the end of its row),
   members() (the unloaders that turn with it: their numbers), others() (those that drive through on their own),
   restOfWay(k) (places { x, z, yaw } on the rest of unloader k's way), against(k, crew, n, inside) (do unloader k and the other crew's n come against each other on the rest of their ways),
-  isBehindThem(k) (in their row, behind the one at the pipe), isAheadOfThem(k) (full, in the crew's lane before it), box(k) (unloader k: { x, z, tx, tz }), ahead(k or "chopper", inside(x, z), far) (m on its way to the first place inside)
+  waitsFor(k) (nobody is at its pipe, k comes), comesTooEarly(k, end), isBehindThem(k) (in their row, behind the one at the pipe), isAheadOfThem(k) (full, in the crew's lane before it), box(k) (unloader k: { x, z, tx, tz }), ahead(k or "chopper", inside(x, z), far) (m on its way to the first place inside)
 ends:update(dt) once a frame; then
 ends:holds(crew) -> does its chopper have to stop before the end of its row
 ends:room(crew, k or "chopper") -> m it may drive on (math.huge: no limit)
@@ -273,8 +273,9 @@ function Ends:update(dt)
                 self.held[crew] = true
             end
             for _, k in ipairs(crew:others()) do
-                local there = touches(crew:box(k), E.inside, D.body)
                 local g = E.others[k]
+                -- (let in: until all of it is out again; else only once it is really in there)
+                local there = touches(crew:box(k), E.inside, g and D.body or 0)
                 if there then
                     -- (one that is there is there, whoever else is)
                     E.others[k] = g or { since = self.time, crew = crew }
@@ -292,8 +293,8 @@ function Ends:update(dt)
                     if g then g.seen = self.time end
                     -- (behind its crew in the row it cannot go before that does)
                     local room = not g and not crew:isBehindThem(k) and crew:ahead(k, E.inside, D.looksAhead)
-                    -- (full and before its crew in their lane, or the wagon the crew that turns here waits for)
-                    if room and (E.crews[crew] and (crew:isAheadOfThem(k) or crew.lead == k and not crew.beside) or self:isWaitedFor(crew:box(k), E)) then
+                    -- (full and before its crew in their lane, or the wagon the crew stands and waits for)
+                    if room and (E.crews[crew] and (crew:isAheadOfThem(k) or crew:waitsFor(k)) or self:isWaitedFor(crew:box(k), E)) then
                         E.others[k] = { since = self.time, seen = self.time, crew = crew }
                     elseif room then
                         seen[k] = true
@@ -323,7 +324,8 @@ function Ends:update(dt)
                     local kind = a.k and "others" or "crews"
                     local against = kind == "crews" and E.others or E.crews
                     if not a.k then a.ready = self:ready(a.crew, E) end
-                    if a.k then a.ready = self:clearOf(a, E, asks) end
+                    -- (before its crew is in the row it is to join them in it would be ahead of them)
+                    if a.k then a.ready = not a.crew:comesTooEarly(a.k, E.name) and self:clearOf(a, E, asks) end
                     if a.ready and next(against) == nil and (older == nil or older == kind) then
                         a.done, again = true, true
                         if a.k then
@@ -361,6 +363,12 @@ function Ends:update(dt)
             end
         end
     end
+end
+
+--- is a vehicle (with some room round it) where crews turn or others drive through
+function Ends:isInside(box)
+    for _, E in pairs(self.ends) do if touches(box, E.inside, self.D.body) then return true end end
+    return false
 end
 
 function Ends:holds(crew) return self.held[crew] end

@@ -26,6 +26,8 @@ local function crew(bed, i, toEnd)
     c.rest, c.sure = {}, true
     function c:isSure() return self.sure end
     function c:isBehindThem() return false end
+    function c:comesTooEarly() return false end
+    function c:waitsFor(k) return self.waited == k end
     function c:restOfWay(k) return self.rest[k] or {} end
     function c:against() return false end
     function c:isWithThem() return false end
@@ -230,13 +232,28 @@ function TestEnds:testOneAtATimeAgainstEachOtherAtAGateInTheLongSide()
 
 end
 
-function TestEnds:testItsWagonComesAfterACrewThatHasTurnedWithoutOne()
-    -- the full one has left at the end of the row, the next one is further back: it belongs to the crew that turns there
+
+function TestEnds:testItsWagonMayComeToACrewThatStandsAtTheEnd()
+    -- just into its row, still at the end of the field, its wagon is full and gone: the next one has to come in there
     local a = crew(1, 2, 30)
     local ends = Ends.new(FIELD, { a })
     ends:update(0.1)
-    a.row, a.turning, a.beside, a.chopper, a.lead = 3, true, false, { x = -30, z = -15 }, 7
-    a.others_, a.boxes[7], a.room = { 7 }, { x = -59, z = 30, tx = -59, tz = 38 }, 13
+    a.row, a.turning, a.chopper = 3, true, { x = -30, z = -15 }
+    ends:update(0.1)
+    a.turning, a.beside, a.chopper = false, false, { x = 0, z = 8 }
+    a.others_, a.boxes[7], a.room, a.waited = { 7 }, { x = 22, z = 60, tx = 22, tz = 68 }, 30, 7
     ends:update(0.1)
     lu.assertEquals(ends:room(a, 7), math.huge)
+end
+
+function TestEnds:testBesideTheEndItIsNotInThereYet()
+    -- it comes along the edge of the place the crew turns at: that does not let it in
+    local a = crew(1, 2, 30)
+    local ends = Ends.new(FIELD, { a })
+    ends:update(0.1)
+    a.row, a.turning, a.chopper = 3, true, { x = -30, z = -15 }
+    a.others_, a.boxes[7], a.room = { 7 }, { x = 22, z = 16, tx = 26, tz = 23 }, 3
+    ends:update(0.1)
+    ends:update(0.1)
+    lu.assertEquals(ends:room(a, 7), 3)
 end

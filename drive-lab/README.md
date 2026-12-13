@@ -23,6 +23,7 @@ Every challenge the user gives must be solved, within that challenge's own limit
 | `lua/team/Crews.lua`, `Ends.lua`, `Behind.lua` | Several choppers, a bed each: one pool of unloaders, who may go where at the ends of the field, and the unloader behind its chopper at the first cut between two beds. |
 | `lua/team/Changes.lua`, `Round.lua` | Where the next unloader takes over from the full one; the ways off the field to the yard and back, clear of whoever else is on its way. |
 | `lua/world/CropField.lua` | The standing maize (simulation). |
+| `tools/sweep_several.lua` | How often several choppers on one field get stuck or break a rule: 60 different fields, `one <n> why` explains a standstill. |
 | `tools/make_viewer.lua` | One HTML file with finished runs, to watch without the server. |
 | `lua/Lab.lua` | One run of a challenge. It records the run, measures it against the limits, and adds the swept path of the steering held, forwards and backwards. |
 | `run.lua` | Command line: `luajit drive-lab/run.lua challenge.json` prints the run as JSON. |

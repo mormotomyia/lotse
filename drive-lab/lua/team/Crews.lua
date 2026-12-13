@@ -58,8 +58,36 @@ function Crews:assign(fills)
     end
 end
 
+--- the unloader that stands in the way of one a chopper waits for, and is not needed yet itself, does that one's job
+function Crews:changeJobs()
+    local rigs = self.pool.rigs
+    for _, urgent in ipairs(self.teams) do
+        local c = urgent.called
+        if c and not urgent.lead and not urgent.turning and not urgent.over and math.abs(rigs[c.k].speed) < 0.05 then
+            local way = urgent:restOfWay(c.k)
+            for _, other in ipairs(self.teams) do
+                local o = other.called
+                -- (or it is not let in where the other one is: its crew stands right there at the end of the field)
+                local waits = o and (other.lead or self.ends and self.ends:stops(other, o.k) and not self.ends:stops(urgent, c.k))
+                if o and other ~= urgent and waits and math.abs(rigs[o.k].speed) < 0.05 then
+                    local v = rigs[o.k]
+                    for m = 1, math.min(#way, 25) do
+                        if (way[m].x - v.x) ^ 2 + (way[m].z - v.z) ^ 2 < 16 then
+                            self.pool.owner[c.k], self.pool.owner[o.k] = other, urgent
+                            urgent:takesOver(o.k)
+                            other:takesOver(c.k)
+                            return
+                        end
+                    end
+                end
+            end
+        end
+    end
+end
+
 function Crews:update(fills, dt)
     self:assign(fills)
+    self:changeJobs()
     self.ends:update(dt)
     for i, team in ipairs(self.teams) do self.speeds[i] = team:update(fills, dt) end
     return self.speeds, self.pool.speeds
@@ -80,9 +108,11 @@ function Crews:explain()
         for k, v in ipairs(t.rigs) do
             if t:owns(k) then
                 local s = {}
-                if t.late[k] then s[#s + 1] = "late " .. t.late[k] end
-                if t.meets[k] then s[#s + 1] = string.format("meets them in row %d at %.0f", t.meets[k].row, t.meets[k].along) end
-                if t.strands[k] then s[#s + 1] = "stranded in " .. t.strands[k] end
+                local c = t.called
+                if c and c.k == k then
+                    s[#s + 1] = string.format("alone, to join them in row %d at %.0f%s%s", c.row, c.along, c.waits and ", waits there" or "",
+                            c.stale and ", but they are not there any more" or "")
+                end
                 if t.ending[k] then s[#s + 1] = "goes home from its end" end
                 if row.enters[k] then s[#s + 1] = string.format("%.0f along the row, comes in at %.0f", t:alongRow(k, t.row), row.enters[k]) end
                 if t:doing(k) ~= "yard" then

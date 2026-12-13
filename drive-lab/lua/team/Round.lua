@@ -196,9 +196,15 @@ local function meets(others, t, x, z, tx, tz)
             local px, pz, ptx, ptz = p.x, p.z, p.tx, p.tz
             local d2 = min((px - x) ^ 2 + (pz - z) ^ 2, (ptx - x) ^ 2 + (ptz - z) ^ 2,
                     (px - tx) ^ 2 + (pz - tz) ^ 2, (ptx - tx) ^ 2 + (ptz - tz) ^ 2)
-            if d2 < apart * apart then return true end
-            -- (far away it takes the other one a while to come close)
-            k = k + max(1, floor((sqrt(d2) - apart) / o.moves))
+            if d2 >= apart * apart then
+                -- (far away it takes the other one a while to come close)
+                k = k + max(1, floor((sqrt(d2) - apart) / o.moves))
+            else
+                -- one behind the other the same way is no meeting, as long as the one ahead drives on
+                local ax, az, bx, bz = x - tx, z - tz, px - ptx, pz - ptz
+                if k == n or ax * bx + az * bz < 0.3 * sqrt((ax * ax + az * az) * (bx * bx + bz * bz)) then return true end
+                k = k + 1
+            end
         end
     end
     return false

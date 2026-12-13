@@ -91,6 +91,7 @@ Rows.DEFAULTS = {
     laneBack = 60,          -- m back along that lane it keeps clear of it
     laneGap = 1,            -- m between the full one, pulled out, and the lane its way off the field keeps clear of
     slotAir = 0.4, slotMost = 2.2, -- m between an unloader in the lane between two beds and the maize; from the middle, at most
+    stopsBefore = 22,       -- m before the end of the row one that is on its way alone stops at the latest
     parks = 45,             -- m back into its bed a chopper reverses when that is done
     with = { 10, 12, 14 }, against = { 3, 4.5 },    -- team.Round's, with several crews: two can always pass each other
     toMiddle = 24,          -- m before its end in which a full one comes to the middle of that lane
@@ -513,14 +514,15 @@ function Rows:leave(k, i, along, aside, standingThen, lane, ahead, withOnly)
     local x, z = Pattern.at(row.pass, along, aside)
     -- (others: who is on a way then: RowTeam:plan)
     local others = self.others or {}
-    local key = string.format("off %d %d %.2f %.2f %s", k, i, x, z, tostring(ahead))
+    local key = string.format("off %d %d %.2f %.2f %s %s", k, i, x, z, tostring(ahead), tostring(self.bothWays))
     local known = #others > 0 and others or self.known
     local w = known[key]
     if w == nil then
         local q = { edge = Rows.edge(self.field), gate = G, from = { x = x, z = z, yaw = row.pass.yaw }, place = k,
                     standing = standingThen, around = { lane }, ahead = ahead, others = others,
                     with = self.field.whole and D.with, against = self.field.whole and D.against,
-                    withOnly = withOnly and self.field.whole and true or nil }
+                    -- (bothWays: nobody comes into that strip any more, RowTeam:plan)
+                    withOnly = withOnly and self.field.whole and not self.bothWays and true or nil }
         -- (what stands there now: its way may lead past it before the neighbour has cut it)
         for _, p in ipairs(othersOf(self.field, 0)) do q.around[#q.around + 1] = p end
         local points, _, _, trace = Round.off(u.rig, q)
@@ -571,55 +573,58 @@ function Rows:wayBack(k, i, along, standingNow, waits, others)
         to.x, to.z = Pattern.at(row.pass, along, self:laneOf(i, k))
     end
     local points, met, seconds, trace = Round.back(u.rig, { edge = Rows.edge(self.field), gate = self.field.gate, to = to,
-            standing = standingNow, from = u.stands and not u.stands.road and u.stands.pose or not u.stands and u.spot and u.spot.pose or nil,
+            standing = standingNow, from = u.stands and not u.stands.road and u.stands.pose or nil,
             onRoad = u.stands and u.stands.road and u.stands.pose or nil, place = k, others = others, around = othersOf(self.field, 0),
             with = self.field.whole and self.D.with, against = self.field.whole and self.D.against })
     if not points then return nil, met end
     return { points = points, seconds = seconds, trace = trace, row = i, along = along, waits = waits }
 end
 
---- unloader k's way ends beside row i, past its end: it goes on from there (Rows:wayBack)
-function Rows:strands(i, k)
-    local u, row = self.units[k], self.rows[i]
-    local x, z = Pattern.at(row.pass, max(row.enters[k] + 1, row.length + self.D.runOut), self:laneOf(i, k))
-    u.spot = { section = #u.list, points = #u.list[#u.list].points, pose = { x = x, z = z, yaw = row.pass.yaw }, ends = true }
+--- an unloader's way ends where it stands (u.stands = { pose, section, s (m it has driven on that one), road }); a section
+--- of its own goes on from there -> that
+function Rows:goesOnHere(u)
+    for s = #u.list, u.stands.section + 1, -1 do u.list[s] = nil end
+    local sec = u.list[u.stands.section]
+    -- (a way may go the same lane twice: where it is by how far it has driven on it)
+    local at, near, best, s = u.stands.pose, 1, math.huge, 0
+    for p, q in ipairs(sec.points) do
+        local l = sec.points[p - 1]
+        if l then s = s + math.sqrt((q.x - l.x) ^ 2 + (q.z - l.z) ^ 2) end
+        local d = (q.x - at.x) ^ 2 + (q.z - at.z) ^ 2
+        if d < best and math.abs(s - u.stands.s) < 12 then near, best = p, d end
+    end
+    for p = #sec.points, near + 1, -1 do sec.points[p] = nil end
+    if (at.x - sec.points[near].x) * sin(at.yaw) + (at.z - sec.points[near].z) * cos(at.yaw) < 0 and near > 2 then
+        sec.points[near] = nil
+    end
+    add(sec, at.x, at.z)
+    u.stands = nil
+    return newSection(u.list)
+end
+
+--- unloader k drives home from where it stands on the field (u.stands) -> has it a way
+function Rows:goesHomeFrom(k)
+    local D, u = self.D, self.units[k]
+    local points, _, _, trace = Round.off(u.rig, { edge = Rows.edge(self.field), gate = self.field.gate, from = u.stands.pose,
+            place = k, standing = self.now and self.now() or nil, around = othersOf(self.field, 0),
+            with = self.field.whole and D.with, against = self.field.whole and D.against })
+    if not points then return false end
+    local sec = self:goesOnHere(u)
+    for _, q in ipairs(points) do add(sec, q.x, q.z) end
+    u.trace, u.traceAt, u.spot = trace, 1, nil
+    return true
+end
+
+--- straight on along row i, to before its end: one that does not belong to the crew is not in the way of the turn there
+function Rows:runTo(i, k)
+    self:runOut(i, k, self.rows[i].length - self.D.stopsBefore)
 end
 
 --- unloader k takes that way
 function Rows:takeBack(k, w)
     local D, u, row = self.D, self.units[k], self.rows[w.row]
-    local sec
-    if u.stands then
-        -- (as below: what it has driven, up to where it stands)
-        for s = #u.list, u.stands.section + 1, -1 do u.list[s] = nil end
-        sec = u.list[u.stands.section]
-        -- (a way may go the same lane twice: where it is by how far it has driven on it)
-        local at, near, best, s = u.stands.pose, 1, math.huge, 0
-        for p, q in ipairs(sec.points) do
-            local l = sec.points[p - 1]
-            if l then s = s + math.sqrt((q.x - l.x) ^ 2 + (q.z - l.z) ^ 2) end
-            local d = (q.x - at.x) ^ 2 + (q.z - at.z) ^ 2
-            if d < best and math.abs(s - u.stands.s) < 12 then near, best = p, d end
-        end
-        for p = #sec.points, near + 1, -1 do sec.points[p] = nil end
-        -- (its way up to here ends where it stands; the new one is a section of its own)
-        if (at.x - sec.points[near].x) * sin(at.yaw) + (at.z - sec.points[near].z) * cos(at.yaw) < 0 and near > 2 then
-            sec.points[near] = nil
-        end
-        add(sec, at.x, at.z)
-        sec = newSection(u.list)
-        u.stands, u.spot = nil, nil
-    elseif u.spot then
-        -- (what it has driven up to there stays)
-        for s = #u.list, u.spot.section + 1, -1 do u.list[s] = nil end
-        sec = u.list[u.spot.section]
-        for p = #sec.points, u.spot.points + 1, -1 do sec.points[p] = nil end
-        -- (it has driven that one to its end)
-        if u.spot.ends then sec = newSection(u.list) end
-        u.spot = nil
-    else
-        sec = newSection(u.list)
-    end
+    local sec = u.stands and self:goesOnHere(u) or newSection(u.list)
+    u.spot = nil
     for _, q in ipairs(w.points) do add(sec, q.x, q.z) end
     u.trace, u.traceAt, u.toRow, u.field = w.trace, 1, w.row, self.field
     -- (where it was before it left does not count any more)
@@ -632,7 +637,7 @@ function Rows:takeBack(k, w)
         along = self:comeIn(k, row, sec, along + D.waitsOn, D.waitsBeside, D.waitsIn)
     end
     self:enter(w.row, k, along + 0.5)
-    self:runOut(w.row, k)
+    self:runTo(w.row, k)
 end
 
 --- one that starts in the yard, the place-th there
@@ -871,24 +876,6 @@ function Rows:turn(i, q)
         self:enter(i + 1, k, next.rigStart)
         self:runOut(i + 1, k)
     end
-    return true
-end
-
---- unloader k, further behind, through the turn after row i on its own (which of the attempts)
-function Rows:follow(i, k, number)
-    local D, next = self.D, self.rows[i + 1]
-    self:backTo(i, k)
-    if not next then self:runOut(i, k); return true end
-    local try = Rows.attempts(self.rows[i].corner)[number]
-    local T = setmetatable({}, { __index = function(_, key)
-        local v = try[key]
-        if v == nil then return D[key] end
-        return v
-    end })
-    local ok, why = self:bend(i, k, T, try, 2, true)
-    if not ok then return nil, why end
-    self:enter(i + 1, k, next.rigStart)
-    self:runOut(i + 1, k)
     return true
 end
 

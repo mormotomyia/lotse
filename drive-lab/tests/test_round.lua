@@ -576,3 +576,16 @@ function TestRound:testItTurnsRoundOnTheFieldWhereThatIsShorter()
     lu.assertNotNil(points)
     lu.assertTrue(length(points) < 560, length(points))
 end
+
+--- one drives on ahead of it the same way: that is no meeting (it keeps its distance: traffic.Traffic)
+function TestRound:testBehindAnotherTheSameWay()
+    local first = back("near", 60)
+    local _, _, _, trace = back("near", 150)        -- (it drives on further up the same side)
+    lu.assertNotNil(first)
+    local points = back("near", 60, { others = { { trace = trace, at = 4 } } })
+    lu.assertNotNil(points)
+    lu.assertAlmostEquals(length(points), length(first), 1)
+    -- but not where the other one has come to the end of its way and stands
+    local _, _, _, own = back("near", 60)
+    lu.assertNil(back("near", 60, { others = { { trace = { own[#own] }, at = 0 } } }))
+end

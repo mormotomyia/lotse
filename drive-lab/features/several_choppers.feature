@@ -35,6 +35,10 @@ Feature: Several choppers on one field, a bed each (lesson 5: driving together)
     Then it goes to the chopper whose wagon is full first
     And over the whole field unloaders have worked for more than one chopper
 
+  Scenario: The first one in the queue takes the job that is needed first  [TestCrews.testTheFirstInTheQueueTakesTheUrgentJob]
+    Given an unloader whose crew does not need it yet waits, and behind it one a chopper stands and waits for
+    Then they change places: the first one drives to that chopper, the one behind it to the other crew
+
   Scenario: Crews turn, or the others drive through  [TestEnds.testCrewsOrTheOthers]
     Given a crew turns at the end of the field
     When a full one on its way to the yard comes there

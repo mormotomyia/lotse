@@ -1,0 +1,26 @@
+Feature: An unloader belongs to a crew, or it is on its way alone (lesson 5: driving together)
+  Nothing in between (2026-12-13, after the last standstills were all about stragglers): whoever belongs to the crew is at
+  the pipe or right behind the one there. The crew turns together, worked out beforehand, nobody follows later round the
+  corner. Whoever comes back alone has a place where it will join, gives way like anyone, and belongs to the crew only
+  from the moment it has come up behind it.
+
+  Background:
+    Given a chopper with two unloaders and a third one that comes back from the yard
+
+  Scenario: It joins in a row, not in a turn  [TestCrewOrAlone.testItJoinsInARow]
+    When it has come up behind the one at the pipe
+    Then it belongs to the crew, and the turn at the end of the row is worked out with it
+
+  Scenario: Too late for this row  [TestCrewOrAlone.testNobodyFollowsRoundTheCorner]
+    Given it has not come up before the crew turns
+    Then it stops before the end of the row, out of the way of the turn
+    And from there it drives to where the crew will be next
+
+  Scenario: Where it wanted to go nobody comes any more  [TestCrewOrAlone.testItLooksForAnotherPlace]
+    Given the crew has left the row it was to join them in
+    When it stands straight and in nobody's way
+    Then it works out another place and way from there, or drives to the yard if there is none
+
+  Scenario: Nobody at the pipe  [TestCrewOrAlone.testTheNextOneTakesThePipe]
+    Given the one at the pipe is full and gone before the next one has come up
+    Then the chopper stands, and the next one comes to the pipe and belongs to the crew from then on
