@@ -195,6 +195,11 @@ local function slicedWays()
         all[name .. " back"] = { start = Round.startBack, whole = Round.back,
                                  q = { edge = EDGE, gate = G, to = { x = 4, z = 60, yaw = 0 }, standing = BLOCK } }
     end
+    for _, how in ipairs({ "off", "back" }) do
+        all["lanes " .. how] = { start = how == "off" and Round.startOff or Round.startBack, whole = Round[how],
+                                 q = { edge = EDGE, gate = GATES.left, [how == "off" and "from" or "to"] = { x = 8, z = 60, yaw = 0 },
+                                       standing = BLOCK, with = { 10, 12, 14 }, against = { 3, 4.5 } } }
+    end
     local _, _, _, out = Round.off(rigs(), { edge = EDGE, gate = GATES.left, standing = BLOCK, ahead = true,
                                              from = { x = 8, z = 60, yaw = 0 } })
     all.others = { start = Round.startBack, whole = Round.back,
@@ -588,4 +593,222 @@ function TestRound:testBehindAnotherTheSameWay()
     -- but not where the other one has come to the end of its way and stands
     local _, _, _, own = back("near", 60)
     lu.assertNil(back("near", 60, { others = { { trace = { own[#own] }, at = 0 } } }))
+end
+
+---------------------------------------------------------------------------------------------------------------------
+-- several crews on one field: the lanes round it are roads, one for each direction (q.with, q.against). Along a side a
+-- way is exactly on one of them, but for short stretches where it joins or leaves it
+
+local WITH, AGAINST = { 10, 12, 14 }, { 3, 4.5 }
+local SHORT = 3 * 1.25 * 11.1       -- m: three of its wide bends' radii
+local HEADINGS = { 0, -math.pi / 2, math.pi, math.pi / 2 }      -- with the chopper: up the left side, over, down, back
+
+--- how a way keeps to the lanes, looked at point by point -> what is wrong with it (nil: nothing)
+---   on a lane: not further than 0.3 m from one of its direction, along the side
+---   in the field's middle: on its line into or out of a lane between two blocks, or straight across to it
+---   all the rest is joining, leaving, a corner, the gate: never longer than it takes, never long at a slant
+local function offTheLanes(q, points)
+    local E = q.edge
+    local function inset(side, p)
+        if side == 1 then return E.x1 - p.x elseif side == 2 then return E.z1 - p.z
+        elseif side == 3 then return p.x - E.x0 else return p.z - E.z0 end
+    end
+    local function middle(p)
+        for side = 1, 4 do if inset(side, p) < 30 then return false end end
+        return true
+    end
+    local between, slanting, wrong, longest = 0, 0, 0, 0
+    for i = 2, #points do
+        local a, p = points[i - 1], points[i]
+        local dx, dz = p.x - a.x, p.z - a.z
+        local l = math.sqrt(dx * dx + dz * dz)
+        local yaw = math.atan2(dx, dz)
+        local inField = p.x > E.x0 and p.x < E.x1 and p.z > E.z0 and p.z < E.z1
+        local upright = math.abs(math.sin(2 * yaw)) < 0.06
+        local lane = false
+        for side, h in ipairs(HEADINGS) do
+            local along, d = math.cos(yaw - h), inset(side, p)
+            if d < 17 and inField then
+                for _, m in ipairs(along > 0 and q.with or q.against) do
+                    if math.abs(along) > 0.998 and math.abs(d - m) < 0.3 then lane = true end
+                end
+                -- (along the side in the lane of those who come the other way: closer than 4.6 m to them)
+                if along > 0.94 and d < 4.5 + 4.6 or along < -0.94 and d > 10 - 4.6 then
+                    wrong = wrong + l
+                    if wrong > SHORT then return string.format("%.0f m in the others' lane at %.0f %.0f", wrong, p.x, p.z) end
+                end
+            end
+        end
+        -- (beside a place further in: its own line, along the side but off the lanes)
+        local across = false
+        for _, t in ipairs({ q.from or q.to, q.to or q.from }) do
+            local s = math.abs((p.x - t.x) * math.cos(t.yaw) - (p.z - t.z) * math.sin(t.yaw))
+            for side, h in ipairs(HEADINGS) do
+                if math.cos(t.yaw - h) > 0.9 and inset(side, t) > 30 and s < 0.3 and upright then across = true end
+            end
+        end
+        if lane or not inField or across or upright and middle(p) then
+            between, slanting, wrong = 0, 0, 0
+        else
+            between = between + l
+            longest = math.max(longest, between)
+            if not upright and math.abs(math.sin(2 * yaw)) < 0.6 then slanting = slanting + l end
+            if between > 2 * SHORT then return string.format("%.0f m off the lanes at %.0f %.0f", between, p.x, p.z) end
+            if slanting > SHORT then return string.format("%.0f m at a slant at %.0f %.0f", slanting, p.x, p.z) end
+        end
+    end
+    return nil, longest
+end
+
+--- fields split into beds, one crew each: a lane cut between them, or still shut
+local CREWS = { { 120, 200, 2 }, { 200, 300, 3 }, { 200, 600, 2 }, { 200, 600, 3 } }
+
+--- calls visit(name, how ("off" / "back"), q) for every way a crew asks for
+local function forTheCrews(visit)
+    for _, size in ipairs(CREWS) do
+        local f = inBeds(size[1], size[2], size[3], 15)
+        local L = size[2]
+        -- beside the outermost rows (the chopper's lane, the waiting place), from below up and from above down
+        local places = {}
+        for _, aside in ipairs({ 4.5, 10 }) do
+            places[#places + 1] = { x = aside, yaw = 0, what = "left side " .. aside }
+            places[#places + 1] = { x = -size[1] - aside, yaw = math.pi, what = "right side " .. aside }
+        end
+        for b, x in ipairs(f.lanes) do
+            places[#places + 1] = { x = x - 3, yaw = 0, what = "lane " .. b .. " up", inside = true }
+            places[#places + 1] = { x = x + 3, yaw = math.pi, what = "lane " .. b .. " down", inside = true }
+        end
+        for gate, G in pairs(f.gates) do
+            for _, p in ipairs(places) do
+                local function at(along) return { x = p.x, z = p.yaw == 0 and along or L - along, yaw = p.yaw } end
+                for _, along in ipairs({ 30, L / 2, L - 30, L + 1 }) do
+                    local q = standingIn(f, { gate = G, from = at(along), with = WITH, against = AGAINST, withOnly = p.inside, place = 2 })
+                    visit(string.format("%dx%d in %d, gate %s, off from %s at %.0f", size[1], L, size[3], gate, p.what, along), "off", q)
+                end
+                for _, along in ipairs({ 0, 20, 45, L / 2, L - 60 }) do
+                    local q = standingIn(f, { gate = G, to = at(along), with = WITH, against = AGAINST, place = 3 })
+                    visit(string.format("%dx%d in %d, gate %s, back to %s at %.0f", size[1], L, size[3], gate, p.what, along), "back", q)
+                end
+            end
+        end
+    end
+end
+
+TestRoundLanes = {}
+
+function TestRoundLanes:testEveryWayKeepsToTheLanes()
+    local all, none, wrong = 0, {}, {}
+    forTheCrews(function(name, how, q)
+        local points = Round[how](rigs(), q)
+        all = all + 1
+        if not points then
+            none[#none + 1] = name
+        else
+            local what = offTheLanes(q, points)
+            if what then wrong[#wrong + 1] = name .. ": " .. what end
+        end
+    end)
+    lu.assertEquals(#wrong, 0, string.format("%d of %d ways:\n%s", #wrong, all, table.concat(wrong, "\n", 1, math.min(#wrong, 40))))
+    -- (there is hardly ever none)
+    lu.assertTrue(#none <= all / 100, string.format("%d of %d have no way:\n%s", #none, all, table.concat(none, "\n", 1, math.min(#none, 40))))
+end
+
+--- rows later the outermost beds are narrow, the places beside them further in: nothing but the lanes by the edge is a road
+function TestRoundLanes:testFromFurtherInTheFieldToo()
+    local all, none, wrong = 0, {}, {}
+    for _, size in ipairs({ { 120, 200 }, { 200, 600 } }) do
+        local f = inBeds(size[1], size[2], 2, 15)
+        local L = size[2]
+        f.blocks[1].x1, f.blocks[2].x0 = -15, -size[1] + 15
+        for gate, G in pairs(f.gates) do
+            for _, place in ipairs({ { x = -15 + 5, yaw = 0 }, { x = -size[1] + 15 - 5, yaw = math.pi } }) do
+                for _, along in ipairs({ 5, 45, L / 2 - 30, L / 2, L / 2 + 30, L - 20 }) do
+                    local p = { x = place.x, z = place.yaw == 0 and along or L - along, yaw = place.yaw }
+                    for _, how in ipairs({ "off", "back" }) do
+                        local q = standingIn(f, { gate = G, with = WITH, against = AGAINST, [how == "off" and "from" or "to"] = p })
+                        local points = Round[how](rigs(), q)
+                        local name = string.format("%dx%d, gate %s, %s %.0f %.0f %.0f", size[1], L, gate, how, p.x, p.z, math.deg(p.yaw))
+                        all = all + 1
+                        if points then
+                            local what = offTheLanes(q, points)
+                            if what then wrong[#wrong + 1] = name .. ": " .. what end
+                        else none[#none + 1] = name end
+                    end
+                end
+            end
+        end
+    end
+    lu.assertEquals(#wrong, 0, string.format("%d of %d ways:\n%s", #wrong, all, table.concat(wrong, "\n")))
+    lu.assertEquals(#none, 0, table.concat(none, "\n"))
+end
+
+--- the gate is beside the place: straight across the lanes, not once round the field
+function TestRoundLanes:testStraightAcrossToAGateCloseBy()
+    local f = inBeds(150, 260, 2, 15)
+    for _, side in ipairs({ { gate = "left", x = 4.5, yaw = 0, on = 1 }, { gate = "right", x = -150 - 4.5, yaw = math.pi, on = -1 } }) do
+        for _, before in ipairs({ 8, 12, 25 }) do
+            local q = standingIn(f, { gate = f.gates[side.gate], with = WITH, against = AGAINST, withOnly = true,
+                                      from = { x = side.x, z = 130 - side.on * before, yaw = side.yaw } })
+            local points, length = Round.off(rigs(), q)
+            local name = side.gate .. " " .. before
+            lu.assertNotNil(points, name)
+            lu.assertTrue(length < 80 + 26 + 45, string.format("%s: off %.0f m", name, length))
+            lu.assertNil((offTheLanes(q, points)), name)
+            q = standingIn(f, { gate = f.gates[side.gate], with = WITH, against = AGAINST,
+                                to = { x = side.x, z = 130 + side.on * (before + 3), yaw = side.yaw } })
+            points, length = Round.back(rigs(), q)
+            lu.assertNotNil(points, name)
+            -- (50 m of it round in the yard)
+            lu.assertTrue(length < 80 + 26 + 45 + 50, string.format("%s: back %.0f m", name, length))
+            lu.assertNil((offTheLanes(q, points)), name)
+        end
+    end
+end
+
+--- at the end of a strip between two beds, pulled out to the side, its crew beside it up to a little beyond the end (its
+--- wagon may not cut in there)
+local function besideItsCrew(gate, more)
+    local E = { x0 = -222.75, x1 = 30.25, z0 = -26.5, z1 = 326.5 }
+    local function box(x0, x1, z0, z1) return { { x = x0, z = z0 }, { x = x1, z = z0 }, { x = x1, z = z1 }, { x = x0, z = z1 } } end
+    local q = { edge = E, gate = gate, with = WITH, against = AGAINST, withOnly = true, place = 2,
+                standing = { x0 = -122, x1 = -70.4, z0 = 0, z1 = 300 }, from = { x = -132.8, z = 0, yaw = math.pi },
+                around = { box(-130.4, -122, -6, 60), box(-62.9, -3.75, 0, 300), box(-196.25, -137, 0, 300) } }
+    for k, v in pairs(more or {}) do q[k] = v end
+    return q
+end
+
+function TestRoundLanes:testOutOfAStripBesideItsCrew()
+    for name, gate in pairs({ far = { x = -96, z = 326.5, yaw = 0 }, near = { x = -96, z = -26.5, yaw = math.pi },
+                              left = { x = 30.25, z = 150, yaw = math.pi / 2 } }) do
+        local q = besideItsCrew(gate)
+        local points = Round.off(rigs(), q)
+        lu.assertNotNil(points, name)
+        lu.assertNil((offTheLanes(q, points)), name)
+    end
+end
+
+--- only the choppers' way round, but the gate is in the side the strip leads to: to it at once, not once round the field
+function TestRoundLanes:testOutOfAStripToAGateOnTheOtherHand()
+    for _, aside in ipairs({ 15, 30, 45, 70 }) do
+        local q = besideItsCrew({ x = -132.8 - aside, z = -26.5, yaw = math.pi })
+        local points, length = Round.off(rigs(), q)
+        lu.assertNotNil(points, aside)
+        lu.assertTrue(length < aside + 26 + 80 + 20, string.format("%d m aside: %.0f m", aside, length))
+        lu.assertNil((offTheLanes(q, points)), aside)
+    end
+end
+
+--- somebody stands in the short way: it waits a little rather than going all round the field; far shorter ways round are fine
+function TestRoundLanes:testItRatherWaitsThanGoingRoundTheField()
+    local f = inBeds(200, 600, 2, 15)
+    local q = standingIn(f, { gate = f.gates.left, to = { x = f.lanes[1] + 3, z = 560, yaw = math.pi }, with = WITH, against = AGAINST })
+    local points, length = Round.back(rigs(), q)
+    lu.assertNotNil(points)
+    lu.assertTrue(length < 650, length)
+    local stands = {}
+    for k = 1, 1000 do stands[k] = { x = f.edge.x1 - 10, z = 450, tx = f.edge.x1 - 4, tz = 450 } end
+    q.others = { { trace = stands, at = 0 } }
+    local none, met = Round.back(rigs(), q)
+    lu.assertNil(none)
+    lu.assertTrue(met)
 end
