@@ -1,0 +1,49 @@
+Feature: Several choppers on one field, a bed each (lesson 5: driving together)
+  The field is split into beds (field_pattern.feature), each chopper cuts its own. All start at the same end, each up the
+  left side of its bed; the first cut between two beds: opening_cut.feature.
+  Agreed before: all unloaders are one pool, whichever is free goes to the chopper that needs one next. Choppers wait for
+  each other as long as needed. Nobody waits where he is in another's way.
+
+  Two neighbours use the strip between their beds in turn: one up it, then the other one down it. As long as it is too
+  narrow for both, the next one comes in only when the one before has left it.
+
+  At each end of the field either the crews turn or the unloaders drive through on their way to the yard and back, not both:
+  whoever asks first, all others of the same kind who can go along. So nobody waits for ever, and nobody waits in there
+  for somebody who has to wait outside.
+
+  Background:
+    Given a field whose headland is harvested, 3 rounds of 7.5 m, a 4 m strip of grass round it and a gate to the road
+    And 10 litres of maize on every square metre
+    And choppers with a 7.5 m header that harvest at 10 km/h, unloaders each a Fendt 1050 with a Cargos 750
+
+  Scenario: Two choppers, a bed each  [TestSeveralChoppers.testTwoChoppersABedEach]
+    Given 120 m by 200 m of maize, 2 choppers and 4 unloaders
+    Then all of it is harvested into the wagons, none beside them
+    And nobody drove through standing maize, touched another, broke rule A or left the field except through the gate
+
+  Scenario: Three choppers on a field that matters  [TestSeveralChoppers.testThreeChoppersOnABigField]
+    Given 200 m by 600 m of maize, 3 choppers and 9 unloaders
+    Then all of it is harvested into the wagons, none beside them
+    And nobody drove through standing maize, touched another, broke rule A or left the field except through the gate
+
+  Scenario: In the strip between two beds one after the other  [TestSeveralChoppers.testInTheStripOneAfterTheOther]
+    Given the strip between two beds is narrower than three rounds
+    Then the two choppers next to it are never in it at the same time
+
+  Scenario: One pool  [TestSeveralChoppers.testOnePool]
+    When an unloader is empty in the yard
+    Then it goes to the chopper whose wagon is full first
+    And over the whole field unloaders have worked for more than one chopper
+
+  Scenario: Crews turn, or the others drive through  [TestEnds.testCrewsOrTheOthers]
+    Given a crew turns at the end of the field
+    When a full one on its way to the yard comes there
+    Then it waits before that end, and other crews that come there after it wait until it is through
+
+  Scenario: Crews turn together  [TestEnds.testCrewsTurnTogether]
+    Given all crews come to the end of the field at about the same time
+    Then each turns as soon as the one whose strip it goes into has left it, without waiting for the others' whole turn
+
+  Scenario: The chopper that has done its bed is in nobody's way  [TestSeveralChoppers.testDoneItIsInNobodysWay]
+    When a chopper has cut the last of its bed
+    Then it reverses into its own bed and stays there, and its unloaders drive to the yard

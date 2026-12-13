@@ -121,7 +121,9 @@ end
 function TestSiloTrips:testARoundedSampleKeepsTheFieldAndThePipe()
     local Lab = require("Lab")
     local s = Lab.compactSample({ t = 1, x = 2, z = 3, yaw = 0, speed = 1, row = 4, cutTo = 12.3456,
+                                  gap = 7.123, requiredGap = 8.456, ahead = 2,
                                   pipe = { x = 1.2345, z = 2, px = 3, pz = 4, fill = 0.12345, reached = true, job = "pipe" } })
+    lu.assertEquals({ s.gap, s.requiredGap, s.ahead }, { 7.12, 8.46, 2 })
     lu.assertEquals(s.row, 4)
     lu.assertEquals(s.cutTo, 12.35)
     lu.assertEquals(s.pipe, { x = 1.23, z = 2, px = 3, pz = 4, fill = 0.1235, reached = true, job = "pipe" })

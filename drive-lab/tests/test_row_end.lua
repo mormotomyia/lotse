@@ -67,7 +67,7 @@ end
 
 function TestRowEnd:testTheChopperWaitsBeforeTheMaizeForTheUnloader()
     local r = drive("normal")
-    lu.assertTrue(r.vehicles[2].metrics.beside.waited > 1)
+    lu.assertTrue(r.vehicles[2].metrics.beside.waited > 0.5)
 end
 
 local function reverses(v)

@@ -199,6 +199,13 @@ Vehicles.TRAILERS = {
     },
 }
 
+--- the wagon's box the crop falls into, m behind the hitch: on the Cargos 750 1.17 to 9.99, 0.735 m beyond where the pipe
+--- is aimed at each end (its exactFillRootNode; taken for the others too)
+local function withBox(load)
+    load.box = load.box or { first = load.first - 0.735, last = load.last + 0.735, width = 2.3 }
+    return load
+end
+
 --- a trailer's data with everything worked out: axles, steering rules, its pivot and its box round the pivot
 function Vehicles.trailer(spec)
     local t = type(spec) == "string" and assert(Vehicles.TRAILERS[spec], "no trailer " .. spec) or spec
@@ -217,7 +224,7 @@ function Vehicles.trailer(spec)
     return { axles = axles, steering = steering, pivot = pivot, front = front, rear = rear, width = t.width or 3,
              towbarLength = bar, towbarWidth = t.drawbar and t.drawbar.width or 0.4,
              -- where the pipe is aimed at, m behind the hitch: `first` until it is startFill full, at `last` when full
-             load = t.load or { first = bar + 1, last = pivot + rear - 1, startFill = 0.25, capacity = 40000 },
+             load = withBox(t.load or { first = bar + 1, last = pivot + rear - 1, startFill = 0.25, capacity = 40000 }),
              track = t.track or 2.4, tyreRadius = t.tyreRadius or 0.6, tyreWidth = t.tyreWidth or 0.5,
              name = type(spec) == "string" and spec or t.name }
 end
@@ -367,6 +374,27 @@ function Rig:loadDistance(fill)
     return l.first + (l.last - l.first) * f
 end
 
+--- does the wagon's box touch a chopper's trigger (Vehicles.CHOPPER.pipe) at (px, pz), facing (fx, fz), all of it
+--- `margin` m smaller
+function Rig:boxIn(T, px, pz, fx, fz, margin)
+    local B = self.trailerSpec.load.box
+    local hx, hz = self:hitch()
+    local sx, cz = math.sin(self.trailerYaw), math.cos(self.trailerYaw)
+    for d = B.first, B.last, 0.4 do
+        for side = -1, 1 do
+            local dx = hx - sx * d + cz * side * B.width / 2 - px
+            local dz = hz - cz * d - sx * side * B.width / 2 - pz
+            local behind, aside = -(dx * fx + dz * fz), math.abs(dx * fz - dz * fx)
+            if behind >= -T.ahead + margin and behind <= T.last - margin then
+                local half = T.half
+                if behind > T.full then half = half - (T.half - T.halfEnd) * (behind - T.full) / (T.last - T.full) end
+                if aside <= half - margin then return true end
+            end
+        end
+    end
+    return false
+end
+
 --- that point in the world
 function Rig:loadPoint(fill)
     local hx, hz = self:hitch()
@@ -404,7 +432,10 @@ Vehicles.CHOPPER = {
     -- (z 0.570 .. 2.418), up to 110 deg each way from straight back; its end is about 5.1 m out. reach: how far from
     -- where it turns the wagon's loading point may be, beside the chopper: 14 m to the side is what the Jaguar 990
     -- and 900 still load in the game (notes/pipe-reach.md; the 980 about 13).
-    pipe = { behind = 0, length = 5.1, reach = 14, maxAngle = math.rad(110) },
+    -- trigger: the area (it does not turn with the pipe) the wagon's box has to touch: `half` m to each side from
+    -- `ahead` m ahead of there to `full` m behind it, then narrowing to `halfEnd` at `last` m
+    pipe = { behind = 0, length = 5.1, reach = 14, maxAngle = math.rad(110),
+             trigger = { ahead = 1, full = 8.4, last = 18.3, half = 12.9, halfEnd = 4.1 } },
 }
 
 function Vehicles.chopper(pose, params)
@@ -412,6 +443,20 @@ function Vehicles.chopper(pose, params)
     self:init(pose, params, Vehicles.CHOPPER)
     self.kind = "chopper"
     return self
+end
+
+--- does its pipe load the wagon of a rig filled to `fill`, where both stand (notes/pipe-reach.md)
+function Chopper:loads(rig, fill)
+    local P = self.pipe
+    local fx, fz = math.sin(self.yaw), math.cos(self.yaw)
+    local px, pz = self.x - fx * P.behind, self.z - fz * P.behind
+    local x, z = rig:loadPoint(fill)
+    local dx, dz = x - px, z - pz
+    local d = math.sqrt(dx * dx + dz * dz)
+    local angle = math.acos(math.max(-1, math.min(1, -(dx * fx + dz * fz) / math.max(d, 1e-9))))
+    -- (the crop flies 20 m from the pipe: the box begins nearer than that wherever it touches the trigger)
+    if angle > P.maxAngle then return false end
+    return d <= P.reach or rig:boxIn(P.trigger, px, pz, fx, fz, 0)
 end
 
 function Chopper:step(dt, cmd)

@@ -12,7 +12,7 @@ wagon would be full. How much stands on each pass is known, so the places are kn
 Changes.plan(passes (team.Pattern), { litresPerSquareMetre, capacity (l, by unloader), fill (by unloader, 0..1),
   first, cut (the pass the chopper is in and how many m of it are cut: from there on; nil: the whole field),
   ready (the next one comes up behind the one at the pipe that many m into the first pass; nil: it is there),
-  refused = { [Changes.key] = true } (places that turned out to have no way off the field) })
+  atEndOnly = { [pass] = true } (no room there to change within the pass), refused = { [Changes.key] = true } (places that turned out to have no way off the field) })
   -> { [pass] = { from, to (unloaders), at (m of it cut when the pipe turns over to the next one; nil: at its end) } }
 They take over in their order, each once.
 ]]
@@ -52,7 +52,7 @@ function Changes.plan(passes, opts)
                 local at = math.min(L - D.toEnd, (upTo - starts[i]) / perMetre[i])
                 local first = math.max(D.fromStart, (taken - starts[i]) / perMetre[i] + D.fromStart)
                 if i == (opts.first or 1) then first = math.max(first, (opts.ready or 0) + D.fromStart) end
-                if at >= first and not refused[Changes.key(k, i)] then
+                if at >= first and not refused[Changes.key(k, i)] and not (opts.atEndOnly and opts.atEndOnly[i]) then
                     change, pass = { from = k, to = k + 1, at = at }, i
                     taken = starts[i] + at * perMetre[i]
                 end

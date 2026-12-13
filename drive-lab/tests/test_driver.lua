@@ -324,3 +324,17 @@ function TestDriverSpeedCap:testTheProfilesOfANewCourseCanBeWorkedOutBeforehand(
     -- the old course's profiles are let go
     lu.assertNil(d.profiles[first.sections[1]])
 end
+
+function TestDriver:testAWayThatHasBecomeShorterWhereItStands()
+    -- its way is cut off where it stands and goes on otherwise: it drives on from there
+    local Driver, Course, Vehicles = require("drive.Driver"), require("drive.Course"), require("sim.Vehicles")
+    local rig = Vehicles.rig({ x = 0, z = 0, yaw = 0 }, { tractor = "fendt1050", trailer = "cargos750" })
+    local driver = Driver.new(rig, Course.new({ { points = { { x = 0, z = 0 }, { x = 0, z = 200 } } } }), { speed = 5 })
+    for _ = 1, 400 do rig:step(0.05, driver:update(0.05, { pose = rig:pose(), trailer = rig:trailerPose() })) end
+    while rig.speed > 0.01 do rig:step(0.05, driver:update(0.05, { pose = rig:pose(), trailer = rig:trailerPose(), speedCap = 0 })) end
+    driver:extend(Course.new({ { points = { { x = 0, z = 0 }, { x = 0, z = rig.z } } },
+                               { points = { { x = 0, z = rig.z }, { x = 0, z = rig.z + 60 } } } }))
+    for _ = 1, 600 do rig:step(0.05, driver:update(0.05, { pose = rig:pose(), trailer = rig:trailerPose() })) end
+    lu.assertTrue(driver:isFinished())
+    lu.assertTrue(math.abs(rig.x) < 0.2)
+end

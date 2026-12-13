@@ -131,7 +131,11 @@ end
 --- the section it is on up to there are the same (team.RowTeam: ways that grow row by row).
 function Driver:extend(course)
     self.course, self.profiles = course, nil
-    if self.index <= #course.sections then self.arrived = false end
+    if self.index <= #course.sections then
+        self.arrived = false
+        -- (cut off where it stands: not beyond its end)
+        if self.hint then self.hint = math.min(self.hint, #course.sections[self.index].points) end
+    end
 end
 
 --- the profiles of a course it will drive, worked out beforehand (a planner in time slices: tick() once per point,

@@ -20,6 +20,7 @@ Every challenge the user gives must be solved, within that challenge's own limit
 | `lua/team/Beside.lua` | The unloader beside its chopper: its way beside the chopper's course, and how fast each of the two may drive so the pipe stays over the wagon. |
 | `lua/team/Pattern.lua` | In which order a chopper cuts a field: a spiral, a bed; the field split into beds. |
 | `lua/team/Rows.lua`, `RowTeam.lua`, `TurnOrder.lua` | Row by row over a field with one unloader or more: the ways with the turns, all speeds, who goes first where in a turn, and where an empty one waits for the crew. |
+| `lua/team/Crews.lua`, `Ends.lua`, `Behind.lua` | Several choppers, a bed each: one pool of unloaders, who may go where at the ends of the field, and the unloader behind its chopper at the first cut between two beds. |
 | `lua/team/Changes.lua`, `Round.lua` | Where the next unloader takes over from the full one; the ways off the field to the yard and back, clear of whoever else is on its way. |
 | `lua/world/CropField.lua` | The standing maize (simulation). |
 | `tools/make_viewer.lua` | One HTML file with finished runs, to watch without the server. |

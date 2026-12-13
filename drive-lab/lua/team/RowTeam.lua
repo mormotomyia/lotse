@@ -35,6 +35,7 @@ one at a time.
 They are a team all the time (traffic.Traffic: their ways beside each other are no merge); rule A holds between them.
 ]]
 local Beside = require("team.Beside")
+local Behind = require("team.Behind")
 local Changes = require("team.Changes")
 local Rows = require("team.Rows")
 local Round = require("team.Round")
@@ -53,6 +54,7 @@ RowTeam.DEFAULTS = {
     clear = 0.2,                -- m between an outline on its way round and the maize or the edge, at least
     lateralAcceleration = 1.0,  -- m/s^2 ... in its bends about as fast as plan.Planner drove them in thought (3 m/s)
     reactionTime = 0.3,
+    comesOnto = 30,             -- m before and after the row that may count as on the lane beside it
     onLane = 0.8, aligned = math.cos(math.rad(8)),
     slot = 0.5,                 -- s between the moments driven in thought
     quickEnough = 13,           -- slots longer than the chopper alone: a way round that good is taken at once
@@ -61,9 +63,12 @@ RowTeam.DEFAULTS = {
     headStart = 2,              -- s later than reckoned it may set off
     runUp = 20,                 -- m they are driven in thought before that
     longest = 240,              -- s a turn may take at most
-    standstillGap = 5.5, sideMargin = 0.5,      -- rule A, with what traffic.Traffic keeps in hand
+    standstillGap = 5.9, sideMargin = 0.5,      -- rule A, with what traffic.Traffic keeps in hand
     offWay = 0.15,              -- m more each side: it does not drive quite as in thought
     short = 0.3,                -- m it stands before the place it may not pass yet
+    fallsBack = 3.5,            -- m: it loads behind the chopper closer than rule A; before the turn it lets it go so far ahead
+    afterIt = 4,                -- m past the end of the row it waits there until the chopper stands before the next one
+    comesWith = 130,            -- m
     chasing = 5,                -- m/s on average: one that far behind is still there for the turn
     lastPlace = 45,             -- m before the end of a row: later than that nothing on it is worked out again
     comesIn = 14,               -- m behind its place at the pipe it comes onto the lane, if nobody is at the pipe
@@ -71,6 +76,7 @@ RowTeam.DEFAULTS = {
     holdAt = 25,                -- m before the end of a row the chopper waits for that place
     looksAhead = 45,            -- m ahead on its way one looks for such a place
     gateRoom = 20,              -- m round the gate where only one drives at a time
+    meetApart = 4.6,            -- m between the middles of two that pass each other, at least
     again = 5,                  -- s until a way back is looked for again where there was none
     rowsAhead = 3,              -- that many rows on it may wait for the crew
     inTime = 5,                 -- s it is there before them, at least
@@ -94,47 +100,88 @@ local function wayOf(sections, how)
     return like
 end
 
+--- The unloaders, one pool for all crews on a field: makeRigs (by unloader: make(pose)), opts as RowTeam.prepare.
+--- owner (by unloader): the crew it works for, nil: nobody's, in the yard; called: it is to set off for its crew
+function RowTeam.newPool(makeRigs, opts)
+    local pool = { makeRigs = makeRigs, how = opts.rigs or {}, models = {}, fills = {}, state = {}, ways = {}, zeroS = {},
+                   speeds = {}, units = {}, owner = {}, called = {} }
+    for k, make in ipairs(makeRigs) do
+        pool.models[k] = make({ x = 0, z = 0, yaw = 0 })
+        pool.fills[k] = opts.fill and opts.fill[k] or 0
+        pool.zeroS[k] = {}
+    end
+    return pool
+end
+
 --- The crew before they set off: the chopper's way over the whole field, the unloaders' to the second row.
 --- makeChopper(pose), makeRigs (by unloader: make(pose)): vehicles as the mod foresees them; opts: fill (by unloader);
 --- chopper, rigs (by unloader): how each is driven (drive.Driver's options: speed, reverseSpeed, lateralAcceleration)
 --- The first unloader is at the pipe, the second one behind it, more of them wait in the yard.
+--- Several crews (team.Crews): opts.pool, makeRigs is not used; opts.crew = { the one at the pipe, the one behind it }.
 --- -> the team (chopperWay, ways (by unloader): course, starts, its options); RowTeam:start before the first update;
 ---    or nil, { row, reason }
 function RowTeam.prepare(field, makeChopper, makeRigs, opts)
     local self = setmetatable({}, RowTeam)
     local at0 = { x = 0, z = 0, yaw = 0 }
-    self.field, self.makeChopper, self.makeRigs, self.how = field, makeChopper, makeRigs, opts.rigs or {}
-    self.models, self.fills = {}, {}
-    for k, make in ipairs(makeRigs) do
-        self.models[k] = make(at0)
-        self.fills[k] = opts.fill and opts.fill[k] or 0
-    end
+    local pool = opts.pool or RowTeam.newPool(makeRigs, opts)
+    self.pool, self.field, self.bed, self.makeChopper, self.makeRigs, self.how = pool, field, field.bed, makeChopper,
+            pool.makeRigs, pool.how
+    self.models, self.fills = pool.models, pool.fills
     self.litres = field.expected or field.litresPerSquareMetre or 10
-    self.rows = Rows.new(field, makeChopper(at0), self.models)
+    self.rows = Rows.new(field, makeChopper(at0), self.models, nil, pool.units)
     self.chopperWay = wayOf(self.rows.chopper, opts.chopper)
     self.order, self.team, self.teamOut, self.planned, self.free, self.late, self.meets = {}, {}, {}, {}, {}, {}, {}
     self.strands, self.tooLate = {}, {}
-    self.state, self.ways, self.zeroS, self.rigSpeeds = {}, {}, {}, {}
-    self.row, self.beside, self.time = 1, true, 0
-    self.lead, self.second = 1, makeRigs[2] and 2 or nil
-    for k = 1, #makeRigs do
-        self.state[k], self.zeroS[k] = "crew", {}
-        if k > 2 then
-            assert(field.gate, "more than two unloaders wait in the yard: the field needs a gate")
-            self.rows:inTheYard(k, k)
-            self.state[k] = "yard"
-            self:newWay(k)
+    self.ending = {}                        -- (several crews: the bed is done, off the field from where its way ends)
+    self.lookedAt = {}                      -- (s: when one on the road looks for another way again)
+    self.before = {}                        -- (full ones that drive on ahead of the others in their lane)
+    self.followers = {}                     -- (full ones in the lane between two beds, behind the others: in which row)
+    self.state, self.ways, self.zeroS, self.rigSpeeds = pool.state, pool.ways, pool.zeroS, pool.speeds
+    self.row, self.beside, self.time, self.cut = 1, true, 0, 0
+    local crew = opts.crew or { 1, pool.makeRigs[2] and 2 or nil }
+    self.lead, self.second = crew[1], crew[2]
+    for _, k in ipairs(crew) do pool.state[k], pool.owner[k] = "crew", self end
+    if not opts.crew then
+        for k = 3, #pool.makeRigs do
+            self:waitsInYard(k)
+            pool.owner[k] = self
         end
     end
-    self.rows:setOff(1, self.second, self.fills[1])
+    self.atEndOnly = {}
+    for i in ipairs(self.rows.rows) do self.atEndOnly[i] = self.rows:isNarrow(i, self.lead) or nil end
+    self.rows:setOff(self.lead, self.second, self.fills[self.lead])
     local ok, reason = self:plan(1, 0)
     if not ok then return nil, { row = 1, reason = reason } end
     return self
 end
 
+--- unloader k starts in the yard
+function RowTeam:waitsInYard(k)
+    assert(self.field.gate, "more than two unloaders wait in the yard: the field needs a gate")
+    self.rows:inTheYard(k, k)
+    self.state[k] = "yard"
+    self:newWay(k)
+end
+
+function RowTeam:owns(k) return self.pool.owner[k] == self end
+
+--- several crews: could one more unloader be sent to this one now; unloader k is
+function RowTeam:needsOne()
+    if self.over or self.second or not self:isNeeded(self.row, self.cut) then return false end
+    for k, owner in pairs(self.pool.owner) do
+        if owner == self and (self.pool.called[k] or self.state[k] == "coming") then return false end
+    end
+    return true
+end
+function RowTeam:takes(k)
+    self.late[k], self.meets[k], self.strands[k], self.free[k], self.followers[k], self.ending[k] = nil, nil, nil, nil, nil, nil
+    self.rows.units[k].spot, self.tryAgain = nil, 0
+end
+
 --- the vehicles and their drivers (by unloader; each on its way's course); onWay(k, course): an unloader's way has grown
 function RowTeam:start(chopper, rigs, chopperDriver, rigDrivers, onWay)
     self.chopper, self.rigs, self.chopperDriver, self.rigDrivers, self.onWay = chopper, rigs, chopperDriver, rigDrivers, onWay
+    self.pool.drivers = rigDrivers
     for i in pairs(self.planned) do self:besides(i) end
 end
 
@@ -191,6 +238,8 @@ function RowTeam:isNear(i, cut)
     local r = self.rows.rows[i]
     if not r.enters[k] or self.late[k] == i then return false end
     local there = r.length - behind(self.models[self.lead], self.models[k], 0)
+    -- (several crews: only who comes round the corner with them; one further back asks for the end of the field itself)
+    if self.ends and r.enters[k] - self:alongRow(k, i) > RowTeam.DEFAULTS.comesWith then return false end
     return there - self:alongRow(k, i) <= math.max(0, r.length - cut) / self.chopperWay.speed * RowTeam.DEFAULTS.chasing
 end
 
@@ -215,7 +264,7 @@ function RowTeam:plan(i, cut, now)
             change = { from = lead, to = second, now = math.max(r.enters[lead], self:alongRow(lead, i)) + 1 }
         elseif self.field.gate and crew[2] then
             local function capacity(k) return rows.units[k].rig.trailerSpec.load.capacity end
-            change = Changes.plan(rows.passes, { litresPerSquareMetre = self.litres, first = i, cut = cut, refused = refused, ready = ready,
+            change = Changes.plan(rows.passes, { litresPerSquareMetre = self.litres, first = i, cut = cut, refused = refused, ready = ready, atEndOnly = self.atEndOnly,
                                                  capacity = { capacity(lead), capacity(second) },
                                                  fill = { self.fills[lead], self.fills[second] } })[i]
             if change then change.from, change.to = lead, second end
@@ -308,7 +357,11 @@ function RowTeam:besides(i)
     self.team[i], self.teamOut[i] = nil, nil
     if not rigs then return end
     local atEnd = c and not c.at and not c.now and c.from or r.after[1]
-    if atEnd then self.team[i] = Beside.new(self.chopper, rigs[atEnd], r.course, r.way) end
+    if atEnd and r.pass.opens then
+        local chopper = self.chopper
+        self.team[i] = Behind.new(chopper, rigs[atEnd], function() return (Pattern.along(r.pass, chopper.x, chopper.z)) end,
+                function() return self:alongRow(atEnd, i) end)
+    elseif atEnd then self.team[i] = Beside.new(self.chopper, rigs[atEnd], r.course, r.way) end
     if c and c.at then
         local out = Beside.new(self.chopper, rigs[c.from], r.course, r.wayOut)
         -- (out there the pipe reaches less far forwards and back)
@@ -319,12 +372,31 @@ function RowTeam:besides(i)
     end
 end
 
+--- does unloader n stand or drive close behind the chopper where it loads there: rule A does not hold between the two
+function RowTeam:isCloseBehind(n)
+    local rows, k = self.rows.rows, self.lead
+    -- (the full one, until they have gone on)
+    if self.followers[n] == self.row then return true end
+    if k ~= n then return false end
+    if self.beside and rows[self.row].pass.opens then return true end
+    -- (in the turn, until the chopper has got away from it)
+    local before = rows[self.row - 1]
+    if self.turning and before and before.pass.opens and self.rigDrivers[k]:sectionIndex() == before.rigSections[k] then
+        local c, v = self.chopper, self.rigs[k]
+        if (c.x - v.x) ^ 2 + (c.z - v.z) ^ 2 < (Behind.distance(c, v) + 8) ^ 2 then return true end
+    end
+    return false
+end
+
 --- which unloader is at the pipe (nil: none)
 function RowTeam:rigAtPipe() return self.lead end
 
 --- the one at the pipe drives off, the next one takes over
 function RowTeam:change()
     self.free[self.lead] = self.row         -- (the turn whose order it is in)
+    local change = self.rows.rows[self.row].change
+    if change and change.follows then self.followers[self.lead] = self.row end
+    self.before[self.lead] = change and not change.follows and not change.out or nil
     self.state[self.lead] = "leaving"
     -- (one that still waits for them further on has to come to the pipe first: RowTeam:comeBack)
     local second = self.second
@@ -477,6 +549,7 @@ function RowTeam:foresee(i, cut)
         local own = self.models[k]
         if role == 1 then
             first = own
+            if r.pass.opens then from = from - D.aheadOf - D.fallsBack end
             if atEnd then from = from - behind(self.models[change.from], own, speed) end
         else
             from, to = from - behind(first, own, speed), to - behind(first, own, 0)
@@ -484,7 +557,8 @@ function RowTeam:foresee(i, cut)
         moments[1 + role] = self:foreseeRig(i, k, from, to, ground)
         if not moments[1 + role] then return nil, "too close to the maize or the edge" end
     end
-    if change then
+    -- (several crews: one that has pulled out to the side waits there until the crews have turned, team.Ends)
+    if change and not change.follows and not (self.ends and change.out) then
         -- the full one on its way off, as far as it might be in their way
         local k = change.from
         local like = self.ways[k]
@@ -549,7 +623,9 @@ end
 function RowTeam:onLane(k, row)
     local D, v = RowTeam.DEFAULTS, self.rigs[k]
     if not row.lanes[k] or self.rigDrivers[k]:sectionIndex() ~= row.rigSections[k] then return false end
-    local _, aside = Pattern.along(row.pass, v.x, v.z)
+    local along, aside = Pattern.along(row.pass, v.x, v.z)
+    -- (not in the yard, that may lie in line with the lane)
+    if along < -D.comesOnto or along > row.length + D.comesOnto then return false end
     return math.abs(aside - row.lanes[k]) < D.onLane and math.cos(v.yaw - row.pass.yaw) > D.aligned
 end
 
@@ -596,8 +672,20 @@ function RowTeam:isNeeded(i, cut)
     return m2 * self.litres > (Changes.DEFAULTS.enough - self.fills[self.lead]) * self.models[self.lead].trailerSpec.load.capacity
 end
 
+--- is a full one still beside row i on its way out
+function RowTeam:leavesBeside(i)
+    local r = self.rows.rows[i]
+    for k, v in ipairs(self.rigs) do
+        if self:owns(k) and self.state[k] == "leaving" then
+            local along, aside = Pattern.along(r.pass, v.x, v.z)
+            if along > 0 and along < r.length and math.abs(aside) < 20 then return true end
+        end
+    end
+    return false
+end
+
 --- where an empty one can wait for the crew to come by, the chopper in row i (cut to `cut` m): the first place it gets to
---- before them -> a way (Rows:wayBack), or nil; second result: the one at the pipe will be full before that
+--- before them -> a way (Rows:wayBack), or nil; none where the one at the pipe will be full before that
 function RowTeam:meetingPlace(k, i, cut)
     local D, rows, v = RowTeam.DEFAULTS, self.rows.rows, self.chopperWay.speed
     local own, lead = self.models[k], self.models[self.lead]
@@ -609,10 +697,14 @@ function RowTeam:meetingPlace(k, i, cut)
         local r = rows[j]
         local perMetre = r.pass.width * self.litres
         -- (in its place before the row ends, in this one early enough for the turn to be planned again with it)
-        local last = r.length - behind(lead, own, 0) - over - (j == i and D.lastPlace + 10 or 0)
+        local last = self.rows:canWait(j, k) and r.length - behind(lead, own, 0) - over - (j == i and D.lastPlace + 10 or 0)
+                or -math.huge
         local full = (j == i and cut or 0) + litres / perMetre      -- (m of it cut when the one at the pipe is full)
         -- clear of where they turn into this row
-        local first, circle = 0, j > 1 and self:turnPlace(j - 1)
+        local first, circle = 0, j > 1 and not self.ends and self:turnPlace(j - 1)
+        if self.ends then first = self.ends.D.margin + back + own.trailerRear + 2 end
+        -- (not where a full one is on its way out beside the lane)
+        if j == i and self:leavesBeside(i) then last = -math.huge end
         while circle and first <= last do
             local p = self.rows:waitingPlace(k, j, first)
             local there = { x = p.x, z = p.z, tx = p.x - math.sin(p.yaw) * back, tz = p.z - math.cos(p.yaw) * back }
@@ -625,7 +717,7 @@ function RowTeam:meetingPlace(k, i, cut)
         local key = string.format("%d %d %d", k, i, j)
         for _ = 1, 3 do
             if along > last or self.tooLate[key] then break end
-            if along > full - over - behind(lead, own, 0) then return nil, true end
+            if along > full - over - behind(lead, own, 0) then return nil end
             local w, met = self.rows:wayBack(k, j, along, rows[i].pass.standing, true, others)
             if not w then
                 if not met then self.tooLate[key] = true end
@@ -642,7 +734,7 @@ function RowTeam:meetingPlace(k, i, cut)
             along = along - early / (1 / v - 1 / D.followSpeed) + 2
         end
         litres = litres - (r.length - (j == i and cut or 0)) * perMetre
-        if litres <= 0 then return nil, true end
+        if litres <= 0 then return nil end
         starts = starts + r.length / v + D.turnTakes
     end
 end
@@ -654,15 +746,14 @@ function RowTeam:comeBack(k, i, cut)
     local places
     local others, clear = self:onTheirWays(i, cut, k), true
     if self.lead then
-        local w, full = self:meetingPlace(k, i, cut)
+        local w = self:meetingPlace(k, i, cut)
         if w then
             self.rows:takeBack(k, w)
             self.state[k], self.second, self.meets[k], self.strands[k] = "coming", k, w, nil
             if w.row == i and self.planned[i] then self:follows(i, k) else self:newWay(k) end
             return true
         end
-        -- (the one at the pipe is off soon: then to the pipe itself)
-        if full then return "later" end
+        -- (also where the one at the pipe will be full before that: to be behind it when it is)
         -- (any place will do: it keeps behind the one at the pipe already on its way there)
         places = { math.max(20, math.min(r.length - D.lastPlace, cut + self.chopperWay.speed * 30)), 20, 45, 0 }
     else
@@ -748,8 +839,147 @@ function RowTeam:metresTo(k, c, far)
     end
 end
 
+--- unloader k stands somewhere on its way back, and that leads to where the crew is not any more: another way from there
+function RowTeam:looksAgain(k, i, cut)
+    local D, G, rig, u = RowTeam.DEFAULTS, self.field.gate, self.rigs[k], self.rows.units[k]
+    if self.state[k] ~= "coming" or not u.toRow or math.abs(rig.speed) > 0.05 then return end
+    local r = self.rows.rows[i]
+    -- (or it was to wait further on, and has become the one the chopper stands and waits for)
+    local past = k == self.lead and not self.beside and r.enters[k]
+            and r.enters[k] > self.rows:place(k, self.fills[k], cut - self.rows.headerFront) + 3
+            and self:alongRow(k, i) < r.enters[k]
+    if not past and not (u.toRow < i and self.ends:stops(self, k)) then return end
+    local on = (rig.x - G.x) * math.sin(G.yaw) + (rig.z - G.z) * math.cos(G.yaw)
+    local aside = (rig.x - G.x) * math.cos(G.yaw) - (rig.z - G.z) * math.sin(G.yaw)
+    -- (straight, along a side of the field; on the road: in its lane before the gate)
+    local road = on > 0
+    if math.cos(rig.trailerYaw - rig.yaw) < D.aligned or math.abs(math.sin(2 * rig.yaw)) > 0.1
+            or self.time < (self.lookedAt[k] or 0) then return end
+    if road and (math.abs(aside - Round.DEFAULTS.roadLane) > 0.6 or math.cos(rig.yaw - G.yaw) > -D.aligned
+            or on < 8 or on > Round.DEFAULTS.yard - 22) then return end
+    self.lookedAt[k] = self.time + D.again
+    local lead, second = self.lead, self.second
+    u.stands = { pose = { x = rig.x, z = rig.z, yaw = rig.yaw }, road = road, section = self.rigDrivers[k]:sectionIndex(),
+                 s = self.rigDrivers[k].s or 0 }
+    if k == lead then self.lead = nil elseif k == second then self.second = nil else u.stands = nil; return end
+    if self:comeBack(k, i, cut) ~= true and self.state[k] == "coming" and u.stands then
+        self.lead, self.second, u.stands = lead, second, nil
+    end
+end
+
+--- for team.Ends: m until the chopper is at the end of its row; the unloaders that turn with it; the others that work for
+--- it and drive on their own; m on its way until one (or "chopper") comes where inside(x, z), nil beyond `far`
+function RowTeam:toEnd()
+    local r = self.rows.rows[self.row]
+    return r.length - (Pattern.along(r.pass, self.chopper.x, self.chopper.z))
+end
+function RowTeam:isSure()
+    local k, r = self.lead, self.rows.rows[self.row]
+    return self.beside and k ~= nil and not r.change and self.fills[k] + math.max(0, r.length - self.cut) * r.pass.width * self.litres
+            / self.models[k].trailerSpec.load.capacity < 0.99
+end
+function RowTeam:isWithThem(k)
+    if k == self.lead then return self.state[k] == "crew" end
+    return k == self.second and self.state[k] == "crew" and not self.late[k] and not self.meets[k]
+            and not self.strands[k]
+end
+function RowTeam:members()
+    local out = {}
+    for k in ipairs(self.rigs) do if self:owns(k) and self:isWithThem(k) then out[#out + 1] = k end end
+    return out
+end
+function RowTeam:others()
+    local out = {}
+    for k in ipairs(self.rigs) do
+        if self:owns(k) and self.state[k] ~= "yard" and not self:isWithThem(k) then out[#out + 1] = k end
+    end
+    return out
+end
+--- is unloader k one of those whose places among each other this crew works out (beside each other, in the turn, behind
+--- each other in a lane): the others give way to each other as anyone (traffic.Traffic)
+function RowTeam:isOrdered(k)
+    return k == self.lead or k == self.second or self:isAheadOfThem(k) or self.followers[k] ~= nil
+end
+
+--- places on the rest of unloader k's way, 2 m apart; inside(x, z): only those
+function RowTeam:restOfWay(k, inside)
+    local out, d = {}, self.rigDrivers[k]
+    local from = d.projected and d.hint or 1
+    for i = d.index, #self.ways[k].course.sections do
+        local pts = self.ways[k].course.sections[i].points
+        for m = from, #pts, 4 do
+            if not inside or inside(pts[m].x, pts[m].z) then out[#out + 1] = pts[m] end
+        end
+        from = 1
+    end
+    return out
+end
+
+--- do unloader k and another crew's n drive against each other where inside(x, z) on the rest of their ways
+function RowTeam:against(k, other, n, inside)
+    local D = RowTeam.DEFAULTS
+    local theirs = other:restOfWay(n, inside)
+    for _, p in ipairs(self:restOfWay(k, inside)) do
+        for _, q in ipairs(theirs) do
+            if (p.x - q.x) ^ 2 + (p.z - q.z) ^ 2 < D.meetApart ^ 2 and math.cos(p.yaw - q.yaw) < -0.3 then return true end
+        end
+    end
+    return false
+end
+
+--- is unloader k in the row the crew is in, behind the one at the pipe
+function RowTeam:isBehindThem(k)
+    local r = self.rows.rows[self.row]
+    return k == self.second and self.lead ~= nil and not self.turning and not self.meets[k] and r.enters[k] ~= nil
+            and self:alongRow(k, self.row) > r.enters[k] - 5
+end
+
+--- does full unloader k drive on ahead of its crew, in their lane: they cannot turn before it is out of their way
+function RowTeam:isAheadOfThem(k)
+    return self.state[k] == "leaving" and self.before[k] or false
+end
+function RowTeam:box(k) return self.rigs[k] end
+function RowTeam:ahead(who, inside, far)
+    local driver = who == "chopper" and self.chopperDriver or self.rigDrivers[who]
+    local way = who == "chopper" and self.chopperWay or self.ways[who]
+    local front = who == "chopper" and self.chopper.headerAhead + self.chopper.headerDepth or self.rigs[who].tractorFront
+    local i, m = driver.index, driver.projected and driver.hint or 1
+    local done = 0
+    while way.course.sections[i] do
+        local pts = way.course.sections[i].points
+        local s0 = pts[m] and pts[m].s or 0
+        while pts[m] do
+            local d = done + pts[m].s - s0
+            if d > far + front then return nil end
+            if inside(pts[m].x, pts[m].z) then return math.max(0, d - front) end
+            m = m + 2
+        end
+        done, i, m = done + math.max(0, (pts[#pts] and pts[#pts].s or 0) - s0), i + 1, 1
+    end
+end
+
+--- several crews: what team.Ends allows -> the most the chopper may drive
+function RowTeam:keepToEnds(speeds)
+    local D, ends, chopperSpeed = RowTeam.DEFAULTS, self.ends, math.huge
+    if ends:holds(self) then
+        chopperSpeed = Beside.stopWithin(self:toEnd() - D.holdAt, self.chopper.deceleration, D.reactionTime)
+    end
+    local room = ends:room(self, "chopper")
+    if room < math.huge then
+        chopperSpeed = math.min(chopperSpeed, Beside.stopWithin(room - 2, self.chopper.deceleration, D.reactionTime))
+    end
+    for k, rig in ipairs(self.rigs) do
+        if self:owns(k) then
+            room = ends:room(self, k)
+            if room < math.huge then speeds[k] = math.min(speeds[k], Beside.stopWithin(room - 2, rig.deceleration, 1)) end
+        end
+    end
+    return chopperSpeed
+end
+
 --- nobody else where the crew turns, one at a time at the gate -> the most the chopper may drive
 function RowTeam:keepClear(speeds, along)
+    if self.ends then return self:keepToEnds(speeds) end
     local D, rows = RowTeam.DEFAULTS, self.rows.rows
     local z = self.turning and self.row - 1 or self.row
     local circle, order, chopperSpeed = self:turnPlace(z), self.order[z], math.huge
@@ -806,7 +1036,10 @@ function RowTeam:planRow(i, cut)
     if not self.planned[i] and not (self.stuck and self.time < (self.lookAgain or 0)) then
         if not plan() then self.lookAgain = self.time + D.again end
     end
-    if not self.planned[i] or not self.field.gate or r.change and r.change.from == lead then return end
+    if not self.planned[i] or not self.field.gate then return end
+    -- (a change is planned: within the row that sees to a full one itself; at its end: unless it is full before that)
+    if r.change and r.change.from == lead
+            and (r.change.at or self.fills[lead] < Beside.DEFAULTS.fullFill and not self.halts) then return end
     local here = self:alongRow(lead, i)
     if r.bendFrom and here > r.bendFrom - 3 and not self.halts then return end
     -- (soon it begins to turn, and the wagon will not hold the rest of the row)
@@ -834,7 +1067,7 @@ function RowTeam:planRow(i, cut)
             self:change()
             self.beside = false
         end
-    elseif second and self.late[second] == i and self.tried ~= i and r.length - cut > D.lastPlace
+    elseif second and self.late[second] == i and r.enters[second] and self.tried ~= i and r.length - cut > D.lastPlace
             and self:alongRow(second, i) > r.enters[second]
             and here - self:alongRow(second, i) < behind(self.rigs[lead], self.rigs[second], self.chopper.speed) + 10 then
         self.late, self.tried = {}, i
@@ -862,6 +1095,16 @@ function RowTeam:update(fills, dt)
             along = Pattern.along(r.pass, c.x, c.z)
         else
             self.over = true
+            if self.ends then
+                -- (off the field, whoever still works for it: each to the end of its way beside the row first)
+                for k in ipairs(self.rigs) do
+                    if self:owns(k) and (self.state[k] == "crew" or self.state[k] == "coming") then
+                        self.state[k], self.ending[k] = "leaving", true
+                        self.meets[k], self.late[k], self.strands[k] = nil, nil, nil
+                    end
+                end
+                self.lead, self.second = nil, nil
+            end
         end
     end
     local i = self.row
@@ -872,17 +1115,29 @@ function RowTeam:update(fills, dt)
         if self.beside then self.turning = false end
     end
     local cut = math.max(0, along + self.rows.headerFront)
+    self.cut = cut
     if self.beside then self:planRow(i, cut) end
 
-    for k, rig in ipairs(self.rigs) do
+    for k, rig in ipairs(self.rigs) do if self:owns(k) then
         local finished = self.rigDrivers[k]:isFinished()
         local meets = self.meets[k]
+        if self.ending[k] and finished then
+            -- (its way beside the last row has ended: off the field)
+            finished = false
+            if math.abs(rig.speed) < 0.01 and self.time >= (self.tryAgain or 0) then
+                self.rows.others = nil
+                local ok, why = self.rows:goesHome(k)
+                self.stuck = not ok and why or nil
+                if ok then self.ending[k] = nil; self:newWay(k) else self.tryAgain = self.time + D.again end
+            end
+        end
         if meets and meets.row <= i and self:alongRow(k, meets.row) > meets.along + 1 then
             self.meets[k], meets, self.rows.units[k].spot = nil, nil, nil
         end
-        if self.state[k] == "leaving" and finished then self.state[k], self.free[k] = "yard", nil end
+        if self.state[k] == "leaving" and finished then self.state[k], self.free[k], self.followers[k] = "yard", nil, nil end
         if self.state[k] == "coming" and r.enters[k] and (k == self.lead or k == self.second)
                 and self:alongRow(k, i) > r.enters[k] then self.state[k] = "crew" end
+        if self.ends and not self.turning and intoRow and not self.over then self:looksAgain(k, i, cut) end
         local idle = self.state[k] == "yard" and finished and fills[k] <= 0.001 and math.abs(rig.speed) < 0.01
                 or (meets or self.strands[k]) and not self.lead
         -- (the one behind them has no way round the corner they have gone round: from there to where they will be)
@@ -895,16 +1150,28 @@ function RowTeam:update(fills, dt)
             self.stuck = not ok and why or nil
             if ok ~= true then self.tryAgain = self.time + D.again end
         end
-    end
+    end end
 
     local lead, next2 = self.lead, self.second
     local rig, rigDriver, second = self.rigs[lead], self.rigDrivers[lead], self.rigs[next2]
     local chopperSpeed = math.huge
-    for k in ipairs(self.rigs) do speeds[k] = D.followSpeed end
+    for k in ipairs(self.rigs) do if self:owns(k) then speeds[k] = D.followSpeed end end
     for k, turn in pairs(self.free) do
         local o = self.order[turn]
         for p, w in ipairs(o and o.who or {}) do
             if w == k then speeds[k] = math.min(D.followSpeed, (self:allowed(turn, p))) end
+        end
+    end
+    for k, j in pairs(self.followers) do
+        if self.row > j and self:alongRow(k, j) > rows[j].length then self.followers[k] = nil end
+        -- behind whoever is last of the others in that lane, as rule A has it
+        local last = next2 and not self.meets[next2] and rows[j].enters[next2] and next2 or lead
+        if last and rows[j].enters[last] then
+            local ahead = self:alongRow(last, j) - self:alongRow(k, j)
+            speeds[k] = math.min(speeds[k], Beside.stopWithin(ahead - behind(self.rigs[last], self.rigs[k], 0),
+                    self.rigs[k].deceleration, 1))
+        elseif self.row == j then
+            speeds[k] = 0
         end
     end
     if lead then
@@ -955,6 +1222,16 @@ function RowTeam:update(fills, dt)
             speeds[k] = math.min(speeds[k], v)
         end
     end
+    local ordered = false
+    for _, w in ipairs(o and o.who or {}) do if w == lead and not self.late[lead] then ordered = true end end
+    if not ordered and self.turning and lead and rows[i - 1] and rows[i - 1].enters[lead]
+            and not (intoRow and along > r.standAt - 1.5) then
+        -- (it came up to the pipe too late to be in an order with the chopper: after it)
+        speeds[lead] = math.min(speeds[lead], Beside.stopWithin(rows[i - 1].length + D.afterIt - self:alongRow(lead, i - 1),
+                rig.deceleration, 1))
+    end
+    -- (an order with one that is gone holds nobody)
+    if o and self.turning and lead and not ordered then o = nil end
     -- (the second one may still be in the turn when the others are in the row)
     if o then
         limit(1, self.beside and 2 or nil)
@@ -1001,6 +1278,7 @@ function RowTeam:update(fills, dt)
     local nextTurn = self.order[i]
     if nextTurn and nextTurn.who[2] == lead then
         local room = nextTurn.moments[2][1].at - at(rigDriver, self.ways[lead].starts)
+                + (r.pass.opens and D.fallsBack + D.aheadOf or 0)
         speeds[lead] = math.min(speeds[lead], Beside.stopWithin(room, rig.deceleration, D.reactionTime))
     end
     return math.min(math.max(cc, before), chopperSpeed), speeds

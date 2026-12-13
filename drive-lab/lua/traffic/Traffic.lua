@@ -310,7 +310,7 @@ function Traffic:place(r, prepared)
             + r.params.horizonExtra
     local from = r.run.offset[idx] + 1
     -- (a way that grew ahead of it: where it is on it)
-    local here = prepared == nil and driver.hint or 1
+    local here = prepared == nil and min(driver.hint or 1, #sec.points) or 1
     self:project(r, here > 80 and from + here - 80 or 1, from + here + 80)
     self:register(r)
     r.limitS, r.ahead, r.yieldTo = nil, nil, nil
@@ -380,6 +380,12 @@ end
 function Traffic:setTeam(ids)
     for _, id in ipairs(ids) do self.vehicles[id].team = ids end
 end
+
+--- vehicle id is to stop before it goes on (team.Ends): nobody gives way to it at a merge meanwhile
+function Traffic:setHeld(id, held) self.vehicles[id].held = held end
+
+--- vehicle id loads close behind its chopper `of` (nil: not any more): team.Behind keeps the distance between the two
+function Traffic:setClose(id, of) self.vehicles[id].close = of end
 
 function Traffic:count()
     return #self.vehicles
@@ -683,7 +689,7 @@ function Traffic:check(r, gather)
     local hitS, hitId, lineS, lineId, nearS
     for i = 1, nc do
         local o = cands[i]
-        local s = self:corridorHit(r, o, hitS)
+        local s = o.id ~= r.close and self:corridorHit(r, o, hitS)
         if s then
             if hitS == nil or s < hitS then hitS, hitId = s, o.id end
             cands[i] = false
@@ -695,7 +701,7 @@ function Traffic:check(r, gather)
     for i = 1, nc do
         local o = cands[i]
         cands[i] = nil
-        if o and not o.done and not (o.team and o.team == r.team) then
+        if o and not o.done and not o.held and not (o.team and o.team == r.team) then
             -- a merge or crossing, unless I am ahead of it on its way
             local sA, sB = self:findConflict(r, o, hitS)
             if sA and self:corridorHit(o, r) then sA = nil end

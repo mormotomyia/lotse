@@ -38,6 +38,48 @@ function F.drive(pattern, across, length, side, more, maxTime)
     return runs[key]
 end
 
+--- one chopper in the second of two beds 60 m wide: its first cut runs up along the first one, that stands all the time
+--- more: field's values (rows: how many passes), fills: how full each unloader is at the start
+function F.beds(length, side, fills, more, maxTime)
+    local key = { "beds", length, side, table.concat(fills or {}, " ") }
+    for _, k in ipairs({ "expected", "rows", "unload" }) do key[#key + 1] = k .. tostring(more and more[k]) end
+    key = table.concat(key, " ")
+    if runs[key] then return runs[key] end
+    local field = { beds = 2, across = 120, length = length, width = 7.5, headland = 22.5, strip = 4,
+                    litresPerSquareMetre = 10, unload = 20 }
+    for k, v in pairs(more or {}) do field[k] = v end
+    field.gate = F.gateAt(field, side)
+    local vehicles = { { name = "H", vehicle = "chopper", headerWidth = 7.5, speed = F.CHOPPER, bed = 2 } }
+    for i = 1, 2 do
+        vehicles[1 + i] = { name = string.sub("AB", i, i), vehicle = "rig", tractor = "fendt1050", trailer = "cargos750",
+                            beside = { of = "H", fill = fills and fills[i] or 0 } }
+    end
+    runs[key] = Lab.runMany({ field = field, vehicles = vehicles, maxTime = maxTime or 1500 })
+    return runs[key]
+end
+
+--- n choppers, a bed each, and one pool of unloaders (the first two of each chopper set off with it)
+function F.severalChoppers(n, across, length, side, unloaders, more, maxTime)
+    local key = { "several", n, across, length, side, unloaders }
+    for _, k in ipairs({ "expected", "rows", "unload" }) do key[#key + 1] = k .. tostring(more and more[k]) end
+    key = table.concat(key, " ")
+    if runs[key] then return runs[key] end
+    local field = { beds = n, across = across, length = length, width = 7.5, headland = 22.5, strip = 4,
+                    litresPerSquareMetre = 10, unload = 20 }
+    for k, v in pairs(more or {}) do field[k] = v end
+    field.gate = F.gateAt(field, side)
+    local vehicles = {}
+    for c = 1, n do
+        vehicles[c] = { name = "H" .. c, vehicle = "chopper", headerWidth = 7.5, speed = F.CHOPPER, bed = c }
+    end
+    for i = 1, unloaders do
+        vehicles[n + i] = { name = string.char(64 + i), vehicle = "rig", tractor = "fendt1050", trailer = "cargos750",
+                            beside = { of = "H" .. ((i - 1) % n + 1) } }
+    end
+    runs[key] = Lab.runMany({ field = field, vehicles = vehicles, maxTime = maxTime or 6000 })
+    return runs[key]
+end
+
 --- nothing lost, nobody where he must not be (the lab's failures); all of it into the wagons
 function F.assertAllInTheWagons(r, name)
     name = (name or "") .. ": "
@@ -49,9 +91,11 @@ function F.assertAllInTheWagons(r, name)
     local m2 = 0
     for _, p in ipairs(r.field.passes) do m2 = m2 + p.length * p.width end
     local litres = 0
-    for i = 2, #r.vehicles do
-        lu.assertEquals(r.vehicles[i].metrics.beside.lost, 0)
-        litres = litres + r.vehicles[i].metrics.beside.loaded
+    for _, v in ipairs(r.vehicles) do
+        if v.metrics.beside then
+            lu.assertEquals(v.metrics.beside.lost, 0)
+            litres = litres + v.metrics.beside.loaded
+        end
     end
     lu.assertAlmostEquals(litres, m2 * 10 * r.field.harvested, 100)
 end
