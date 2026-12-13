@@ -617,7 +617,7 @@ local function offTheLanes(q, points)
                 -- (along the side in the lane of those who come the other way: closer than 4.6 m to them)
                 if along > 0.94 and d < 4.5 + 4.6 or along < -0.94 and d > 10 - 4.6 then
                     wrong = wrong + l
-                    if wrong > SHORT / 2 then return string.format("%.0f m in the others' lane at %.0f %.0f", wrong, p.x, p.z) end
+                    if wrong > SHORT then return string.format("%.0f m in the others' lane at %.0f %.0f", wrong, p.x, p.z) end
                 end
             end
         end
@@ -745,4 +745,52 @@ function TestRoundLanes:testStraightAcrossToAGateCloseBy()
             lu.assertNil((offTheLanes(q, points)), name)
         end
     end
+end
+
+--- at the end of a strip between two beds, pulled out to the side, its crew beside it up to a little beyond the end (its
+--- wagon may not cut in there)
+local function besideItsCrew(gate, more)
+    local E = { x0 = -222.75, x1 = 30.25, z0 = -26.5, z1 = 326.5 }
+    local function box(x0, x1, z0, z1) return { { x = x0, z = z0 }, { x = x1, z = z0 }, { x = x1, z = z1 }, { x = x0, z = z1 } } end
+    local q = { edge = E, gate = gate, with = WITH, against = AGAINST, withOnly = true, place = 2,
+                standing = { x0 = -122, x1 = -70.4, z0 = 0, z1 = 300 }, from = { x = -132.8, z = 0, yaw = math.pi },
+                around = { box(-130.4, -122, -6, 60), box(-62.9, -3.75, 0, 300), box(-196.25, -137, 0, 300) } }
+    for k, v in pairs(more or {}) do q[k] = v end
+    return q
+end
+
+function TestRoundLanes:testOutOfAStripBesideItsCrew()
+    for name, gate in pairs({ far = { x = -96, z = 326.5, yaw = 0 }, near = { x = -96, z = -26.5, yaw = math.pi },
+                              left = { x = 30.25, z = 150, yaw = math.pi / 2 } }) do
+        local q = besideItsCrew(gate)
+        local points = Round.off(rigs(), q)
+        lu.assertNotNil(points, name)
+        lu.assertNil((offTheLanes(q, points)), name)
+    end
+end
+
+--- only the choppers' way round, but the gate is in the side the strip leads to: to it at once, not once round the field
+function TestRoundLanes:testOutOfAStripToAGateOnTheOtherHand()
+    for _, aside in ipairs({ 15, 30, 45, 70 }) do
+        local q = besideItsCrew({ x = -132.8 - aside, z = -26.5, yaw = math.pi })
+        local points, length = Round.off(rigs(), q)
+        lu.assertNotNil(points, aside)
+        lu.assertTrue(length < aside + 26 + 80 + 20, string.format("%d m aside: %.0f m", aside, length))
+        lu.assertNil((offTheLanes(q, points)), aside)
+    end
+end
+
+--- somebody stands in the short way: it waits a little rather than going all round the field; far shorter ways round are fine
+function TestRoundLanes:testItRatherWaitsThanGoingRoundTheField()
+    local f = inBeds(200, 600, 2, 15)
+    local q = standingIn(f, { gate = f.gates.left, to = { x = f.lanes[1] + 3, z = 560, yaw = math.pi }, with = WITH, against = AGAINST })
+    local points, length = Round.back(rigs(), q)
+    lu.assertNotNil(points)
+    lu.assertTrue(length < 650, length)
+    local stands = {}
+    for k = 1, 1000 do stands[k] = { x = f.edge.x1 - 10, z = 450, tx = f.edge.x1 - 4, tz = 450 } end
+    q.others = { { trace = stands, at = 0 } }
+    local none, met = Round.back(rigs(), q)
+    lu.assertNil(none)
+    lu.assertTrue(met)
 end

@@ -73,6 +73,7 @@ Round.DEFAULTS = {
     bays = 6, pullsOn = 6,                  -- m between the places in the yard; straight on from there before it turns
     apart = 4.6, within = 8,                -- m two on their ways keep from each other (middles), s before and after
     tries = 14,                             -- so many ways are tried to keep clear of the others ...
+    detour = 200,                           -- m further than the first one only the others are on: then it rather waits (q.with)
     drives = 40,                            -- ... and so many driven in thought at all
 }
 
@@ -663,9 +664,10 @@ local function searcher(rig, q, tick)
                 s.tick(UNITS.way)
             end)
         end
-        local met, anyMet = 0, false
+        local met, anyMet, longest = 0, false, huge
         while ways[1] do
             local way = pop(ways)
+            if way.length > longest then break end
             s.tick(UNITS.way)
             local from, like = drivenAlready(s, way)
             if from ~= false then
@@ -684,6 +686,7 @@ local function searcher(rig, q, tick)
                 if clear then return { points = pointsOf(s, way), length = way.length, seconds = what, trace = way.trace } end
                 if what then
                     met, anyMet = met + 1, true
+                    if q.with then longest = min(longest, way.length + D.detour) end
                     if met >= D.tries then break end
                 else
                     way.failsFrom, way.failsTo = failedIn(s, way)
@@ -788,14 +791,16 @@ local function ontoFromPlace(E, lane, p, radius, turns)
     local last, rest = onItsLine(E, p, ends, lane.inset)
     if (inside or rest <= D.nearby * radius and not lane.against) and rest > radius / 2 then
         local level, any = lane.at(ends, p), false
-        -- (or later: the wagon cuts in less on those it leaves behind on that side)
+        -- (it swings out beyond the lane: it comes back gently, its crew turns beside it)
+        local function on(bend) return level + (bend < radius and max(D.nearby * radius, bendTakes(radius, bend)) or bendTakes(radius, bend)) end
+        -- (later than it needs to: the wagon cuts in less on those it leaves behind on that side)
         for _, bend in ipairs({ radius + D.air, D.late * radius }) do
             if rest > bend + 1 then
                 any = true
-                add(ends, level + bendTakes(radius, bend), { x = last.x - sin(p.yaw) * bend, z = last.z - cos(p.yaw) * bend, yaw = p.yaw })
+                add(ends, on(bend), { x = last.x - sin(p.yaw) * bend, z = last.z - cos(p.yaw) * bend, yaw = p.yaw })
             end
         end
-        if not any then add(ends, level + bendTakes(radius, rest)) end
+        if not any then add(ends, on(rest)) end
     end
     return all
 end
