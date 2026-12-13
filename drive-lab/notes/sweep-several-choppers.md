@@ -1,23 +1,20 @@
-# The 60 fields of tools/sweep_several.lua, before and after crew-on-lanes (2026-12-13)
+# The 60 fields of tools/sweep_several.lua (2026-12-13)
 
-| | clean | a rule broken | stuck |
-|---|---|---|---|
-| before (29cda79) | 46 | 6 | 8 |
-| after (8f16397) | 52 | 8 | 0 |
+| | clean | a rule broken | stuck | time against before |
+|---|---|---|---|---|
+| before (29cda79) | 46 | 6 | 8 | |
+| crew or alone, lanes (bbb03c8) | 52 | 8 | 0 | +3.5 % |
+| the empty one sets off in time with several crews too (b630fd1) | 54 | 6 | 0 | -0.4 % |
 
-52 fields both get through: after takes 3.5 % longer on average (2 choppers 4.5 %, 3 choppers 2.2 %), from -16 % to +22 %.
-The breaches after: 14 (two meet at the edge of the field, 1.4 m); 27 and 57 (in the yard, 1 m too close); 51 (beyond the
-gate, not looked at closely); 5, 39, 54, 60 (6 to 30 cm).
+Time: on average over the 52 fields before got through as well. b630fd1 against bbb03c8, all 60: -3.3 % (-11 % to +10 %).
+The breaches at b630fd1: 5, 12, 51, 60 (6 to 40 cm), 45, 57 (0.9 m; 57 in the yard, 45 not looked at).
 
-One chopper alone (tests/fixture_field.lua), s until the end, before -> after:
+One chopper alone (tests/fixture_field.lua), s until the end, before -> b630fd1 (the same as bbb03c8):
 spiral 120x130: near 1398 -> 1388, far 1394 -> 1383, left 1398 -> 1388, right 1412 -> 1400, unloading 200 s 1406 -> 1403;
 bed 45x260: near 696 -> 696, far 700 -> 709, left 700 -> 709, unloading 200 s 738 -> 706;
 bed 90x300, unloading 120 s: two 1805 -> 1790, three 1673 -> 1663.
 
-Tried: the three rules that make one chopper fast (team.Alone: counts on one that waits, waits further on, sets off for
-where the wagon will be full) with several crews too. 0.2 % slower than before instead of 3.5 %, but 49 clean, 4 broken, 7
-stuck (18 21 33 36 45 57 59): mostly the empty one comes onto the lane ahead of the one at the pipe. Without `full` alone
-these seven get through as well; that has not been run on all 60.
+Fields that stood still on the way, worth looking at first after a change: 13 18 21 33 36 45 54 57 59.
 
 ## before
 ```
@@ -85,68 +82,68 @@ these seven get through as well; that has not been run on all 60.
 60 fields: 46 clean, 6 came through with a rule broken, 8 stuck or crashed
 ```
 
-## after
+## b630fd1
 ```
-  1: 2 choppers 120x200 gate near   6 unloaders fendt1050 20 s maize x1.08  ok 1090 s
+  1: 2 choppers 120x200 gate near   6 unloaders fendt1050 20 s maize x1.08  ok 1000 s
   2: 2 choppers 150x260 gate near   5 unloaders fendt930 15 s maize x1.00  ok 1270 s
-  3: 3 choppers 200x300 gate near   6 unloaders fendt1050 90 s maize x1.00  ok 1825 s
-  4: 3 choppers 180x240 gate near   9 unloaders fendt930 45 s maize x0.92  ok 1135 s
-  5: 2 choppers 120x320 gate near   5 unloaders fendt930 20 s maize x1.08  BREAKS  1170 s  vehicle A at t=143.3 s: gap 4.94 m < 5.00 m
-  6: 3 choppers 210x420 gate near   6 unloaders fendt1050 20 s maize x1.08  ok 2425 s
-  7: 2 choppers 120x200 gate left   7 unloaders fendt930 15 s maize x1.00  ok 1005 s
-  8: 2 choppers 150x260 gate left   6 unloaders fendt1050 90 s maize x1.00  ok 1565 s
+  3: 3 choppers 200x300 gate near   6 unloaders fendt1050 90 s maize x1.00  ok 1650 s
+  4: 3 choppers 180x240 gate near   9 unloaders fendt930 45 s maize x0.92  ok 1165 s
+  5: 2 choppers 120x320 gate near   5 unloaders fendt930 20 s maize x1.08  BREAKS  1180 s  vehicle A at t=143.3 s: gap 4.94 m < 5.00 m
+  6: 3 choppers 210x420 gate near   6 unloaders fendt1050 20 s maize x1.08  ok 2195 s
+  7: 2 choppers 120x200 gate left   7 unloaders fendt930 15 s maize x1.00  ok 995 s
+  8: 2 choppers 150x260 gate left   6 unloaders fendt1050 90 s maize x1.00  ok 1440 s
   9: 3 choppers 200x300 gate left   7 unloaders fendt930 45 s maize x0.92  ok 1625 s
- 10: 3 choppers 180x240 gate left   6 unloaders fendt1050 20 s maize x1.08  ok 1245 s
- 11: 2 choppers 120x320 gate left   7 unloaders fendt930 15 s maize x1.00  ok 1245 s
- 12: 3 choppers 210x420 gate left   8 unloaders fendt930 15 s maize x1.00  ok 2270 s
- 13: 2 choppers 120x200 gate far    5 unloaders fendt1050 90 s maize x0.92  ok 975 s
- 14: 2 choppers 150x260 gate far    4 unloaders fendt930 45 s maize x0.92  BREAKS  1620 s  vehicle A at t=270.3 s: gap 1.44 m < 5.00 m
- 15: 3 choppers 200x300 gate far    9 unloaders fendt1050 20 s maize x1.08  ok 1560 s
- 16: 3 choppers 180x240 gate far    8 unloaders fendt930 15 s maize x1.00  ok 1180 s
- 17: 2 choppers 120x320 gate far    5 unloaders fendt1050 90 s maize x1.00  ok 1335 s
- 18: 3 choppers 210x420 gate far    6 unloaders fendt930 90 s maize x0.92  ok 2465 s
- 19: 2 choppers 120x200 gate right  7 unloaders fendt1050 45 s maize x1.08  ok 1070 s
+ 10: 3 choppers 180x240 gate left   6 unloaders fendt1050 20 s maize x1.08  ok 1150 s
+ 11: 2 choppers 120x320 gate left   7 unloaders fendt930 15 s maize x1.00  ok 1250 s
+ 12: 3 choppers 210x420 gate left   8 unloaders fendt930 15 s maize x1.00  BREAKS  2155 s  vehicle B at t=1078.0 s: gap 4.84 m < 5.00 m; vehicle B at t=1079.8 s: gap 4.84 m < 5.00 m
+ 13: 2 choppers 120x200 gate far    5 unloaders fendt1050 90 s maize x0.92  ok 930 s
+ 14: 2 choppers 150x260 gate far    4 unloaders fendt930 45 s maize x0.92  ok 1445 s
+ 15: 3 choppers 200x300 gate far    9 unloaders fendt1050 20 s maize x1.08  ok 1525 s
+ 16: 3 choppers 180x240 gate far    8 unloaders fendt930 15 s maize x1.00  ok 1085 s
+ 17: 2 choppers 120x320 gate far    5 unloaders fendt1050 90 s maize x1.00  ok 1280 s
+ 18: 3 choppers 210x420 gate far    6 unloaders fendt930 90 s maize x0.92  ok 2440 s
+ 19: 2 choppers 120x200 gate right  7 unloaders fendt1050 45 s maize x1.08  ok 955 s
  20: 2 choppers 150x260 gate right  6 unloaders fendt1050 20 s maize x1.00  ok 1390 s
- 21: 3 choppers 200x300 gate right  6 unloaders fendt930 15 s maize x1.00  ok 1700 s
- 22: 3 choppers 180x240 gate right  9 unloaders fendt1050 90 s maize x1.00  ok 1345 s
+ 21: 3 choppers 200x300 gate right  6 unloaders fendt930 15 s maize x1.00  ok 1635 s
+ 22: 3 choppers 180x240 gate right  9 unloaders fendt1050 90 s maize x1.00  ok 1375 s
  23: 2 choppers 120x320 gate right  6 unloaders fendt930 90 s maize x0.92  ok 1285 s
- 24: 3 choppers 210x420 gate right  7 unloaders fendt1050 45 s maize x1.08  ok 2315 s
- 25: 2 choppers 120x200 gate near   4 unloaders fendt930 20 s maize x1.00  ok 1090 s
+ 24: 3 choppers 210x420 gate right  7 unloaders fendt1050 45 s maize x1.08  ok 2220 s
+ 25: 2 choppers 120x200 gate near   4 unloaders fendt930 20 s maize x1.00  ok 985 s
  26: 2 choppers 150x260 gate near   7 unloaders fendt1050 15 s maize x1.00  ok 1265 s
- 27: 3 choppers 200x300 gate near   8 unloaders fendt1050 90 s maize x0.92  BREAKS  1495 s  vehicle A at t=1081.1 s: gap 4.18 m < 5.00 m
- 28: 3 choppers 180x240 gate near   7 unloaders fendt930 45 s maize x1.08  ok 1095 s
+ 27: 3 choppers 200x300 gate near   8 unloaders fendt1050 90 s maize x0.92  ok 1490 s
+ 28: 3 choppers 180x240 gate near   7 unloaders fendt930 45 s maize x1.08  ok 1060 s
  29: 2 choppers 120x320 gate near   4 unloaders fendt1050 45 s maize x1.08  ok 1200 s
- 30: 3 choppers 210x420 gate near   9 unloaders fendt930 20 s maize x1.00  ok 2060 s
- 31: 2 choppers 120x200 gate left   6 unloaders fendt1050 15 s maize x1.00  ok 1005 s
- 32: 2 choppers 150x260 gate left   5 unloaders fendt930 90 s maize x0.92  ok 1440 s
- 33: 3 choppers 200x300 gate left   6 unloaders fendt1050 45 s maize x1.08  ok 1640 s
- 34: 3 choppers 180x240 gate left   9 unloaders fendt1050 20 s maize x1.00  ok 1335 s
- 35: 2 choppers 120x320 gate left   6 unloaders fendt930 20 s maize x1.00  ok 1245 s
- 36: 3 choppers 210x420 gate left   7 unloaders fendt1050 15 s maize x0.92  ok 2410 s
- 37: 2 choppers 120x200 gate far    4 unloaders fendt930 90 s maize x0.92  ok 955 s
- 38: 2 choppers 150x260 gate far    6 unloaders fendt1050 45 s maize x1.08  ok 1445 s
- 39: 3 choppers 200x300 gate far    7 unloaders fendt930 20 s maize x1.00  BREAKS  1510 s  vehicle G at t=370.9 s: gap 4.94 m < 5.00 m
- 40: 3 choppers 180x240 gate far    6 unloaders fendt1050 20 s maize x1.00  ok 1135 s
+ 30: 3 choppers 210x420 gate near   9 unloaders fendt930 20 s maize x1.00  ok 2015 s
+ 31: 2 choppers 120x200 gate left   6 unloaders fendt1050 15 s maize x1.00  ok 995 s
+ 32: 2 choppers 150x260 gate left   5 unloaders fendt930 90 s maize x0.92  ok 1410 s
+ 33: 3 choppers 200x300 gate left   6 unloaders fendt1050 45 s maize x1.08  ok 1570 s
+ 34: 3 choppers 180x240 gate left   9 unloaders fendt1050 20 s maize x1.00  ok 1320 s
+ 35: 2 choppers 120x320 gate left   6 unloaders fendt930 20 s maize x1.00  ok 1250 s
+ 36: 3 choppers 210x420 gate left   7 unloaders fendt1050 15 s maize x0.92  ok 2225 s
+ 37: 2 choppers 120x200 gate far    4 unloaders fendt930 90 s maize x0.92  ok 915 s
+ 38: 2 choppers 150x260 gate far    6 unloaders fendt1050 45 s maize x1.08  ok 1395 s
+ 39: 3 choppers 200x300 gate far    7 unloaders fendt930 20 s maize x1.00  ok 1510 s
+ 40: 3 choppers 180x240 gate far    6 unloaders fendt1050 20 s maize x1.00  ok 1250 s
  41: 2 choppers 120x320 gate far    7 unloaders fendt930 15 s maize x0.92  ok 1315 s
- 42: 3 choppers 210x420 gate far    8 unloaders fendt930 90 s maize x1.08  ok 2185 s
- 43: 2 choppers 120x200 gate right  5 unloaders fendt1050 45 s maize x1.00  ok 1025 s
- 44: 2 choppers 150x260 gate right  4 unloaders fendt930 20 s maize x1.00  ok 1435 s
- 45: 3 choppers 200x300 gate right  9 unloaders fendt1050 15 s maize x1.00  ok 1635 s
- 46: 3 choppers 180x240 gate right  8 unloaders fendt930 15 s maize x0.92  ok 1350 s
- 47: 2 choppers 120x320 gate right  5 unloaders fendt1050 90 s maize x1.08  ok 1330 s
- 48: 3 choppers 210x420 gate right  6 unloaders fendt930 45 s maize x1.00  ok 2515 s
- 49: 2 choppers 120x200 gate near   7 unloaders fendt930 20 s maize x1.00  ok 1090 s
+ 42: 3 choppers 210x420 gate far    8 unloaders fendt930 90 s maize x1.08  ok 2150 s
+ 43: 2 choppers 120x200 gate right  5 unloaders fendt1050 45 s maize x1.00  ok 945 s
+ 44: 2 choppers 150x260 gate right  4 unloaders fendt930 20 s maize x1.00  ok 1390 s
+ 45: 3 choppers 200x300 gate right  9 unloaders fendt1050 15 s maize x1.00  BREAKS  1685 s  vehicle A at t=1190.7 s: gap 4.08 m < 5.00 m
+ 46: 3 choppers 180x240 gate right  8 unloaders fendt930 15 s maize x0.92  ok 1220 s
+ 47: 2 choppers 120x320 gate right  5 unloaders fendt1050 90 s maize x1.08  ok 1320 s
+ 48: 3 choppers 210x420 gate right  6 unloaders fendt930 45 s maize x1.00  ok 2410 s
+ 49: 2 choppers 120x200 gate near   7 unloaders fendt930 20 s maize x1.00  ok 995 s
  50: 2 choppers 150x260 gate near   6 unloaders fendt1050 15 s maize x0.92  ok 1270 s
- 51: 3 choppers 200x300 gate near   7 unloaders fendt930 90 s maize x1.08  BREAKS  1790 s  34.0 m out of the field, 4.0 m may be driven on
- 52: 3 choppers 180x240 gate near   6 unloaders fendt1050 90 s maize x1.00  ok 1175 s
+ 51: 3 choppers 200x300 gate near   7 unloaders fendt930 90 s maize x1.08  BREAKS  1600 s  vehicle H3 at t=1404.8 s: gap 4.60 m < 5.00 m
+ 52: 3 choppers 180x240 gate near   6 unloaders fendt1050 90 s maize x1.00  ok 1120 s
  53: 2 choppers 120x320 gate near   7 unloaders fendt930 45 s maize x1.00  ok 1325 s
- 54: 3 choppers 210x420 gate near   7 unloaders fendt1050 20 s maize x1.00  BREAKS  2240 s  vehicle E at t=739.9 s: gap 10.98 m < 11.05 m
- 55: 2 choppers 120x200 gate left   4 unloaders fendt930 15 s maize x0.92  ok 955 s
- 56: 2 choppers 150x260 gate left   7 unloaders fendt930 90 s maize x1.08  ok 1565 s
- 57: 3 choppers 200x300 gate left   8 unloaders fendt1050 90 s maize x1.00  BREAKS  1655 s  vehicle A at t=464.2 s: gap 4.08 m < 5.00 m
- 58: 3 choppers 180x240 gate left   7 unloaders fendt930 45 s maize x1.00  ok 1250 s
- 59: 2 choppers 120x320 gate left   4 unloaders fendt1050 20 s maize x0.92  ok 1415 s
- 60: 3 choppers 210x420 gate left   9 unloaders fendt930 15 s maize x1.08  BREAKS  2145 s  vehicle C at t=524.4 s: gap 10.74 m < 11.03 m
+ 54: 3 choppers 210x420 gate near   7 unloaders fendt1050 20 s maize x1.00  ok 2050 s
+ 55: 2 choppers 120x200 gate left   4 unloaders fendt930 15 s maize x0.92  ok 895 s
+ 56: 2 choppers 150x260 gate left   7 unloaders fendt930 90 s maize x1.08  ok 1440 s
+ 57: 3 choppers 200x300 gate left   8 unloaders fendt1050 90 s maize x1.00  BREAKS  1605 s  vehicle A at t=464.2 s: gap 4.08 m < 5.00 m
+ 58: 3 choppers 180x240 gate left   7 unloaders fendt930 45 s maize x1.00  ok 1350 s
+ 59: 2 choppers 120x320 gate left   4 unloaders fendt1050 20 s maize x0.92  ok 1280 s
+ 60: 3 choppers 210x420 gate left   9 unloaders fendt930 15 s maize x1.08  BREAKS  2140 s  vehicle C at t=524.4 s: gap 10.74 m < 11.03 m
 
-60 fields: 52 clean, 8 came through with a rule broken, 0 stuck or crashed
+60 fields: 54 clean, 6 came through with a rule broken, 0 stuck or crashed
 ```
