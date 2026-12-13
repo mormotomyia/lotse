@@ -65,6 +65,7 @@ Traffic.DEFAULTS = {
     leaveFactor = 3,        -- level 0 again above 3 x
     dwell = 1,              -- s at least in level 1
     maxLevel = 1,
+    earlier = 15,           -- m one of a team stops before its line, to stand straight and not in a bend
     pairMemory = 1,         -- s a merge decision is kept without being seen again
 }
 
@@ -639,6 +640,26 @@ function Traffic:keptStopLine(a, o)
     return nil
 end
 
+--- one of a team, on a field: it would stand in a bend before its stop line at s (changing lanes, half in the way of the one
+--- it lets go first) -> the line so much earlier that it stands straight on its lane, at most `earlier` m
+--- (round a corner, or in the bend already: the line as it is)
+local function lineBeforeBend(r, line, P)
+    local xs, zs, ss = r.run.xs, r.run.zs, r.run.ss
+    local stop = line - P.standstillGap - r.front
+    if stop <= r.s then return line end
+    local last = r.cur
+    while last < r.run.n and ss[last + 1] <= stop do last = last + 1 end
+    local k = last
+    while k > 1 and k > r.cur and stop - ss[k] < P.earlier do
+        local dx, dz = xs[k + 1] - xs[k], zs[k + 1] - zs[k]
+        -- (2 sin cos of its heading: 0 along the sides of the field)
+        if k < r.run.n and abs(2 * dx * dz) <= 0.05 * (dx * dx + dz * dz) then break end
+        k = k - 1
+    end
+    if k == last or k <= r.cur or stop - ss[k] >= P.earlier then return line end
+    return line - (stop - ss[k])
+end
+
 --- who is ahead on its way, where it has to wait; its level
 function Traffic:check(r, gather)
     local P, stats = self.params, self.stats
@@ -715,6 +736,7 @@ function Traffic:check(r, gather)
             end
         end
     end
+    if lineS and r.team and not r.net then lineS = lineBeforeBend(r, lineS, P) end
     -- rule D at its next stop line on the road network
     if r.passages then
         local jl, jy, jline = Junctions.check(self, r)

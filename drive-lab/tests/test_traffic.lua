@@ -57,6 +57,33 @@ local function trafficOf(list)
     return t
 end
 
+function TestTraffic:testWhoGivesWayWaitsBeforeItsBend()
+    -- down the lane at x = 25.75, from z = 0 on off it in a bend to -x; against it, on the lane at x = 20.3, the other one
+    local points = { { x = 25.75, z = 50 } }
+    for a = 0, 90, 5 do
+        points[#points + 1] = { x = 25.75 - 12 * (1 - math.cos(math.rad(a))), z = -12 * math.sin(math.rad(a)) }
+    end
+    points[#points + 1] = { x = -30, z = -12 }
+    local function stopsAt(team)
+        local a = Vehicles.rig({ x = 25.75, z = 22, yaw = math.pi })
+        local b = Vehicles.rig({ x = 20.3, z = -40, yaw = 0, speed = 6 })
+        a.speed, b.speed = 3, 6
+        local t = Traffic.new()
+        t:add(a, Driver.new(a, Course.new({ { points = points } }), { speed = 3 }))
+        t:add(b, Driver.new(b, Course.new(straight(20.3, -40, 100)), { speed = 6 }))
+        if team then t:setTeam({ 1 }); t:setTeam({ 2 }) end
+        t:update(0.05)
+        lu.assertEquals(t:yieldTo(1), 2)
+        return 22 - (t:gap(1) - 5)              -- (z of its rear axle where it would stand, along its way)
+    end
+    -- on the road, as ever: rule A's gap before the place they cross, here in its bend
+    local inBend = stopsAt(false)
+    lu.assertTrue(inBend < -1, inBend)
+    -- on a field: before the bend begins, and no further back than that takes
+    local before = stopsAt(true)
+    lu.assertTrue(before >= -1 and before < inBend + 15, before)
+end
+
 function TestTraffic:testItFindsWhoIsFirstOnItsWayAheadAndNotWhoIsBesideIt()
     local a = Vehicles.rig({ x = 0, z = 0, yaw = 0 })
     local b = Vehicles.rig({ x = 0, z = -40, yaw = 0 })

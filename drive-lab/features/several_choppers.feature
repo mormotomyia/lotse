@@ -44,6 +44,10 @@ Feature: Several choppers on one field, a bed each (lesson 5: driving together)
     When it would have to stop in the middle of changing over to another lane
     Then it stops a few metres earlier, still straight on its own one, and the others pass beside it
 
+  Scenario: Who gives way while changing lanes waits straight on its lane  [TestTraffic.testWhoGivesWayWaitsBeforeItsBend]
+    Given an empty one wants to cross the lane of a full one that comes against it and goes first
+    Then it stops before it begins to change over, not half in the other one's lane
+
   Scenario: Crews turn, or the others drive through  [TestEnds.testCrewsOrTheOthers]
     Given a crew turns at the end of the field
     When a full one on its way to the yard comes there
