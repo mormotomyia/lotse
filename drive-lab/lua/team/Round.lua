@@ -54,9 +54,13 @@ Round.DEFAULTS = {
     radii = { 1.25, 1.05 },                 -- times the rig's tightest bend
     straight = { 3, 8, 13 },                -- m beyond the gate from which on it is straight on the road
     turn = { 0, 12, -12 },                  -- m further on along the side where it turns round onto its lane
+    turnInside = { 1, 12 },                 -- ... and on its own line, from a place far inside the field, with several crews
     along = { 2, 1.4, 0 },                  -- bends' radii along the gate's side until it is on the lane there (0: not at all)
-    air = 1,                                -- m more than its bends need to change lanes, with several crews ...
+    air = 0.25,                             -- m more than its bends need to change lanes, with several crews ...
     nearby = 3,                             -- ... and so many radii a way may be without a lane at a corner or the gate
+    deep = { 0, 2, 4 },                     -- m deeper into the field than the lane it turns at the gate against the choppers' way:
+                                            -- its wagon cuts in less on the gate's post
+    late = 0.75,                            -- radii before the next side's lane it may begin to turn onto it: it swings out beyond
     inside = 30,                            -- m from the edge: from there on a lane is one inside the field ...
     mouth = { 22, 14 },                     -- ... and m from the edge where it is left or entered, straight to the gate
     swing = 12,                             -- m from the edge it may come along to a gate close to a corner, to swing out
@@ -745,13 +749,19 @@ local function ring(E, inset, against)
     return lane
 end
 
---- where it turns round between the lane and the place p beside the same side: how far along the lane from level with it it
---- is on it, or leaves it (onto: 1, off: -1). Far inside the field it goes squarely across, so not close to a corner: that
---- would be on the lanes of the side before or after
-local function turnsAt(lane, side, p, radius, inside, onto)
-    if not inside then return Round.DEFAULTS.turn end
-    local at, room = lane.at(side, p), Round.DEFAULTS.nearby * radius
-    return at > room and at < lane.along[side] - room and { -onto * Round.DEFAULTS.air } or {}
+--- turning round between the place p, far inside the field, and the lane against the chopper's way beside the same side:
+--- squarely across, so not close to a corner (that would be on the lanes of the side before or after). way: 1 from the
+--- place onto the lane, -1 from the lane to the place -> { how far along the lane it is on it, or leaves it, the pose on
+--- the place's line where it begins, or ends, to turn }
+local function turnsInside(lane, side, p, radius, way)
+    local D, all = Round.DEFAULTS, {}
+    for _, on in ipairs(D.turnInside) do
+        local at, room = lane.at(side, p) - way * on, D.nearby * radius
+        if at > room and at < lane.along[side] - room then
+            all[#all + 1] = { at = at + way * D.air, turns = { x = p.x + sin(p.yaw) * way * on, z = p.z + cos(p.yaw) * way * on, yaw = p.yaw } }
+        end
+    end
+    return all
 end
 
 --- how a way comes onto the lane: { side, at (there it is on it), poses (the last one there) }, from a place on the field
@@ -768,19 +778,24 @@ local function ontoFromPlace(E, lane, p, radius, turns)
         local c = cornersOf(E, lane.inset)[side]
         local aside = (c.x - p.x) * cos(p.yaw) - (c.z - p.z) * sin(p.yaw)
         add(side, lane.at(side, p) + shiftTakes(radius, aside))
+    elseif turns and inside then
+        for _, w in ipairs(turnsInside(lane, side, p, radius, 1)) do add(side, w.at, w.turns) end
     elseif turns then
-        for _, on in ipairs(turnsAt(lane, side, p, radius, inside, 1)) do add(side, lane.at(side, p) - on) end
+        for _, on in ipairs(D.turn) do add(side, lane.at(side, p) - on) end
     end
     -- (near the end of its line, or where that is a lane inside the field: on to its end and onto the next side's lane)
     local ends = side % 4 + 1
     local last, rest = onItsLine(E, p, ends, lane.inset)
     if (inside or rest <= D.nearby * radius and not lane.against) and rest > radius / 2 then
-        local at, bend = lane.at(ends, p) + bendTakes(radius, rest), radius + D.air
-        if rest > bend + 1 then
-            add(ends, at, { x = last.x - sin(p.yaw) * bend, z = last.z - cos(p.yaw) * bend, yaw = p.yaw })
-        else
-            add(ends, at)
+        local level, any = lane.at(ends, p), false
+        -- (or later: the wagon cuts in less on those it leaves behind on that side)
+        for _, bend in ipairs({ radius + D.air, D.late * radius }) do
+            if rest > bend + 1 then
+                any = true
+                add(ends, level + bendTakes(radius, bend), { x = last.x - sin(p.yaw) * bend, z = last.z - cos(p.yaw) * bend, yaw = p.yaw })
+            end
         end
+        if not any then add(ends, level + bendTakes(radius, rest)) end
     end
     return all
 end
@@ -794,10 +809,14 @@ local function offToPlace(E, lane, p, radius)
         local aside = (c.x - p.x) * cos(p.yaw) - (c.z - p.z) * sin(p.yaw)
         local at = lane.at(side, p) - shiftTakes(radius, aside)
         all[1] = { side = side, at = at, poses = { lane.pose(side, at), p } }
+    elseif inside then
+        for _, w in ipairs(turnsInside(lane, side, p, radius, -1)) do
+            all[#all + 1] = { side = side, at = w.at, poses = { lane.pose(side, w.at), w.turns, p } }
+        end
     else
         -- (past it, then round)
-        for _, on in ipairs(turnsAt(lane, side, p, radius, inside, -1)) do
-            local at = lane.at(side, p) - on + (inside and 0 or 10)
+        for _, on in ipairs(D.turn) do
+            local at = lane.at(side, p) - on + 10
             all[#all + 1] = { side = side, at = at, poses = { lane.pose(side, at), p } }
         end
     end
@@ -832,8 +851,8 @@ local function ontoFromGate(lane, gate, road, radius)
     return all
 end
 
---- off the lane out through the gate, `straight` m beyond it straight on the road; close to a corner: off the lane of the
---- side before
+--- off the lane out through the gate, straight on the road from `straight` m beyond it on (< 0: before it); close to a
+--- corner: off the lane of the side before
 local function offToGate(lane, gate, straight, radius)
     local side, p = Round.gateSide(gate), onRoad(gate, straight)
     local level = lane.at(side, p)
@@ -847,12 +866,13 @@ local function offToGate(lane, gate, straight, radius)
     return all
 end
 
---- adds the ways along the lane from each of `starts` to each of `goals`, with `last` poses after that
-local function alongLane(lane, starts, goals, radius, add, finish)
+--- adds the ways along the lane from each of `starts` to each of `goals`, round at most `corners` corners; finish(poses):
+--- with what comes after that
+local function alongLane(lane, starts, goals, radius, corners, add, finish)
     for _, a in ipairs(starts) do
         for _, b in ipairs(goals) do
             local side = a.side
-            for n = 0, 4 do
+            for n = 0, corners do
                 if side == b.side and (n > 0 or b.at >= a.at) and (n == 0 or a.at <= lane.along[a.side] - radius + 0.01
                         and b.at >= radius - 0.01) then
                     local poses, s = {}, a.side
@@ -903,11 +923,14 @@ local function onLanes(q, search)
     local from, to = q.from, q.to
     local lanes = {}
     for _, inset in ipairs(q.with) do lanes[#lanes + 1] = ring(E, inset, false) end
-    for _, inset in ipairs(q.withOnly and {} or q.against or D.against) do lanes[#lanes + 1] = ring(E, inset, true) end
+    for _, inset in ipairs(q.against or D.against) do lanes[#lanes + 1] = ring(E, inset, true) end
+    -- (only the choppers' way round: out of a lane inside the field to the gate in the side it leads to either way, though)
+    local function corners(lane) return lane.against and q.withOnly and 0 or 4 end
+    local turns = not q.ahead and not q.withOnly
     return search(function(radius, add)
         if from and to then
             for _, lane in ipairs(lanes) do
-                alongLane(lane, ontoFromPlace(E, lane, from, radius, not q.ahead), offToPlace(E, lane, to, radius), radius, add)
+                alongLane(lane, ontoFromPlace(E, lane, from, radius, turns), offToPlace(E, lane, to, radius), radius, corners(lane), add)
             end
             -- (close before it already)
             if sideOf(from.yaw) == sideOf(to.yaw) then
@@ -923,18 +946,19 @@ local function onLanes(q, search)
             return wayIn(G, q.place, radius, straight, q.onRoad)
         end
         local function yard(poses) return intoYard(poses, G, q.place) end
-        for _, straight in ipairs(D.straight) do
-            for _, lane in ipairs(lanes) do
-                -- (only where the bend at the gate ends on that lane, not across the one the others come on)
-                if lane.against == (straight > 5) then
-                    if from then
-                        alongLane(lane, ontoFromPlace(E, lane, from, radius, not q.ahead), offToGate(lane, G, straight, radius), radius,
-                                add, yard)
-                    else
-                        alongLane(lane, ontoFromGate(lane, G, roadIn(straight), radius), offToPlace(E, lane, to, radius), radius, add)
-                    end
+        for _, lane in ipairs(lanes) do
+            local place = from and ontoFromPlace(E, lane, from, radius, turns) or to and offToPlace(E, lane, to, radius)
+            for _, deeper in ipairs(lane.against and D.deep or { 0 }) do
+                -- (the bend at the gate begins, or ends, where the one onto the lane takes it)
+                local straight = radius + D.air - lane.inset - deeper
+                if from then
+                    alongLane(lane, place, offToGate(lane, G, straight, radius), radius, corners(lane), add, yard)
+                else
+                    alongLane(lane, ontoFromGate(lane, G, roadIn(straight), radius), place, radius, corners(lane), add)
                 end
             end
+        end
+        for _, straight in ipairs(D.straight) do
             -- (its line leads to the gate, or comes from there: across the lanes)
             local p, r = from or to, onRoad(G, straight, not from)
             local ahead = ((r.x - p.x) * sin(p.yaw) + (r.z - p.z) * cos(p.yaw)) * (from and 1 or -1)
