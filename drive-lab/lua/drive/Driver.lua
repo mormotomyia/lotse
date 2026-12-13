@@ -127,6 +127,13 @@ function Driver:setCourse(course)
     end
 end
 
+--- its course has changed ahead of it (longer, or another way on): it drives on where it is. What it has driven and
+--- the section it is on up to there are the same (team.RowTeam: ways that grow row by row).
+function Driver:extend(course)
+    self.course, self.profiles = course, nil
+    if self.index <= #course.sections then self.arrived = false end
+end
+
 --- the profiles of a course it will drive, worked out beforehand (a planner in time slices: tick() once per point,
 --- it may yield there), so the frame that starts the course does not
 function Driver:prepareProfiles(course, tick)

@@ -7,7 +7,7 @@ Feature: The wagon at the pipe is full, the next one takes over (lesson 5: drivi
   drives past it on the inside, up to the pipe, and the pipe turns over to it. Then the full one drives off.
   At the end of a row: the full one drives straight on and off, only the next one turns with the chopper.
 
-  Where they change is known before they set off: the last place before the wagon would be full.
+  Where they change is worked out beforehand: the last place before the wagon would be full.
 
   Background:
     Given a field with its headland harvested, 3 rounds of 7.5 m, a 4 m strip of grass round it and a gate to the road
@@ -55,14 +55,4 @@ Feature: The wagon at the pipe is full, the next one takes over (lesson 5: drivi
     Then it drives off at once, and the chopper waits until the next one is there
     And none of the maize is lost
 
-  # Today the places are worked out once, before they set off: a wagon that is full in a row without a change blocks them
-  # all (measured 2026-12-12: 11 percent more maize than reckoned with, the change planned for the corner after that row).
-  @wanted
-  Scenario: The places are worked out again on the way  [wanted]
-    Given the wagon fills faster or slower than was reckoned with
-    Then the next places to change are worked out again from how full it really is
-
-  @wanted
-  Scenario: The full one comes back empty  [wanted]
-    When it has unloaded at the silo
-    Then it comes back and drives behind the one at the pipe
+  # The full one unloads and comes back, the places worked out again on the way: silo_trips.feature

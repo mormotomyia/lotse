@@ -9,11 +9,13 @@ the maize goes on beyond the last one (nobody harvests it here).
 field = { pattern ("rows", the default, "spiral", "bed": team.Pattern), across (m; rows: rows x width), rows (how many
 passes are cut; nil: all), length (m), width (m, of a row: the header's), headland (m), strip (m outside that may be
 driven on), litresPerSquareMetre (what stands), expected (what the mod reckons with; nil: the same), gate = { x, z, yaw
-(out of the field), width (12) }: at the outer edge of the strip, a road leads on from it }
+(out of the field), width (20) }: at the outer edge of the strip, a road leads on from it to the yard,
+unload = s a full wagon takes there }
 ]]
 local CropField = {}
 CropField.__index = CropField
 CropField.CELL = 0.5
+CropField.ROAD = 30             -- m of road from the gate to the yard (wide open)
 CropField.BEYOND = 20           -- m of standing maize beyond the last row
 
 local sin, cos, floor, max, min = math.sin, math.cos, math.floor, math.max, math.min
@@ -77,7 +79,7 @@ function CropField:outside(x, z)
         -- (on the road, or in the gate)
         local dx, dz = x - G.x, z - G.z
         local on, aside = dx * sin(G.yaw) + dz * cos(G.yaw), dx * cos(G.yaw) - dz * sin(G.yaw)
-        if on > -1 and math.abs(aside) <= (G.width or 12) / 2 then return 0 end
+        if on > -1 and math.abs(aside) <= (G.width or 20) / 2 or on > CropField.ROAD then return 0 end
     end
     return max(0, x - (self.left + F.headland), -z - F.headland, z - F.length - F.headland,
                self.open and 0 or self.right - F.headland - x)

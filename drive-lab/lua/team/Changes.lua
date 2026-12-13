@@ -10,6 +10,8 @@ wagon would be full. How much stands on each pass is known, so the places are kn
   at its end      the full one drives on, only the next one turns with the chopper; after any pass but the last
 
 Changes.plan(passes (team.Pattern), { litresPerSquareMetre, capacity (l, by unloader), fill (by unloader, 0..1),
+  first, cut (the pass the chopper is in and how many m of it are cut: from there on; nil: the whole field),
+  ready (the next one comes up behind the one at the pipe that many m into the first pass; nil: it is there),
   refused = { [Changes.key] = true } (places that turned out to have no way off the field) })
   -> { [pass] = { from, to (unloaders), at (m of it cut when the pipe turns over to the next one; nil: at its end) } }
 They take over in their order, each once.
@@ -27,13 +29,15 @@ function Changes.plan(passes, opts)
     local D, out = Changes.DEFAULTS, {}
     local perMetre, capacity, refused = {}, opts.capacity, opts.refused or {}
     local starts, total = {}, 0             -- l, up to the beginning of each pass
+    local before = 0                        -- l, what is cut already
     for i, p in ipairs(passes) do
+        if i == (opts.first or 1) then before = total + (opts.cut or 0) * p.width * (opts.litresPerSquareMetre or 10) end
         perMetre[i] = p.width * (opts.litresPerSquareMetre or 10)
         starts[i] = total
         total = total + p.length * perMetre[i]
     end
     local function fill(k) return opts.fill and opts.fill[k] or 0 end
-    local taken = 0                         -- l harvested when the one at the pipe took over
+    local taken = before                         -- l harvested when the one at the pipe took over
     for k = 1, #capacity - 1 do
         if total - taken <= (D.enough - fill(k)) * capacity[k] then break end
         local upTo = taken + (D.full - fill(k)) * capacity[k]
@@ -47,6 +51,7 @@ function Changes.plan(passes, opts)
             else
                 local at = math.min(L - D.toEnd, (upTo - starts[i]) / perMetre[i])
                 local first = math.max(D.fromStart, (taken - starts[i]) / perMetre[i] + D.fromStart)
+                if i == (opts.first or 1) then first = math.max(first, (opts.ready or 0) + D.fromStart) end
                 if at >= first and not refused[Changes.key(k, i)] then
                     change, pass = { from = k, to = k + 1, at = at }, i
                     taken = starts[i] + at * perMetre[i]

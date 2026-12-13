@@ -309,7 +309,9 @@ function Traffic:place(r, prepared)
     r.horizon = r.params.leaveFactor * Traffic.requiredGap(max(vMax, abs(r.vehicle.speed)), r.decel, r.params)
             + r.params.horizonExtra
     local from = r.run.offset[idx] + 1
-    self:project(r, 1, from + 80)
+    -- (a way that grew ahead of it: where it is on it)
+    local here = prepared == nil and driver.hint or 1
+    self:project(r, here > 80 and from + here - 80 or 1, from + here + 80)
     self:register(r)
     r.limitS, r.ahead, r.yieldTo = nil, nil, nil
     r.due = true

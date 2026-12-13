@@ -293,7 +293,8 @@ Pipe.__index = Pipe
 local function newPipe(rec, leader, spec)
     return setmetatable({ rig = rec.v, chopper = leader.v, leader = leader, fill = spec.fill or 0,
                           litresPerMetre = spec.litresPerMetre or 75,       -- (10 l/m^2 on 7.5 m: assumed)
-                          harvested = 0, lost = 0, waited = 0, worstAlong = 0, worstAhead = 0 }, Pipe)
+                          harvested = 0, lost = 0, waited = 0, worstAlong = 0, worstAhead = 0,
+                          loaded = 0, trips = 0 }, Pipe)
 end
 
 --- this moment, then dt s of harvest from it
@@ -314,7 +315,12 @@ function Pipe:observe(t, dt)
     self.worstAhead = math.max(self.worstAhead, off)
     if self.leader.driver:isFinished() then return end
     if self.crop then
-        -- (two unloaders: the pipe is turned to one of them, the mod says which)
+        -- in the yard: it unloads
+        if self.team:isInYard(self.number) and math.abs(self.rig.speed) < 0.01 and self.fill > 0 then
+            self.fill = math.max(0, self.fill - dt / self.crop.field.unload)
+            if self.fill == 0 then self.trips = self.trips + 1 end
+        end
+        -- (several unloaders: the pipe is turned to one of them, the mod says which)
         if self.team:rigAtPipe() ~= self.number then self.reached, self.px, self.x = false, nil, nil; return end
         return self:harvest(t, dt)
     end
@@ -337,12 +343,12 @@ function Pipe:harvest(t, dt)
     local m2 = 0
     if self.team:working() then
         self.leader.row = self.team.row
-        self.leader.cutTo = Pattern.along(self.team.plan.rows[self.team.row].pass, c.x, c.z) + c.headerAhead + c.headerDepth
+        self.leader.cutTo = Pattern.along(self.team.rows.rows[self.team.row].pass, c.x, c.z) + c.headerAhead + c.headerDepth
         m2 = self.crop:harvest(c:outline()[2])
     end
     -- (standing before the maize of the next row, or in it, without its wagon)
     if math.abs(c.speed) < 0.01 and not self.reached then
-        local r = self.team.plan.rows[self.team.row]
+        local r = self.team.rows.rows[self.team.row]
         if self.leader.driver:sectionIndex() == r.chopperSection and (Pattern.along(r.pass, c.x, c.z)) > r.standAt - 1
                 and math.cos(c.yaw - r.pass.yaw) > 0.9 then
             self.waited = self.waited + dt
@@ -352,6 +358,7 @@ function Pipe:harvest(t, dt)
     local ds = m2 / F.width
     self.harvested = self.harvested + ds
     if self.reached and self.fill < 1 then
+        self.loaded = self.loaded + m2 * (F.litresPerSquareMetre or 10)
         self.fill = math.min(1, self.fill + m2 * (F.litresPerSquareMetre or 10) / self.rig.trailerSpec.load.capacity)
     else
         self.lost = self.lost + ds
@@ -360,7 +367,7 @@ function Pipe:harvest(t, dt)
 end
 
 function Pipe:metrics()
-    return { fill = self.fill, harvested = self.harvested, lost = self.lost, waited = self.waited,
+    return { fill = self.fill, loaded = self.loaded, trips = self.trips, harvested = self.harvested, lost = self.lost, waited = self.waited,
              worstAlong = self.worstAlong, worstAhead = self.worstAhead }
 end
 
@@ -653,10 +660,11 @@ Beside a chopper (lesson 5): a rig with beside = { of = the chopper's name (earl
 "right", behind (m it starts behind its place), fill (0..1), litresPerMetre } gets its way and its speed from
 team.Beside (the mod side), the chopper's speed too; its sections are not used. metrics.beside = { fill, harvested,
 lost (m harvested out of the pipe's reach: a failure), waited (s the chopper stood for it), worstAlong, worstAhead (m
-off its place) }; its samples' pipe = { px, pz (where the pipe turns), x, z (where it is aimed), fill, reached }.
+off its place) }; its samples' pipe = { px, pz (where the pipe turns), x, z (where it is aimed), fill, reached, job (on a field: team.RowTeam:doing) }.
 On a field (features/row_end.feature): challenge.field (world.CropField) with one chopper and one rig beside it, or two,
 the second one behind the first (features/two_unloaders.feature):
-team.Rows works out both ways up and down the rows, team.RowTeam their speeds; result.field = { rows, length, width,
+team.Rows works out the ways, team.RowTeam who drives where and how fast; a third unloader and more wait in the yard
+beyond field.gate, where a wagon is empty after field.unload s (metrics.beside.loaded (l), trips); result.field = { rows, length, width,
 headland, strip, harvested (share), drivenDown (m^2 of standing maize under a vehicle), outside (m beyond the field) };
 the chopper's samples' row and cutTo (m along the row) while it harvests.
 opts.team = false: nobody gives them their speeds. Any vehicle's hold = { from, to } (s): it stands then. A chopper's headerWidth (m).
@@ -723,6 +731,7 @@ function Lab.runMany(challenge, opts)
     local setupStart = Lab.clock()
     local crop, rows
     if challenge.field then
+        challenge.field.unload = challenge.field.unload or 20
         local toCut = 0
         for _, p in ipairs(Rows.passes(challenge.field)) do toCut = toCut + p.length * p.width end
         crop = CropField.new(challenge.field, toCut)
@@ -769,7 +778,7 @@ function Lab.runMany(challenge, opts)
             assert(member.state == "driving", "vehicle " .. tostring(spec.name or i) .. ": no marker of its tour reachable")
             course, route = member.course, member.route
         elseif rows and (spec.beside or kind == "chopper") then
-            course = (spec.beside and rows.rigs[#unloaders + 1] or rows.chopper).course
+            course = (spec.beside and rows.ways[#unloaders + 1] or rows.chopperWay).course
             if spec.beside then
                 for _, other in ipairs(all) do if other.name == spec.beside.of then leader = other end end
             end
@@ -833,7 +842,13 @@ function Lab.runMany(challenge, opts)
     if rows then
         local leader, rigs, drivers, ids = unloaders[1].pipe.leader, {}, {}, {}
         for k, rec in ipairs(unloaders) do rigs[k], drivers[k], ids[k] = rec.v, rec.driver, rec.index end
-        rowTeam = RowTeam.new(leader.v, rigs, rows, leader.driver, drivers)
+        rowTeam = rows
+        rowTeam:start(leader.v, rigs, leader.driver, drivers, function(k, course)
+            -- (an unloader's way has grown: where it is on it and what it has driven stay as they are)
+            local rec = unloaders[k]
+            rec.course, rec.finishedAt = course, nil
+            if traffic then traffic:reroute(rec.index) end
+        end)
         for _, rec in ipairs(unloaders) do rec.pipe.crop, rec.pipe.team = crop, rowTeam end
         ids[#ids + 1] = leader.index
         if traffic then traffic:setTeam(ids) end
@@ -1007,7 +1022,8 @@ function Lab.runMany(challenge, opts)
                 if crop then s.row, s.cutTo = rec.row, rec.cutTo end
                 if rec.pipe then
                     local p = rec.pipe
-                    s.pipe = { px = p.px, pz = p.pz, x = p.x, z = p.z, fill = p.fill, reached = p.reached }
+                    s.pipe = { px = p.px, pz = p.pz, x = p.x, z = p.z, fill = p.fill, reached = p.reached,
+                               job = p.team and p.team:doing(p.number) or nil }
                 end
                 if o.compact then
                     s = Lab.compactSample(s)
@@ -1069,7 +1085,7 @@ function Lab.runMany(challenge, opts)
         if rowTeam then
             for k, rec in ipairs(unloaders) do fills[k] = rec.pipe.fill end
             local speeds
-            unloaders[1].pipe.leader.teamCap, speeds = rowTeam:update(fills)
+            unloaders[1].pipe.leader.teamCap, speeds = rowTeam:update(fills, o.dt)
             for k, rec in ipairs(unloaders) do
                 rec.teamCap = speeds[k]
                 if rowTeam:isDone(k) then rec.driver:finish() end
@@ -1200,6 +1216,7 @@ function Lab.runMany(challenge, opts)
         if outside > F.strip then
             table.insert(failures, string.format("%.1f m out of the field, %.1f m may be driven on", outside, F.strip))
         end
+        if rowTeam.stuck then table.insert(failures, "the mod found no way on: " .. rowTeam.stuck) end
         if field.harvested < 0.995 then
             table.insert(failures, string.format("only %.1f %% harvested", field.harvested * 100))
         end
@@ -1279,9 +1296,12 @@ end
 --- a sample as the page needs it for a big run: rounded, without the swept-path parts
 function Lab.compactSample(s)
     local function r(v, k) return v and math.floor(v * k + 0.5) / k end
+    local p = s.pipe
     return { t = r(s.t, 100), x = r(s.x, 100), z = r(s.z, 100), yaw = r(s.yaw, 1000), speed = r(s.speed, 100),
              tx = r(s.tx, 100), tz = r(s.tz, 100), tyaw = r(s.tyaw, 1000), articulation = r(s.articulation, 10),
-             section = s.section }
+             section = s.section, row = s.row, cutTo = r(s.cutTo, 100),
+             pipe = p and { x = r(p.x, 100), z = r(p.z, 100), px = r(p.px, 100), pz = r(p.pz, 100), fill = r(p.fill, 10000),
+                            reached = p.reached, job = p.job } }
 end
 
 --- the node of the network nearest to (x, z)

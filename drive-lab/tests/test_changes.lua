@@ -65,3 +65,14 @@ function TestRowsChanges:testWhereThereIsNoWayOffTheFieldTheOneBeforeThat()
     lu.assertEquals(changes({ 300, 300, 300 }, { refused = { ["1 2"] = true, ["1 1 end"] = true } })[1],
             { from = 1, to = 2, at = 300 - D.toEnd })
 end
+
+function TestRowsChanges:testNotBeforeTheNextOneIsBehindIt()
+    -- it comes up only 150 m into the row the chopper is in: no change before 150 + 80 m of it
+    local passes = {}
+    for i = 1, 3 do passes[i] = { length = 300, width = 7.5 } end
+    local function plan(ready)
+        return Changes.plan(passes, { litresPerSquareMetre = 10, capacity = { 44500, 44500 }, fill = { 0.65 }, ready = ready })
+    end
+    lu.assertAlmostEquals(plan(nil)[1].at, 0.3 * 44500 / 75, 0.01)      -- (178 m)
+    lu.assertNil(plan(150)[1])
+end
