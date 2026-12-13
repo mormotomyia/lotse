@@ -253,16 +253,26 @@ function RowTeam:plan(i, cut, now)
     end
     local attempts, quick = Rows.attempts(r.corner)
     local refused, reason = {}, nil
+    local function nextChange()
+        local function capacity(k) return rows.units[k].rig.trailerSpec.load.capacity end
+        while true do
+            local change = Changes.plan(rows.passes, { litresPerSquareMetre = self.litres, first = i, cut = cut, refused = refused, atEndOnly = self.atEndOnly,
+                                                 capacity = { capacity(lead), capacity(second) },
+                                                 fill = { self.fills[lead], self.fills[second] } })[i]
+            if not change then return nil end
+            change.from, change.to = lead, second
+            -- (does the next one still wait beside the lane, the full one does not pull out there: not before it has come up)
+            if not (change.at and rows.units[second].spot) or change.at - rows.D.change
+                    >= r.enters[second] + behind(self.models[lead], self.models[second], 0) then return change end
+            refused[Changes.key(1, i, false)] = true
+        end
+    end
     while true do
         local change
         if now then
             change = { from = lead, to = second, now = math.max(r.enters[lead], self:alongRow(lead, i)) + 1 }
         elseif self.field.gate and crew[2] then
-            local function capacity(k) return rows.units[k].rig.trailerSpec.load.capacity end
-            change = Changes.plan(rows.passes, { litresPerSquareMetre = self.litres, first = i, cut = cut, refused = refused, atEndOnly = self.atEndOnly,
-                                                 capacity = { capacity(lead), capacity(second) },
-                                                 fill = { self.fills[lead], self.fills[second] } })[i]
-            if change then change.from, change.to = lead, second end
+            change = nextChange()
         end
         rows.others = change and self:onTheirWays(i, cut, lead,
                 change.now and 0 or math.max(0, (change.at or r.length) - cut) / self.chopperWay.speed) or nil
@@ -375,10 +385,16 @@ function RowTeam:joins(k, i, cut)
     self:replan(i, cut)
 end
 
+--- unloader k stands waiting beside row i as the crew comes into it: it belongs to it from now on, and stays there until the
+--- one at the pipe has gone by (as the second one it keeps its distance to it). RowTeam:plan works the row out with it
+function RowTeam:countsOn(k)
+    self.called, self.state[k], self.second = nil, "crew", k
+end
+
 --- the second one does not belong to the crew any more: straight on to before the end of row i
 function RowTeam:goesAlone(k, i)
     self.second, self.state[k] = nil, "coming"
-    self.called = { k = k, row = i, along = self.rows.rows[i].enters[k] }
+    self.called = { k = k, row = i, along = self.rows.rows[i].enters[k], noRoom = i }
     self.rows:backTo(i, k)
     self.rows:runTo(i, k)
     self:newWay(k)
@@ -652,7 +668,7 @@ function RowTeam:isDone(k) return k == self.second and self.secondThere or false
 --- "yard", "coming" (back), "waiting" (beside the lane, for the crew to come by)
 function RowTeam:doing(k)
     local state = self.state[k]
-    if state == "coming" and self.rows.units[k].spot and math.abs(self.rigs[k].speed) < 0.05 then return "waiting" end
+    if (state == "coming" or k == self.second) and self.rows.units[k].spot and math.abs(self.rigs[k].speed) < 0.05 then return "waiting" end
     if state ~= "crew" then return state end
     return k == self.lead and "pipe" or "behind"
 end
@@ -996,6 +1012,10 @@ function RowTeam:update(fills, dt)
     end
     local cut = math.max(0, along + self.rows.headerFront)
     self.cut = cut
+    if self.beside and not self.second and not self.planned[i] then
+        local k = Alone.isWaiting(self, i)
+        if k then self:countsOn(k, i) end
+    end
     if self.beside then self:planRow(i, cut) end
 
     for k, rig in ipairs(self.rigs) do if self:owns(k) then
@@ -1022,6 +1042,10 @@ function RowTeam:update(fills, dt)
     Alone.update(self, i, cut, intoRow, dt)
 
     local lead, next2 = self.lead, self.second
+    -- (it has left the place it waited at)
+    if next2 and self.rows.units[next2].spot and r.enters[next2] and self:alongRow(next2, i) > r.enters[next2] then
+        self.rows.units[next2].spot = nil
+    end
     local rig, rigDriver, second = self.rigs[lead], self.rigDrivers[lead], self.rigs[next2]
     local chopperSpeed = math.huge
     for k in ipairs(self.rigs) do if self:owns(k) then speeds[k] = D.followSpeed end end

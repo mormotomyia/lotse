@@ -594,7 +594,8 @@ function Rows:goesOnHere(u)
         if d < best and math.abs(s - u.stands.s) < 12 then near, best = p, d end
     end
     for p = #sec.points, near + 1, -1 do sec.points[p] = nil end
-    if (at.x - sec.points[near].x) * sin(at.yaw) + (at.z - sec.points[near].z) * cos(at.yaw) < 0 and near > 2 then
+    if (at.x - sec.points[near].x) * sin(at.yaw) + (at.z - sec.points[near].z) * cos(at.yaw) < 0 and near > 1 then
+        -- (that one is still ahead of it)
         sec.points[near] = nil
     end
     add(sec, at.x, at.z)

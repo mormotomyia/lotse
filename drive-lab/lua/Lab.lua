@@ -327,6 +327,7 @@ function Pipe:observe(t, dt)
         -- (several unloaders: the pipe is turned to one of them, the mod says which)
         if self.team:rigAtPipe() ~= self.number or self.leader.driver:isFinished() then
             self.reached, self.px, self.x = false, nil, nil
+            if self.team:rigAtPipe() == nil and self:isWaitedFor() then self:countWait(dt) end
             return
         end
         return self:harvest(t, dt)
@@ -343,6 +344,25 @@ function Pipe:observe(t, dt)
     end
 end
 
+--- nobody is at the pipe: is it this one the chopper stands for (the one on its way to it, or else its first one)
+function Pipe:isWaitedFor()
+    local team = self.team
+    if team.called then return team.called.k == self.number end
+    for k = 1, self.number - 1 do if team:owns(k) then return false end end
+    return team:owns(self.number)
+end
+
+--- does the chopper stand before the maize of the next row, or in it, without its wagon
+function Pipe:countWait(dt)
+    local c = self.chopper
+    if math.abs(c.speed) >= 0.01 then return end
+    local r = self.team.rows.rows[self.team.row]
+    if self.leader.driver:sectionIndex() == r.chopperSection and (Pattern.along(r.pass, c.x, c.z)) > r.standAt - 1
+            and math.cos(c.yaw - r.pass.yaw) > 0.9 then
+        self.waited = self.waited + dt
+    end
+end
+
 --- on a field with standing maize: what the header cuts while it is down (in metres of the row's width)
 function Pipe:harvest(t, dt)
     local c, F = self.chopper, self.crop.field
@@ -353,14 +373,7 @@ function Pipe:harvest(t, dt)
         self.leader.cutTo = Pattern.along(self.team.rows.rows[self.team.row].pass, c.x, c.z) + c.headerAhead + c.headerDepth
         m2 = self.crop:harvest(c:outline()[2])
     end
-    -- (standing before the maize of the next row, or in it, without its wagon)
-    if math.abs(c.speed) < 0.01 and not self.reached then
-        local r = self.team.rows.rows[self.team.row]
-        if self.leader.driver:sectionIndex() == r.chopperSection and (Pattern.along(r.pass, c.x, c.z)) > r.standAt - 1
-                and math.cos(c.yaw - r.pass.yaw) > 0.9 then
-            self.waited = self.waited + dt
-        end
-    end
+    if not self.reached then self:countWait(dt) end
     if m2 == 0 then return end
     local ds = m2 / F.width
     self.harvested = self.harvested + ds

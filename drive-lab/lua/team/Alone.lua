@@ -9,10 +9,13 @@ along (where it comes onto its lane there, m), waits (beside the lane until they
 to join.
 Where to, the first that will do:
   waits   beside the lane further on in this row or in one of the next ones, if it gets there before them
+  full    onto the lane where the one at the pipe will be full, in this row or the next one: it sets off before that is
   behind  onto the lane at the beginning of this row, if it comes up behind them before the row ends (or before the one
           at the pipe is full); several crews (team.Ends): of the next row too, once they are in it
   pipe    nobody is at the pipe: right there
-It belongs to the crew from the moment it has come up behind the one at the pipe (or to the pipe, if nobody is there). Its
+It belongs to the crew from the moment it has come up behind the one at the pipe (or to the pipe, if nobody is there);
+where it stands waiting beside the lane already as they come into that row, from then on (Alone.isWaiting): they come by
+for sure, and in a short row there is no time left to work out the turn again once it has come up. Its
 way ends before the end of the row it was to join them in; to a chopper without a wagon it goes as far as the pipe. Have
 they gone on without it, it stops where it stands straight and in nobody's way, and looks for another place from there;
 if there is none for a while it drives home.
@@ -21,6 +24,7 @@ Alone.send(crew, k, i, cut) -> true, or "later" (nothing will do now), or nil, w
 Alone.update(crew, i, cut, intoRow, dt): has it come up, does it look for another place
 Alone.speed(crew, i, along) -> the most it may drive (m/s); along: the chopper's place along its row
 Alone.isTooEarly(crew, k): it may not go into its row before the crew is in it
+Alone.isWaiting(crew, i): does the one called stand where it waits for them beside row i -> it, or nil
 ]]
 local Beside = require("team.Beside")
 local Round = require("team.Round")
@@ -36,8 +40,10 @@ Alone.DEFAULTS = {
     comesIn = 14,                   -- m behind its place at the pipe it comes onto the lane, if nobody is there
     behindFrom = 20,                -- m into the row it comes onto the lane behind them
     upTo = 12,                      -- m behind its place behind the one at the pipe: it has come up
+    straightens = 10,               -- m straight on if its way has ended in a bend, until its wagon stands straight behind it
     beyond = 2,                     -- m its way goes on past its place at the pipe, at least
     again = 5, tries = 4,           -- s until it looks again; so often, then home
+    further = { 0, 1 / 3, 2 / 3, 1 },   -- where beside the next rows it may wait: as near to their beginning as it can, ...
     aligned = math.cos(math.rad(6)),
 }
 
@@ -50,8 +56,9 @@ local function behind(first, second, v)
             + R.standstillGap + R.followGap + v + v * v / (2 * second.deceleration)
 end
 
---- where it can join, in order: { row, along, waits, by (s from now it has to be there at the latest; nil: any time),
---- after (s from now it may be there at the earliest) }; a place further on in a row: along(seconds it takes) -> m
+--- where it can join, in order: { row, along, waits (beside the lane), full (the one at the pipe will be full there), starts (s
+--- from now the row begins), next (a later row), most (it may wait that far on; mostLate: if it is not there before they
+--- come into the row), latest (s after the row has begun) }
 local function places(crew, k, i, cut)
     local D, rows, v = Alone.DEFAULTS, crew.rows.rows, crew.chopperWay.speed
     local out = {}
@@ -76,18 +83,33 @@ local function places(crew, k, i, cut)
         local full = from + litres / perMetre           -- (m of it cut when the one at the pipe is full)
         -- it has to have come up by then
         local last = full < r.length and full or r.length - D.lastPlace - 10
+        -- (one that stands there waiting as they come into the row: just before its end will do)
+        local lastWaiting = j > i and min(full, r.length) or last
         if crew.rows:canWait(j, k) and not (j == i and crew:leavesBeside(i)) then
             local first = crew:clearOfTurn(k, j)
             local along = j > i and first or max(first, cut + 30 * v)
-            if first and along + over + gap <= last then
-                out[#out + 1] = { row = j, along = along, waits = true, starts = starts,
-                                  most = last - over - gap, next = j > i }
+            if first and along + over + gap <= lastWaiting then
+                local most = lastWaiting - over - gap
+                for n, share in ipairs(D.further) do
+                    local on = along + share * (most - along)
+                    -- (this row: worked out from how long it takes, inTime)
+                    if n == 1 or j > i and on > out[#out].along + 10 then
+                        out[#out + 1] = { row = j, along = on, waits = true, starts = starts, most = most, next = j > i,
+                                          mostLate = last - over - gap }
+                    end
+                end
             end
         end
         if j == i or j == i + 1 and crew.ends then
             out[#out + 1] = { row = j, along = D.behindFrom, starts = starts, next = j > i,
                               -- s after the row has begun it may come onto the lane at the latest
                               latest = (last - gap - D.behindFrom) * (1 / v - 1 / up), upTo = last }
+        end
+        if full < r.length and j <= i + 1 then
+            local place = crew.rows:place(k, 0, full - crew.rows.headerFront) - D.comesIn
+            for _, back in ipairs({ 0, 15, 40 }) do
+                out[#out + 1] = { row = j, along = place - back, starts = starts, next = j > i, full = true }
+            end
         end
         litres = litres - (r.length - from) * perMetre
         if litres <= 0 then break end
@@ -96,36 +118,51 @@ local function places(crew, k, i, cut)
     return out
 end
 
+--- would it be where the crew turns into row j, on its way there (trace), when they do or shortly before
+local function meetsTurn(crew, j, starts, trace)
+    local D, c = Alone.DEFAULTS, crew:turnPlace(j - 1)
+    local from = max(0, starts - D.turnTakes - D.beforeTurn)
+    for n = math.floor(from / Round.DEFAULTS.checkEvery) + 1, #trace do
+        local p = trace[n]
+        if (p.x - c.x) ^ 2 + (p.z - c.z) ^ 2 < c.r ^ 2 or (p.tx - c.x) ^ 2 + (p.tz - c.z) ^ 2 < (c.r + 5) ^ 2 then return true end
+    end
+    return false
+end
+
 --- is unloader k in time for a place, as long as its way there takes; or where else along the row it would be
-local function inTime(crew, p, seconds)
+local function inTime(crew, p, seconds, trace)
     local D, v = Alone.DEFAULTS, crew.chopperWay.speed
     if p.waits then
         local early = p.starts + p.along / v - D.inTime - seconds
-        if p.next then return min(early, p.starts - D.turnTakes - D.beforeTurn - seconds) >= 0 end
+        if p.next and crew.ends then return min(early, p.starts - D.turnTakes - D.beforeTurn - seconds) >= 0 end
+        if p.next then
+            return early >= 0 and (p.along <= p.mostLate or seconds + D.inTime <= p.starts)
+                    and not meetsTurn(crew, p.row, p.starts, trace)
+        end
         if early >= 0 then return true end
         local on = p.along - early / (1 / v - 1 / require("team.RowTeam").DEFAULTS.followSpeed) + 2
         return false, on <= p.most and on or nil
     end
-    if not p.latest then return true end
+    if not p.latest and not p.full then return true end
     -- (not there before them: it would stand in the way of everybody; a little later, then)
     if p.next and seconds < p.starts + D.after then return false, nil, true end
-    return seconds - p.starts <= p.latest
+    return p.full or seconds - p.starts <= p.latest
 end
 
 function Alone.send(crew, k, i, cut)
     -- (several crews: on lanes round the field and let in at its ends one after the other, team.Ends)
     local rows, others = crew.rows, not crew.ends and crew:onTheirWays(i, cut, k) or {}
     local met = false
-    for _, p in ipairs(places(crew, k, i, cut)) do
+    for n, p in ipairs(places(crew, k, i, cut)) do
         -- (too late for it once is too late for it as long as the chopper is in this row: not worked out again)
-        local key = string.format("%d %d %d %s %s", k, i, p.row, tostring(p.waits), tostring(crew.lead))
+        local key = string.format("%d %d %d %s %s %s", k, i, p.row, p.waits and n or "-", tostring(p.full), tostring(crew.lead))
         local standsStill = rows.units[k].stands ~= nil
         for _ = 1, 3 do
             if crew.tooLate[key] and not standsStill then break end
             local w, others_ = rows:wayBack(k, p.row, p.along, rows.rows[i].pass.standing, p.waits, others)
             met = met or others_ == true
             if not w then break end
-            local ok, on, early = inTime(crew, p, w.seconds)
+            local ok, on, early = inTime(crew, p, w.seconds, w.trace)
             if early then break end
             if ok then
                 rows:takeBack(k, w)
@@ -152,10 +189,21 @@ function Alone.isTooEarly(crew, k)
             < c.along + behind(crew.models[last], crew.models[k], crew.chopperWay.speed)
 end
 
+function Alone.isWaiting(crew, i)
+    local c = crew.called
+    if not c or not c.waits or c.row ~= i or c.stale or not crew.rows.units[c.k].spot then return nil end
+    local there = abs(crew.rigs[c.k].speed) < 0.05 and crew:alongRow(c.k, i) > c.along - 3
+    return there and crew.lead and crew:alongRow(crew.lead, i) < c.along and c.k or nil
+end
+
+local function isStraight(v)
+    return math.cos(v.trailerYaw - v.yaw) >= Alone.DEFAULTS.aligned and abs(math.sin(2 * v.yaw)) <= 0.1
+end
+
 --- does it stand straight, and where nobody turns or comes through
 local function isClear(crew, k)
     local v = crew.rigs[k]
-    if math.cos(v.trailerYaw - v.yaw) < Alone.DEFAULTS.aligned or abs(math.sin(2 * v.yaw)) > 0.1 then return false end
+    if not isStraight(v) then return false end
     if crew.ends then return not crew.ends:isInside(v) end
     local G = crew.field.gate
     return (v.x - G.x) ^ 2 + (v.z - G.z) ^ 2 > 30 ^ 2
@@ -171,8 +219,10 @@ local function from(crew, k)
         if abs(aside - Round.DEFAULTS.roadLane) > 0.6 or math.cos(v.yaw - G.yaw) > -Alone.DEFAULTS.aligned
                 or on < 8 or on > Round.DEFAULTS.yard - 22 then return nil end
     end
-    return { pose = { x = v.x, z = v.z, yaw = v.yaw }, road = on > 0, section = crew.rigDrivers[k]:sectionIndex(),
-             s = crew.rigDrivers[k].s or 0 }
+    local d, course = crew.rigDrivers[k], crew.ways[k].course
+    local last = #course.sections
+    return { pose = { x = v.x, z = v.z, yaw = v.yaw }, road = on > 0, section = min(d:sectionIndex(), last),
+             s = d:isFinished() and course.sections[last].length or d.s or 0 }
 end
 
 --- has the place it is to join them at become none
@@ -208,7 +258,8 @@ function Alone.update(crew, i, cut, intoRow, dt)
         elseif crew.beside and not crew.second and here >= r.enters[k] then
             local ahead = crew:alongRow(crew.lead, i) - here
             local rest = (r.length - cut) * r.pass.width * crew.litres / crew.models[crew.lead].trailerSpec.load.capacity
-            if ahead > 0 and ahead < behind(crew.models[crew.lead], crew.models[k], crew.chopper.speed) + D.upTo
+            -- (c.noRoom: worked out with it already, there is no way round for the two of them together)
+            if c.noRoom ~= i and ahead > 0 and ahead < behind(crew.models[crew.lead], crew.models[k], crew.chopper.speed) + D.upTo
                     and (r.length - cut > D.lastPlace or crew.fills[crew.lead] + rest > D.fullAt) then
                 crew:joins(k, i, cut)
                 return
@@ -217,6 +268,11 @@ function Alone.update(crew, i, cut, intoRow, dt)
     end
     c.stale = c.taken or isStale(crew, i, cut)
     if not c.stale then c.tries = nil; return end
+    if crew.rigDrivers[k]:isFinished() and not isStraight(v) and u.ends and abs(v.speed) < 0.02 and not crew.turning and intoRow
+            and crew.rows:reachesTo(u.ends.row, k, u.ends.along + D.straightens, true) then
+        crew:newWay(k)
+        return
+    end
     if abs(v.speed) > 0.02 or not isClear(crew, k) or crew.time < (c.again or 0) or crew.turning or not intoRow then return end
     c.again = crew.time + D.again
     u.stands = from(crew, k)

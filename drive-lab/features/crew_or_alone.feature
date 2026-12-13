@@ -11,6 +11,21 @@ Feature: An unloader belongs to a crew, or it is on its way alone (lesson 5: dri
     When it has come up behind the one at the pipe
     Then it belongs to the crew, and the turn at the end of the row is worked out with it
 
+  # (2026-12-13: in rows shorter than 100 m nobody ever came up in time before, the chopper stood for every change)
+  Scenario: Short rows: it stands there waiting when they come  [TestCrewOrAlone.testInShortRowsItIsThereInTime]
+    Given a spiral of 120 m by 130 m
+    And the empty one stands beside the lane of a later row, waiting for the crew
+    When the crew comes into that row
+    Then it belongs to the crew from there on, and the turn at the end of the row is worked out with it
+    And it stays where it is until the one at the pipe has gone by
+    And the chopper hardly ever stands without a wagon: less than 15 s over the whole field
+
+  Scenario: It sets off in time  [TestCrewOrAlone.testItSetsOffBeforeTheChopperStands]
+    Given the empty one stands in the yard and it is known where the one at the pipe will be full
+    Then it waits beside the lane further on in the next row, where it need not pass the place the crew turns at
+    Or it sets off for where the one at the pipe will be full, before that is full
+    And it never only sets off when the chopper stands already, if it was empty half a minute before
+
   Scenario: Too late for this row  [TestCrewOrAlone.testNobodyFollowsRoundTheCorner]
     Given it has not come up before the crew turns
     Then it stops before the end of the row, out of the way of the turn
@@ -20,6 +35,7 @@ Feature: An unloader belongs to a crew, or it is on its way alone (lesson 5: dri
     Given the crew has left the row it was to join them in
     When it stands straight and in nobody's way
     Then it works out another place and way from there, or drives to the yard if there is none
+    And has its way ended in a bend, it drives straight on first until its wagon stands straight behind it
 
   Scenario: Nobody at the pipe  [TestCrewOrAlone.testTheNextOneTakesThePipe]
     Given the one at the pipe is full and gone before the next one has come up
