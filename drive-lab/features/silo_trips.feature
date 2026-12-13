@@ -51,7 +51,7 @@ Feature: The full unloader unloads and comes back (lesson 5: driving together)
     And nobody drove through standing maize, touched another, broke rule A or left the field except through the gate
 
   Scenario: The next one is not back yet  [TestSiloTrips.testTheNextOneIsNotBackYet]
-    Given unloading takes 200 seconds
+    Given unloading takes so long that the next one cannot be back: 200 seconds on the spiral, 320 on the bed
     When the one at the pipe is full and the other one is not back
     Then the full one drives off at once
     And the chopper waits until the other one is at its pipe, and then harvests on

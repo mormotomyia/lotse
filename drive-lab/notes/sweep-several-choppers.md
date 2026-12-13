@@ -1,23 +1,25 @@
-# The 60 fields of tools/sweep_several.lua, main against crew-on-lanes (2026-12-13)
+# The 60 fields of tools/sweep_several.lua, before and after crew-on-lanes (2026-12-13)
 
 | | clean | a rule broken | stuck |
 |---|---|---|---|
-| main (29cda79) | 46 | 6 | 8 |
-| crew-on-lanes (e97f621) | 52 | 8 | 0 |
+| before (29cda79) | 46 | 6 | 8 |
+| after (8f16397) | 52 | 8 | 0 |
 
-52 fields both get through: crew-on-lanes takes 3.5 % longer on average (2 choppers 4.5 %, 3 choppers 2.2 %), from -16 % to +22 %.
+52 fields both get through: after takes 3.5 % longer on average (2 choppers 4.5 %, 3 choppers 2.2 %), from -16 % to +22 %.
+The breaches after: 14 (two meet at the edge of the field, 1.4 m); 27 and 57 (in the yard, 1 m too close); 51 (beyond the
+gate, not looked at closely); 5, 39, 54, 60 (6 to 30 cm).
 
-One chopper alone (tests/fixture_field.lua), s until the end, main -> merged (3edac62):
-spiral 120x130: near 1398 -> 1507, far 1394 -> 1527, left 1398 -> 1544, right 1412 -> 1475; bed 45x260: near 696 -> 752,
-far 700 -> 795, left 700 -> 709; bed 90x300, unloading 120 s: two 1805 -> 2065, three 1673 -> 1885.
-Why: team.Alone lets one join only with 55 m of the row left after it has come up (lastPlace + 10). In short rows that is
-never so: the chopper harvests until its wagon is full and stands until the next one is at the pipe.
+One chopper alone (tests/fixture_field.lua), s until the end, before -> after:
+spiral 120x130: near 1398 -> 1388, far 1394 -> 1383, left 1398 -> 1388, right 1412 -> 1400, unloading 200 s 1406 -> 1403;
+bed 45x260: near 696 -> 696, far 700 -> 709, left 700 -> 709, unloading 200 s 738 -> 706;
+bed 90x300, unloading 120 s: two 1805 -> 1790, three 1673 -> 1663.
 
-Red in the suite at 3edac62 because of that: TestChallenges.test_l5_7_spirale_abladen (not done within 1500 s),
-TestSiloTrips.testItWaitsWhereTheCrewWillComeBy (4 corners instead of 3). testTheNextOneIsNotBackYet: the lab does not count
-the chopper's waiting while nobody is at the pipe (Lab.lua, Pipe:observe).
+Tried: the three rules that make one chopper fast (team.Alone: counts on one that waits, waits further on, sets off for
+where the wagon will be full) with several crews too. 0.2 % slower than before instead of 3.5 %, but 49 clean, 4 broken, 7
+stuck (18 21 33 36 45 57 59): mostly the empty one comes onto the lane ahead of the one at the pipe. Without `full` alone
+these seven get through as well; that has not been run on all 60.
 
-## main
+## before
 ```
   1: 2 choppers 120x200 gate near   6 unloaders fendt1050 20 s maize x1.08  ok 915 s
   2: 2 choppers 150x260 gate near   5 unloaders fendt930 15 s maize x1.00  ok 1270 s
@@ -83,7 +85,7 @@ the chopper's waiting while nobody is at the pipe (Lab.lua, Pipe:observe).
 60 fields: 46 clean, 6 came through with a rule broken, 8 stuck or crashed
 ```
 
-## crew-on-lanes
+## after
 ```
   1: 2 choppers 120x200 gate near   6 unloaders fendt1050 20 s maize x1.08  ok 1090 s
   2: 2 choppers 150x260 gate near   5 unloaders fendt930 15 s maize x1.00  ok 1270 s

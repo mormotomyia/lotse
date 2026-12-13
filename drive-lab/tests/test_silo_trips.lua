@@ -81,7 +81,8 @@ function TestSiloTrips:testABedOfMoreThanTwoWagons()
 end
 
 function TestSiloTrips:testTheNextOneIsNotBackYet()
-    for name, r in pairs({ bed = bed("near", { unload = 200 }), spiral = spiral("near", { unload = 200 }) }) do
+    -- (on the bed it is back in time after 200 s: it sets off before the chopper stands, team.Alone)
+    for name, r in pairs({ bed = bed("near", { unload = 320 }), spiral = spiral("near", { unload = 200 }) }) do
         assertAllInTheWagons(r, name)
         -- B is full and gone while A is not back: it is off at once, the chopper stands
         local b = r.vehicles[3].samples
