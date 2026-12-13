@@ -20,7 +20,7 @@ In the game it runs in time slices, as plan.Planner's plans (a frame must not wa
 q = { edge = { x0, x1, z0, z1 } (the outer edge of what may be driven on), gate = { x, z, yaw (out of the field: one of
   the four directions), width }, standing = { x0, x1, z0, z1 } (the maize; nil: none is left), around = polygons (more
   to keep off), withOnly = true (only the choppers' way round: the next crew comes from the other side), place (which
-  place in the yard is its own: 1), with, against (the lanes round the field: `DEFAULTS`' else), others = { { trace, at (s: where on it the other one is
+  place in the yard is its own: 1), with, against (several crews: the lanes round the field, below; nil: one crew alone, any way), others = { { trace, at (s: where on it the other one is
   when this one sets off; < 0: so long before it sets off) } } (who else is on a way then: never close to each other) }
 Round.off(rig (a model of it; it stays as it is), q + { from = { x, z, yaw } (along one side, the maize on its right),
   ahead = true (it may not turn back before the end of its lane) }) -> points { x, z } from `from` to the yard, length, s it takes, trace (where
@@ -39,6 +39,17 @@ Where several rounds are cut the lanes by the edge are far out: it may turn off 
 side's, and off a lane by the edge straight onto the one it goes to.
 A lane inside the field, between two blocks of maize (standing, around), is left at its end and entered at its beginning,
 from there on round the field either way: with the chopper, or against it on the outer lanes, whichever is shorter.
+
+Several crews on the field (q.with, q.against: m from the edge, as { 10, 12, 14 }, { 3, 4.5 }): the lanes round it are like a
+road, one side for each direction, so that two can always pass each other.
+  Along every side a way is exactly on one lane of its direction, from its beginning to its end on the same one, never on
+  one of the others'. It is off it only for a short stretch, as long as its bends need, three radii or so: where it joins or
+  leaves it, at the gate, at a corner.
+  A place beside the maize (from, to): it changes to the lane at once, and leaves it only shortly before the place; near the
+  end of its line it goes on to that and onto the next side's lane. Far inside the field it goes squarely across.
+  A gate beside such a place, or straight ahead of its line: squarely across the lanes between the two.
+  withOnly: with the chopper, or out of a lane inside the field to a gate in the side that leads to.
+  Are only the others in the way, it does not go round half the field to get clear of them (`detour`): nil, true.
 ]]
 local Dubins = require("plan.Dubins")
 local Obstacles = require("world.Obstacles")

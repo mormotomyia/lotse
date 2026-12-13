@@ -77,6 +77,35 @@ local function betweenBlocks()
     return all
 end
 
+--- several crews on them, as team.Rows asks: the lanes round the field given, one on its way off already
+local function severalCrews()
+    local all = {}
+    local with, against = { 10, 12, 14 }, { 3, 4.5 }
+    for _, size in ipairs({ { 120, 200, 2 }, { 200, 300, 3 }, { 210, 420, 3 } }) do
+        local f = field(unpack(size))
+        for _, gate in ipairs(f.gates) do
+            local _, _, _, out = Round.off(rig(), request(f, gate, { from = { x = 8, z = size[2] + 1, yaw = 0 }, with = with, against = against }))
+            local places = { { x = 4.5, yaw = 0 }, { x = -size[1] - 4.5, yaw = math.pi } }
+            for _, x in ipairs(f.lanes) do
+                places[#places + 1] = { x = x, yaw = 0 }
+                places[#places + 1] = { x = x, yaw = math.pi }
+            end
+            for _, p in ipairs(places) do
+                local function at(along) return { x = p.x, z = p.yaw == 0 and along or size[2] - along, yaw = p.yaw } end
+                for _, others in ipairs({ {}, { out and { trace = out, at = 10 } } }) do
+                    all[#all + 1] = { "Off", request(f, gate, { from = at(size[2] / 2), with = with, against = against, others = others }) }
+                    all[#all + 1] = { "Off", request(f, gate, { from = at(size[2] + 1), with = with, against = against, others = others,
+                                                                withOnly = true }) }
+                    for _, along in ipairs({ 20, size[2] / 2 }) do
+                        all[#all + 1] = { "Back", request(f, gate, { to = at(along), with = with, against = against, others = others }) }
+                    end
+                end
+            end
+        end
+    end
+    return all
+end
+
 local function ms(from) return (Lab.clock() - from) * 1000 end
 
 --- every time the least of all runs: a slice does the same work in every run, and whatever the machine does besides can
@@ -137,4 +166,5 @@ end
 for _, compiled in ipairs({ true, false }) do
     add("round one block", roundOneBlock, compiled, compiled and 1 or nil)
     add("lanes between blocks", betweenBlocks, compiled, compiled and 1 or nil)
+    add("several crews", severalCrews, compiled, compiled and 1 or nil)
 end
