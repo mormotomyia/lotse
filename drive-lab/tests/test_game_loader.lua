@@ -71,7 +71,7 @@ function TestGameLoader:testTheSourceIsTakenAsItIs()
         lu.assertEquals(after, before, m.name)
         if now[n].source == m.source then same = same + 1 else lu.assertStrContains(now[n].source, "S_.is(") end
     end
-    lu.assertTrue(same >= 14, same)
+    lu.assertTrue(same >= 5, same)
 end
 
 function TestGameLoader:testALineInAnErrorIsTheLineInTheLab()

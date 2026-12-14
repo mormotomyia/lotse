@@ -11,9 +11,10 @@ drive-lab/tests/test_game_loader.lua describes it.
 
 local Build = {}
 
---- the folders of drive-lab/lua whose modules decide: the mod runs all of them. What else they require comes along
---- (sim.Vehicles: the vehicle as the planner imagines it; world.Obstacles). Lab, Json and the maize stay in the lab.
-Build.FOLDERS = { "drive", "network", "plan", "team", "traffic" }
+--- the folders of drive-lab/lua that are the simulation; the modules of all others decide: the mod runs them. What else
+--- these require comes along (sim.Vehicles: the vehicle as the planner imagines it; world.Obstacles). Lab, Json and the
+--- maize stay in the lab.
+Build.SIMULATION = { sim = true, world = true }
 
 --- what a module may require without a file: the loader has it
 Build.PROVIDED = { ["table.new"] = true }
@@ -42,6 +43,19 @@ function Build.list(dir)
     return names
 end
 
+--- the folders of drive-lab/lua with modules that decide, sorted
+function Build.folders(lua)
+    local names = {}
+    local pipe = io.popen(isWindows and ('dir /b /ad "' .. lua:gsub("/", "\\") .. '"') or ('ls "' .. lua .. '"'))
+    for line in pipe:lines() do
+        local name = line:match("^([%w_]+)%s*$")
+        if name and not Build.SIMULATION[name] then names[#names + 1] = name end
+    end
+    pipe:close()
+    table.sort(names)
+    return names
+end
+
 --- the modules a source requires
 function Build.required(source)
     local names = {}
@@ -52,7 +66,7 @@ end
 --- the modules of the mod: { { name, path, source } ... }, sorted by name. lua: drive-lab/lua
 function Build.modules(lua)
     local found, todo = {}, {}
-    for _, folder in ipairs(Build.FOLDERS) do
+    for _, folder in ipairs(Build.folders(lua)) do
         for _, file in ipairs(Build.list(lua .. "/" .. folder)) do todo[#todo + 1] = folder .. "." .. file end
     end
     while #todo > 0 do
