@@ -289,7 +289,8 @@ end
 local function isStale(crew, i, cut)
     local c = crew.called
     local k = c.k
-    if c.row < i then return true end
+    -- (on the headland's first round there is one lane: it follows them round, Rows:comesRound)
+    if c.row < i then return crew.rows.rows[i].pass.round ~= 1 end
     -- (nobody is at the pipe: the chopper stands here, they do not come into the next row before it is there)
     if crew.turning then return false end
     if c.row > i then return not crew.lead end
@@ -329,6 +330,12 @@ function Alone.update(crew, i, cut, intoRow, dt)
                 return
             end
         end
+    end
+    if c.row < i and not c.taken and not crew.turning and intoRow and r.pass.round == 1 and crew.rows.rows[c.row].enters[k] then
+        -- (the headland's first round: there is one lane, on after them)
+        local here = crew:alongRow(k, c.row)
+        if crew.rows:comesRound(k, c.row, i, here, crew.rigDrivers[k]:isFinished()) then c.row, c.along = i, r.enters[k] end
+        crew:newWay(k)
     end
     c.stale = c.taken or isStale(crew, i, cut)
     local L = crew.looks[k]

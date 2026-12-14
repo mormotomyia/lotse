@@ -101,6 +101,7 @@ Rows.DEFAULTS = {
     laneBack = 60,          -- m back along that lane it keeps clear of it
     laneGap = 1,            -- m between the full one, pulled out, and the lane its way off the field keeps clear of
     slotAir = 0.4, slotMost = 2.2, -- m between an unloader in the lane between two beds and the maize; from the middle, at most
+    stopsRound = 48,        -- ... and on the headland's first round: from there it can still change to the other side of the lane
     stopsBefore = 22,       -- m before the end of the row one that is on its way alone stops at the latest
     parks = 45,             -- m back into its bed a chopper reverses when that is done
     oneWay = { 4.5, 5.2, 3.8 },                     -- team.Round's, on the first rounds of the headland
@@ -125,6 +126,7 @@ Rows.DEFAULTS = {
     stopsWithin = 0.3,      -- m past the end of its work the chopper stops
     cutsIn = 14,            -- m before the end of a row a full one's wagon may come over the others' lane
     behindIt = 7,           -- m from its front to a chopper's rear an unloader is out on the grass where it goes past it
+    pastFull = 32,          -- m from where a full one stands in their lane to where the next one changes to the other side before it
     straightOn = 3,         -- m it drives straight on out there, at least
     ontoGrass = 75, slotShort = 2.5, -- m: is the first row shorter, the one at the pipe drives so far beside the chopper's way there
     twoLanes = 80,          -- m of the first row, at least, for them to drive beside each other there
@@ -743,8 +745,9 @@ function Rows:leavesRound(i, k, now, fill)
 end
 
 --- unloader k's way on round the corner through the maize after row i and onto its lane beside the next one. first: it is the one
---- at the pipe there; atPipe: in this row too; fill: how full it is at the end of this one -> true or nil, reason
-function Rows:roundThrough(i, k, first, atPipe, fill)
+--- at the pipe there; atPipe: in this row too; fill: how full it is at the end of this one; here: along row i, it is there already
+--- -> true or nil, reason
+function Rows:roundThrough(i, k, first, atPipe, fill, here)
     local D, row, next, u = self.D, self.rows[i], self.rows[i + 1], self.units[k]
     local pass, nextPass, C, sec = row.pass, self.passes[i + 1], next.curve, u.list[#u.list]
     local lane, half = self:laneOf(i, k), self.vehicle.headerWidth / 2
@@ -783,7 +786,9 @@ function Rows:roundThrough(i, k, first, atPipe, fill)
             -- (the chopper stands before its bend already: past it only out there)
             to = min(to, base - D.throughRadius - self.vehicle.bodyRear - u.rig.tractorFront - D.behindIt)
         end
-        local over = min(max(D.toGrass, D.steeper * math.abs(line - lane)), to - row.enters[k] - 1)
+        -- (not before it is well past a full one that stands there now)
+        local past = max(row.enters[k] + 1, here or 0, row.fullAt and row.fullAt + D.pastFull or 0)
+        local over = min(max(D.toGrass, D.steeper * math.abs(line - lane)), to - past)
         if over < 3 * math.abs(line - lane) then return nil, "the row is too short to come out onto the grass" end
         from = to - over
         for m = 0, 1, 0.04 do add(sec, Pattern.at(pass, from + over * m, lane + (line - lane) * m * m * (3 - 2 * m))) end
@@ -1027,7 +1032,9 @@ function Rows:wayBack(k, i, along, standingNow, waits, others)
     u.lateral = Beside.lateralOf(self.vehicle, u.rig)
     local to = self:waitingPlace(k, i, waits and along - self.D.waitsStraight or along)
     if not waits then
-        to.x, to.z = Pattern.at(row.pass, along, self:laneOf(i, k))
+        -- (the headland's first round: onto the lane by the grass first, there is more room to come round the corner)
+        local lane = self:laneOf(i, k)
+        to.x, to.z = Pattern.at(row.pass, along, row.pass.round == 1 and math.abs(lane) or lane)
     end
     local now, cut = i, 0                           -- (the row the crew is in yet)
     if self.atRow then now, cut = self.atRow() end
@@ -1081,7 +1088,26 @@ end
 
 --- straight on along row i, to before its end: one that does not belong to the crew is not in the way of the turn there
 function Rows:runTo(i, k)
-    self:runOut(i, k, self.rows[i].length - self.D.stopsBefore)
+    local row = self.rows[i]
+    self:runOut(i, k, row.length - (row.pass.round == 1 and not row.pass.maize and self.D.stopsRound or self.D.stopsBefore))
+end
+
+--- unloader k, alone on its way behind the crew on the headland's first round, on round the corners from row i, where it is `here`, into
+--- row j, where the crew is now; arrived: it stands at the end of its way -> has it a way
+function Rows:comesRound(k, i, j, here, arrived)
+    if arrived then
+        -- (what it has driven is the same: a section of its own from there on)
+        newSection(self.units[k].list)
+        self:enter(i, k, self.units[k].ends.along)
+    else
+        self:backTo(i, k)
+    end
+    for n = i, j - 1 do
+        local ok = self:roundThrough(n, k, false, false, 0, n == i and here + 2 or nil)
+        if not ok then return false end
+    end
+    self:runTo(j, k)
+    return true
 end
 
 --- unloader k is needed at the pipe, at `along` beside row i, but its way ends before that: on to there. arrived: it has
@@ -1115,6 +1141,10 @@ function Rows:takeBack(k, w)
         add(sec, p.x, p.z)
         u.spot = { section = #u.list, points = #sec.points, pose = self:waitingPlace(k, w.row, along) }
         along = self:comeIn(k, row, sec, along + D.waitsOn, D.waitsBeside, D.waitsIn)
+    elseif row.pass.round == 1 and self:laneOf(w.row, k) < 0 then
+        local lane = self:laneOf(w.row, k)
+        for m = 0, 1, 0.04 do add(sec, Pattern.at(row.pass, along + 30 * m, -lane * (1 - 2 * m * m * (3 - 2 * m)))) end
+        along = along + 30
     end
     self:enter(w.row, k, along + 0.5)
     self:runTo(w.row, k)
@@ -1366,7 +1396,7 @@ function Rows:turn(i, q)
         end
     elseif c and c.now and row.pass.opens then
         local ok
-        c.follows, row.leavesAt = true, c.now
+        c.follows, row.leavesAt, row.fullAt = true, c.now, c.now
         ok, why = self:followsOut(i, c.from, c.now)
         if not ok then return nil, why, true end
     elseif c and c.now and c.now + D.pullOutOver + (next and next.curve and D.settleRound or D.settleOut) < L and not self:isNarrow(i, c.from)
