@@ -27,3 +27,8 @@ gap breaches between other rigs at three junctions of the network (lesson 4, see
 - `order-window` (3ff04b3): both windows draw in the game's own GUI scripts, pictures in drive-lab/notes/order-window (two of them
   shown to the user, no verdict yet). Red: test_game_code.lua (its setup has no GUI or farm yet). Ask the user: the key
   (Left Alt + L), a button that ends a running order, rigs and silo fixed while it runs.
+- `crews-in-game` (0c7217f): drive-lab/lua/work turns a map polygon into the crew's field and drives one chopper with one or two
+  unloaders, by road to the silo too, with simulated vehicles. No crew drives real vehicles yet. Red: 2 of 16 in
+  test_game_code.lua; the three new game scripts have never run; pause, go on, replace and stop untested; run the full suite first
+  (ADNetwork, FieldAccess and Junctions changed). Its table of calls and the one of `order-window` (Lotse.crews, Desk.lua)
+  have to be made one. Ask the user: are silos with an unloading trigger enough at first, without bunker silos?
