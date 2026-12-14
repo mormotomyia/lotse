@@ -39,7 +39,7 @@ The path word functions are unchanged. Tests: tests/test_drive_dubins.lua.
 Frame: x, y, heading t counter-clockwise from +x, "L" = turning left.
 ]]
 
-Dubins = {}
+local Dubins = {}
 
 local sin, cos, acos, atan2, abs, sqrt, floor = math.sin, math.cos, math.acos, math.atan2, math.abs, math.sqrt, math.floor
 
