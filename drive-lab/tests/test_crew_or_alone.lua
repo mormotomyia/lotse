@@ -87,6 +87,10 @@ end
 
 TestCrewOrAlone = {}
 
+function TestCrewOrAlone:testInAWideBedItIsNotThereBeforeThem()
+    F.assertAllInTheWagons(F.drive("bed", 120, 200, "near", { rows = 8, unloaders = 3 }, 1500))
+end
+
 function TestCrewOrAlone:testItDoesNotTurnWithAFullWagon()
     -- one unloader only, full within the first metres of the third row
     local r, events = watched("full in the turn", F.drive, "bed", 45, 296, "near", { rows = 4, unloaders = 1 }, 1500)

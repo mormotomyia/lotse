@@ -49,6 +49,16 @@ function TestAlone:testWhoWaitsForItsCrewHoldsNobodyUp()
     lu.assertFalse(c:waitsOnPurpose(2))
 end
 
+function TestAlone:testTheTurnToARowFarAwayTakesLonger()
+    -- (measured in the lab: 38 to 45 m away 19 to 22 s, 60 m 26 s, 83 m 34 s)
+    local v = 10 / 3.6
+    lu.assertEquals(Alone.turnTakes({ uNext = 38 }, v), Alone.DEFAULTS.turnTakes)
+    lu.assertAlmostEquals(Alone.turnTakes({ uNext = 60 }, v), 26, 1.5)
+    lu.assertAlmostEquals(Alone.turnTakes({ uNext = -83 }, v), 34, 1.5)
+    -- (round a corner, and after the last row)
+    lu.assertEquals(Alone.turnTakes({}, v), Alone.DEFAULTS.turnTakes)
+end
+
 function TestAlone:testItIsNotSentToTheVeryEndOfARow()
     local last = Alone.lastPlaceIn({ ends = {}, rows = { D = Rows.DEFAULTS } }, { length = 400 })
     -- it comes onto the lane there, drives on until it stands straight, all of it before the end (team.Ends: 12 m, and 5 m of it)

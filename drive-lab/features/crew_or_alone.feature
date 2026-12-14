@@ -54,6 +54,12 @@ Feature: An unloader belongs to a crew, or it is on its way alone (lesson 5: dri
     And it does not ask for the end of the field until then, others turn or drive through there
     And one that was to join them in the next row comes to the standing chopper instead
 
+  # (2026-12-14, one chopper, a bed of 120 m by 200 m, three unloaders: the first turns go 80 m across and take 35 s, not 20.
+  # The empty one was in the crew's lane before them, stood there for them to come by, and they stood behind it.)
+  Scenario: Where the next row is far away the turn takes longer  [TestAlone.testTheTurnToARowFarAwayTakesLonger, TestCrewOrAlone.testInAWideBedItIsNotThereBeforeThem]
+    Given the next row is on the other side of a wide bed
+    Then the empty one reckons with a longer turn, and comes into the crew's lane behind them, not ahead of them
+
   # (2026-12-14, fields 6, 29 and 36 of tools/sweep_several.lua: three standstills)
   Scenario: The one at the pipe turns already  [TestAlone.testItDoesNotJoinOnceTheFirstOneIsInItsBend]
     Given the one at the pipe is in its bend at the end of the row already
