@@ -193,7 +193,7 @@ function Vehicle.load(game, files)
     vehicle.getIsInUse = function() return false end
     vehicle.getLastSpeed = function(self) return self.lastSpeedReal * 3600 end
     vehicle.getSpeedLimit = function() return math.huge, false end
-    local specs = { "spec_wheels", "spec_attacherJoints" }
+    local specs = { "spec_wheels", "spec_attacherJoints", "spec_fillUnit" }
 
     loadWheels(game, vehicle, xml, files.wheels or 1)
 
@@ -267,9 +267,11 @@ function Vehicle.load(game, files)
         vehicle.getIsSteeringAxleAllowed = function() return true end
         vehicle.setMovingToolDirty = function() end
     end
-    local unit = lookup(xml.doc, "vehicle.fillUnit.fillUnitConfigurations.fillUnitConfiguration(0).fillUnits.fillUnit(0)")
-    local aim = unit and child(unit, "autoAimTargetNode")
-    if unit then
+    vehicle.spec_fillUnit = nil
+    for n = 0, 20 do
+        local unit = lookup(xml.doc, "vehicle.fillUnit.fillUnitConfigurations.fillUnitConfiguration(0).fillUnits.fillUnit(" .. n .. ")")
+        if not unit then break end
+        local aim = child(unit, "autoAimTargetNode")
         local target = {}
         if aim then
             target.node = Scene.indexToObject(components, aim.attrs.node, mappings)
@@ -277,7 +279,17 @@ function Vehicle.load(game, files)
             target.startZ, target.endZ = tonumber(aim.attrs.startZ), tonumber(aim.attrs.endZ)
             target.startPercentage, target.invert = tonumber(aim.attrs.startPercentage or 25) / 100, aim.attrs.invert == "true"
         end
-        vehicle.spec_fillUnit = { fillUnits = { { capacity = tonumber(unit.attrs.capacity), autoAimTarget = target } } }
+        -- (FillUnit: no capacity, no limit; what it takes: the fill types named and those of the categories named)
+        local takes, known = {}, rawget(G, "g_fillTypeManager")
+        if known then
+            for name in (unit.attrs.fillTypes or ""):gmatch("%S+") do takes[known:getFillTypeIndexByName(name) or 0] = true end
+            for name in (unit.attrs.fillTypeCategories or ""):upper():gmatch("%S+") do
+                for fill in pairs(known.categoryNameToFillTypes[name] or {}) do takes[fill] = true end
+            end
+        end
+        rawset(vehicle, "spec_fillUnit", rawget(vehicle, "spec_fillUnit") or { fillUnits = {} })
+        table.insert(vehicle.spec_fillUnit.fillUnits, { capacity = tonumber(unit.attrs.capacity or math.huge), autoAimTarget = target,
+                                                        supportedFillTypes = takes })
     end
     return vehicle
 end

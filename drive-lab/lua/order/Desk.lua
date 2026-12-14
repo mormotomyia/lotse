@@ -29,7 +29,7 @@ window() = { rig = { name (nil: he sits in none), machine, doing = text }, order
              buttons = { [button] = { text, on (can be pressed) } } }        one that is not there has no entry
    first   what one does with the rig one sits in: make an order with it, put it in, take it out, pause it, let it go on
    start   start, stop          replace   the next one takes the place of this paused one at once
-   rename, rigs (the list)
+   rename (while the order is at work only in the list: the window would have too many buttons), rigs (the list)
 list() = { rows = { { id, name, machine, order = text, doing = text, here (he sits in it) } ... } }
 
 CREWS: whoever drives. One table of calls, the only place where this part and the driving meet; `order` is an
@@ -340,7 +340,6 @@ end
 function Desk:buttons()
     local out, order = { rigs = { { "rigs" }, true, "rigs" } }, self.order
     local rig = self.rigs[self.world.sitsIn]
-    if rig and rig.kind then out.rename = { { "rename" }, true, "rename" } end
     if order and order.state == "running" then
         out.start = { { "stop" }, true, self.stop }
         if rig and order:isPaused(rig.id) then
@@ -351,6 +350,7 @@ function Desk:buttons()
         end
         return out
     end
+    if rig and rig.kind then out.rename = { { "rename" }, true, "rename" } end
     local usable = rig ~= nil and rig.kind ~= nil and rig.trouble == nil
     if order then
         out.start = { { "start" }, #self:obstacles() == 0, self.start }

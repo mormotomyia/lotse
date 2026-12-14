@@ -7,7 +7,7 @@ License: GNU General Public License v3.0 or later, see LICENSE.
      a helper of the game takes the vehicle over and drives it along the sections: { { reverse, points = { {x, z} ... }
      } ... } as drive.Course takes them (world coordinates; where two sections meet it stops and changes direction).
      options: what drive.Driver takes (speed (m/s), ...) and roundCorners (m, drive.Course). Single player or host.
-There is no user interface yet. For trying it out the developer console (game.xml: <development><controls>) has
+The order and its windows: Office.lua. For trying a drive out the developer console (game.xml: <development><controls>) has
   lotseShow     what VehicleReader reads of the vehicle one sits in
   lotseDrive    drives that vehicle along an example: straight on, a bend to each side, then straight backwards
 drive-lab/tests/test_game_code.lua.
@@ -76,14 +76,19 @@ function Lotse.example(reader)
 end
 
 local Main = {}
+local folder = g_currentModDirectory
 
 function Main:loadMap()
     g_currentMission.aiJobTypeManager:registerJobType(LotseCourseJob.NAME, g_i18n:getText("lotse_jobTitle"), LotseCourseJob)
     addConsoleCommand("lotseShow", "What FS25_Lotse reads of the vehicle you sit in", "show", self)
     addConsoleCommand("lotseDrive", "A helper drives the vehicle you sit in along an example course", "driveExample", self)
+    Lotse.Office.load(folder)
 end
 
+function Main:update(dt) Lotse.Office.update(dt) end
+
 function Main:deleteMap()
+    Lotse.Office.delete()
     removeConsoleCommand("lotseShow")
     removeConsoleCommand("lotseDrive")
 end

@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8" standalone="no" ?>
+<GUI onOpen="onOpen" onClose="onClose" onCreate="onCreate">
+    <GuiElement profile="newLayer"/>
+    <GuiElement profile="fs25_dialogBg" size="1200px 580px" anchors="0.5 0.5 0.5 0.5">
+        <ThreePartBitmap profile="fs25_dialogBgMiddleSmall"/>
+        <ThreePartBitmap profile="fs25_dialogBgTopSmall"/>
+        <ThreePartBitmap profile="fs25_dialogBgBottom"/>
+
+        <GuiElement profile="fs25_dialogContentContainer">
+            <Text profile="lotse_title" text="$l10n_lotse_listTitle"/>
+            <ThreePartBitmap profile="lotse_line" position="0px -66px"/>
+
+            <Text profile="lotse_label" position="56px -76px" text="$l10n_lotse_columnRig"/>
+            <Text profile="lotse_label" position="524px -76px" text="$l10n_lotse_columnOrder"/>
+            <Text profile="lotse_label" position="774px -76px" text="$l10n_lotse_columnDoing"/>
+
+            <GuiElement profile="lotse_listBox" position="40px -106px">
+                <SmoothList profile="lotse_list" id="rigList" onDoubleClick="onDoubleClickRig" focusInit="onOpen">
+                    <ListItem profile="lotse_listItem">
+                        <Text profile="lotse_listName" position="16px 0px" name="name"/>
+                        <Text profile="lotse_listText" position="226px 0px" name="machine"/>
+                        <Text profile="lotse_listText" position="484px 0px" width="240px" name="order"/>
+                        <Text profile="lotse_listText" position="734px 0px" width="200px" name="doing"/>
+                        <Button profile="lotse_listButton" position="-12px 0px" text="$l10n_lotse_enter" name="enter" onClick="onClickEnterRow"/>
+                    </ListItem>
+                </SmoothList>
+                <ThreePartBitmap profile="fs25_listSliderBox">
+                    <Slider profile="fs25_listSlider" dataElementId="rigList"/>
+                </ThreePartBitmap>
+            </GuiElement>
+            <Text profile="lotse_textGrey" position="56px -120px" size="900px 22px" text="$l10n_lotse_listEmpty" id="emptyText"/>
+        </GuiElement>
+
+        <BoxLayout profile="fs25_dialogButtonBox" id="buttonBox">
+            <Button profile="buttonOK" text="$l10n_lotse_enter" id="enterButton" onClick="onClickEnter"/>
+            <Bitmap profile="fs25_dialogButtonBoxSeparator"/>
+            <Button profile="lotse_buttonExtra1" text="$l10n_lotse_rename" id="renameButton" onClick="onClickRename"/>
+            <Bitmap profile="fs25_dialogButtonBoxSeparator"/>
+            <Button profile="buttonBack" text="$l10n_lotse_back" onClick="onClickBack"/>
+        </BoxLayout>
+    </GuiElement>
+</GUI>

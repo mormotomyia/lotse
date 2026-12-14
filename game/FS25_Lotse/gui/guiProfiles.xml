@@ -1,0 +1,107 @@
+<?xml version="1.0" encoding="utf-8" standalone="no" ?>
+<GUIProfiles>
+    <!-- The two windows' own profiles; everything else is the game's (its fs25_ profiles). -->
+
+    <!-- text -->
+    <Profile name="lotse_title" extends="fs25_textDefault" with="anchorTopCenter">
+        <size value="600px 34px"/>
+        <position value="0px -24px"/>
+        <textSize value="24px"/>
+        <textBold value="true"/>
+        <textUpperCase value="true"/>
+        <textAlignment value="center"/>
+    </Profile>
+
+    <Profile name="lotse_label" extends="fs25_textGrey" with="anchorTopLeft">
+        <size value="150px 26px"/>
+        <textSize value="14px"/>
+        <textBold value="true"/>
+        <textUpperCase value="true"/>
+    </Profile>
+
+    <Profile name="lotse_head" extends="fs25_textDefault" with="anchorTopLeft">
+        <size value="560px 26px"/>
+        <textSize value="20px"/>
+        <textBold value="true"/>
+    </Profile>
+
+    <Profile name="lotse_text" extends="fs25_textDefault" with="anchorTopLeft">
+        <size value="560px 22px"/>
+        <textSize value="16px"/>
+    </Profile>
+
+    <Profile name="lotse_textGrey" extends="lotse_text" with="anchorTopLeft">
+        <textColor value="$preset_fs25_colorGreyText"/>
+    </Profile>
+
+    <Profile name="lotse_doing" extends="lotse_text" with="anchorTopLeft">
+        <textColor value="$preset_fs25_colorMainHighlight"/>
+        <textBold value="true"/>
+    </Profile>
+
+    <Profile name="lotse_notes" extends="lotse_text" with="anchorTopLeft">
+        <size value="720px 66px"/>
+        <textColor value="$preset_colorOrange"/>
+        <textMaxNumLines value="3"/>
+        <textVerticalAlignment value="top"/>
+    </Profile>
+
+    <!-- lines -->
+    <Profile name="lotse_line" extends="fs25_lineSeparatorTop">
+        <absoluteSizeOffset value="80px 0px"/>
+    </Profile>
+    <Profile name="lotse_lineSoft" extends="fs25_lineSeparatorTopSoft">
+        <absoluteSizeOffset value="80px 0px"/>
+    </Profile>
+
+    <!-- the silo -->
+    <Profile name="lotse_option" extends="fs25_multiTextOption" with="anchorTopLeft">
+        <size value="420px 32px"/>
+    </Profile>
+
+    <!-- a button without one of the game's profiles for its key -->
+    <Profile name="lotse_buttonExtra1" extends="fs25_wideButton">
+        <inputAction value="MENU_EXTRA_1"/>
+    </Profile>
+    <Profile name="lotse_buttonExtra2" extends="fs25_wideButton">
+        <inputAction value="MENU_EXTRA_2"/>
+    </Profile>
+
+    <!-- the list -->
+    <Profile name="lotse_listBox" extends="emptyPanel" with="anchorTopLeft">
+        <size value="1080px 360px"/>
+    </Profile>
+    <Profile name="lotse_list" extends="emptyPanel" with="anchorStretchingYStretchingX pivotTopLeft">
+    </Profile>
+    <Profile name="lotse_listItem" extends="baseReference" with="anchorTopStretchingX">
+        <height value="40px"/>
+        <imageColor value="$preset_fs25_colorGrey_50"/>
+        <imageSelectedColor value="$preset_fs25_colorMainHighlight"/>
+        <imageHighlightedColor value="$preset_fs25_colorGreyLight_50"/>
+        <alternateBackgroundColor value="$preset_fs25_colorGreyDark_50"/>
+    </Profile>
+    <Profile name="lotse_listName" extends="fs25_textDarkHighlight" with="anchorMiddleLeft">
+        <size value="210px 24px"/>
+        <textSize value="16px"/>
+        <textBold value="true"/>
+    </Profile>
+    <Profile name="lotse_listText" extends="fs25_textDarkHighlight" with="anchorMiddleLeft">
+        <size value="250px 24px"/>
+        <textSize value="15px"/>
+    </Profile>
+    <Profile name="lotse_listButton" extends="buttonBase" with="anchorMiddleRight">
+        <handleFocus value="false"/>
+        <size value="120px 28px"/>
+        <textSize value="14px"/>
+        <textBold value="true"/>
+        <textUpperCase value="true"/>
+        <textColor value="$preset_fs25_colorMainLight"/>
+        <textDisabledColor value="$preset_colorDisabled"/>
+        <imageColor value="$preset_fs25_colorMainDark"/>
+        <imageDisabledColor value="$preset_fs25_colorMainDark_40"/>
+        <imagePressedColor value="$preset_fs25_colorMainGrey"/>
+        <iconSliceId value="noSlice"/>
+        <iconColor value="0 0 0 0"/>
+        <iconSize value="0px 0px"/>
+    </Profile>
+</GUIProfiles>

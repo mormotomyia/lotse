@@ -7,8 +7,8 @@
         <de>Lotse (Entwicklungsversion)</de>
     </title>
     <description>
-        <en><![CDATA[Drives forage harvesters and their unloaders. So far only the link to the game: a helper drives one vehicle along a given course. No user interface yet.]]></en>
-        <de><![CDATA[Fährt Feldhäcksler und ihre Abfahrer. Bisher nur die Verbindung zum Spiel: Ein Helfer fährt ein Fahrzeug einen vorgegebenen Kurs ab. Noch keine Bedienoberfläche.]]></de>
+        <en><![CDATA[Drives forage harvesters and their unloaders. So far: putting an order together (a field, its crop, the rigs for it) and a list of all rigs; the order does not drive anything yet.]]></en>
+        <de><![CDATA[Fährt Feldhäcksler und ihre Abfahrer. Bisher: einen Auftrag zusammenstellen (ein Feld, was darauf steht, die Gespanne dafür) und eine Liste aller Gespanne; der Auftrag fährt noch nichts.]]></de>
     </description>
     <iconFilename>icon_Lotse.dds</iconFilename>
     <multiplayer supported="false" />
@@ -19,8 +19,23 @@
         <sourceFile filename="scripts/Controls.lua" />
         <sourceFile filename="scripts/CourseTask.lua" />
         <sourceFile filename="scripts/CourseJob.lua" />
+        <sourceFile filename="scripts/Link.lua" />
+        <sourceFile filename="scripts/Rigs.lua" />
+        <sourceFile filename="scripts/Places.lua" />
+        <sourceFile filename="scripts/Savegame.lua" />
+        <sourceFile filename="scripts/OrderWindow.lua" />
+        <sourceFile filename="scripts/RigList.lua" />
+        <sourceFile filename="scripts/Office.lua" />
         <sourceFile filename="scripts/Main.lua" />
     </extraSourceFiles>
+    <actions>
+        <action name="LOTSE_OPEN" axisType="HALF" category="ONFOOT VEHICLE" />
+    </actions>
+    <inputBinding>
+        <actionBinding action="LOTSE_OPEN">
+            <binding device="KB_MOUSE_DEFAULT" input="KEY_lalt KEY_l" />
+        </actionBinding>
+    </inputBinding>
     <l10n>
         <text name="lotse_jobTitle">
             <en>Drive a course</en>
@@ -73,9 +88,9 @@
         <text name="lotse_goOn"><en>Go on</en><de>Weiter</de></text>
         <text name="lotse_replaceNow"><en>Replace at once</en><de>Sofort ersetzen</de></text>
         <text name="lotse_start"><en>Start</en><de>Start</de></text>
-        <text name="lotse_stop"><en>End order</en><de>Auftrag beenden</de></text>
+        <text name="lotse_stop"><en>End it</en><de>Beenden</de></text>
         <text name="lotse_rename"><en>Rename</en><de>Umbenennen</de></text>
-        <text name="lotse_rigs"><en>All rigs</en><de>Alle Gespanne</de></text>
+        <text name="lotse_rigs"><en>Rigs</en><de>Gespanne</de></text>
         <text name="lotse_done"><en>Field {1} is done.</en><de>Feld {1} ist fertig.</de></text>
         <text name="lotse_troubleNoMotor"><en>It does not drive by itself.</en><de>Es fährt nicht selbst.</de></text>
         <text name="lotse_troubleBends"><en>It steers by bending in the middle: the Lotse cannot do that yet.</en><de>Es knickt zum Lenken in der Mitte: Das kann der Lotse noch nicht.</de></text>
@@ -87,7 +102,7 @@
         <text name="lotse_troubleNoAxle"><en>Its trailer has no axle behind the hitch.</en><de>Der Anhänger hat keine Achse hinter der Kupplung.</de></text>
         <text name="lotse_troubleHarvesterTrailer"><en>A trailer hangs on the harvester: unhitch it.</en><de>Am Erntefahrzeug hängt ein Anhänger: Häng ihn ab.</de></text>
         <text name="lotse_troubleOther"><en>The Lotse cannot drive it.</en><de>Damit kann der Lotse nicht fahren.</de></text>
-        <text name="lotse_windowTitle"><en>Order</en><de>Auftrag</de></text>
+        <text name="lotse_windowTitle"><en>Lotse</en><de>Lotse</de></text>
         <text name="lotse_listTitle"><en>All rigs</en><de>Alle Gespanne</de></text>
         <text name="lotse_rigHeader"><en>You sit in</en><de>Du sitzt in</de></text>
         <text name="lotse_siloLabel"><en>Silo</en><de>Silo</de></text>
@@ -97,7 +112,7 @@
         <text name="lotse_listEmpty"><en>You have no rig the Lotse can use.</en><de>Du hast kein Gespann, mit dem der Lotse etwas anfangen kann.</de></text>
         <text name="lotse_columnRig"><en>Rig</en><de>Gespann</de></text>
         <text name="lotse_columnOrder"><en>Order</en><de>Auftrag</de></text>
-        <text name="lotse_columnDoing"><en>Does</en><de>Tut</de></text>
+        <text name="lotse_columnDoing"><en>Now</en><de>Gerade</de></text>
         <text name="lotse_renamePrompt"><en>Name of this rig</en><de>Name für dieses Gespann</de></text>
         <text name="lotse_here2"><en>you sit in it</en><de>du sitzt drin</de></text>
         <text name="lotse_kindChopper"><en>Chopper</en><de>Häcksler</de></text>

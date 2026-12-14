@@ -94,9 +94,27 @@ local function indexOf(source)
     return index
 end
 
+--- a script of the game. Some of their comments run on in a line without "--": such a line is left out
+local function compiled(text, name)
+    text = Compat.translate(text)
+    local fn, why = loadstring(text, name)
+    for _ = 1, 20 do
+        local at = not fn and tonumber(why:match(":(%d+): "))
+        if not at then break end
+        local lines, n = {}, 0
+        for line in (text:gsub("\r", "") .. "\n"):gmatch("([^\n]*)\n") do n = n + 1 lines[n] = line end
+        if not (lines[at - 1] or ""):match("^%-%-") then break end
+        lines[at] = "--" .. lines[at]
+        text = table.concat(lines, "\n")
+        fn, why = loadstring(text, name)
+    end
+    return fn, why
+end
+
 function Game.new(source)
     local index = indexOf(source)
-    local game = { source = source, log = {}, events = {}, consoleCommands = {}, listeners = {}, sourced = {} }
+    local game = { source = source, log = {}, events = {}, consoleCommands = {}, listeners = {}, sourced = {},
+                   actions = {}, language = "en" }        -- the mod's actions (modDesc.xml); which of its texts
     local G = { _VERSION = _VERSION }
     game.G = G
     for _, name in ipairs({ "assert", "error", "getmetatable", "ipairs", "next", "pairs", "pcall", "rawequal", "rawget",
@@ -180,10 +198,12 @@ function Game.new(source)
     G.CollisionFlag = setmetatable({}, { __index = function() return 1 end })
 
     --- runs a file of the game (dataS/...) or of a mod, as the engine's source()
+    local ofTheGame = {}        -- (its paths are written out in full, whatever `source` is)
+    for _, path in pairs(index.files) do ofTheGame[path] = true end
     local function run(path, env)
         local text = Game.read(path)
-        local ours = path:find(source, 1, true) == 1
-        local fn = assert(loadstring(ours and Compat.translate(text) or text, "@" .. path))
+        local ours = ofTheGame[path] or path:find(source, 1, true) == 1
+        local fn = assert((ours and compiled or loadstring)(text, "@" .. path))
         setfenv(fn, env)()
         if ours then
             -- bodies left out ("function X:y() end"): none of them passes silently
@@ -231,6 +251,8 @@ function Game.new(source)
         Utils = function(Utils)
             function Utils.getNoNil(v, default) if v == nil then return default end return v end
             function Utils.getFilename(name, dir) return (dir or "") .. name, dir ~= nil end
+            function Utils.appendedFunction(old, new) return function(...) old(...) new(...) end end
+            function Utils.prependedFunction(old, new) return function(...) new(...) old(...) end end
             function Utils.getYRotationBetweenNodes(node1, node2)
                 local dx, _, dz = G.localDirectionToLocal(node2, node1, 0, 0, 1)
                 return math.atan2(dx, dz)
@@ -285,6 +307,8 @@ function Game.new(source)
     function G.removeConsoleCommand(name) game.consoleCommands[name] = nil end
     function G.addModEventListener(listener) game.listeners[#game.listeners + 1] = listener end
     G.FSBaseMission = enum("FSBaseMission")
+    G.FSCareerMissionInfo = { saveToXMLFile = function() end }
+    G.PlayerInputComponent = { registerGlobalPlayerActionEvents = function() end }
     G.g_currentMission = {
         isRunning = true, maxNumHirables = 10, money = 0, notes = {},
         getHasPlayerPermission = function() return true end,
@@ -328,7 +352,13 @@ function Game.new(source)
         game.modDesc = desc
         for _, c in ipairs(desc.children) do
             if c.name == "l10n" then
-                for _, t in ipairs(c.children) do texts[t.attrs.name] = t.children[1].text end
+                for _, t in ipairs(c.children) do
+                    for _, words in ipairs(t.children) do
+                        if words.name == game.language then texts[t.attrs.name] = words.text end
+                    end
+                end
+            elseif c.name == "actions" then
+                for _, a in ipairs(c.children) do game.actions[a.attrs.name] = true end
             end
         end
         for _, c in ipairs(desc.children) do
