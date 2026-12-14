@@ -1443,7 +1443,7 @@ function tooClose(r, rv, t) {
   return ((r.metrics || {}).breaches || []).find(b => (b.vehicle === rv.name || r.vehicles[b.vehicle - 1] === rv) && Math.abs(b.t - t) < 2);
 }
 //--- several choppers, under the player: a line each with what it has harvested, its unloaders by what they do
-const CREW_JOBS = [['pipe', 'am Rohr', 10], ['behind', 'dahinter', 9], ['leaving', 'voll, zum Hof', 14], ['yard', 'beim Abladen', 23], ['coming', 'leer, kommt', 16]];
+const CREW_JOBS = [['pipe', 'am Rohr', 10], ['behind', 'dahinter', 9], ['leaving', 'voll, fährt ab', 14], ['yard', 'beim Abladen', 23], ['coming', 'leer, kommt', 16]];
 function crewTable(r, colors) {
   const sw = rv => `<span class="sw" style="background:${esc(colors[r.vehicles.indexOf(rv)])}"></span>`;
   let h = '<table class="crews"><tr><th style="width:14%">Häcksler</th><th style="width:14%">geerntet</th>' +
@@ -1532,9 +1532,9 @@ function drawMultiRun(r) {
   $('fleetNow').innerHTML = '<table>' + vs.map((rv, k) => {
     const s = at(rv), ahead = s.ahead ? vs[s.ahead - 1] : null;
     const away = s.pipe && typeof s.pipe.px !== 'number';       // (two unloaders: it is not this one's turn)
-    const job = s.pipe && { leaving: 'voll, fährt zum Hof', coming: 'leer, fährt zum Häcksler', waiting: 'wartet, bis der Häcksler vorbeikommt',
+    const job = s.pipe && { leaving: 'voll, fährt zum Abladen', coming: 'leer, fährt zum Häcksler', waiting: 'wartet, bis der Häcksler vorbeikommt',
       road: Math.abs(s.speed) < 0.05 ? 'leer, wartet auf seinen Platz' : 'leer, kommt auf der Straße zurück',
-      behind: 'fährt hinterher', yard: s.pipe.fill > 0 ? 'lädt auf dem Hof ab' : 'leer, steht auf dem Hof' }[s.pipe.job];
+      behind: 'fährt hinterher', yard: s.pipe.fill > 0 ? 'lädt ab' : 'leer, steht, wo er abgeladen hat' }[s.pipe.job];
     const gap = s.ahead && typeof s.gap === 'number'
       ? `<span class="${s.gap >= s.requiredGap ? 'ok' : 'bad'}">${gapText(s)}</span> hinter ${esc(ahead ? ahead.name : s.ahead)}`
       : away ? `<span class="hint">${job || (s.pipe.fill > 0.5 ? (s.section > rv.course.sections.length ? 'voll, vom Feld' : 'voll, fährt vom Feld') : 'fährt hinterher')}</span> · Wagen ${de(s.pipe.fill * 100, 0)} % voll`
