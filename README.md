@@ -13,6 +13,9 @@ AutoDrive (MIT) keeps its copyright notice. `tests/lib/luaunit.lua` is under the
 | Path | What |
 |---|---|
 | `probe/FS25_PerfProbe/` | Measurement mod. Measures AutoDrive and Courseplay functions in the running game, changes no behaviour. |
+| `drive-lab/` | The driving itself, in a simulation ([README](drive-lab/README.md)). |
+| `game/` | The mod FS25_Lotse: `drive-lab/lua` in the game. See [below](#the-mod-fs25_lotse). |
+| `tools/build-lotse.ps1` | Builds and checks it. |
 | `tools/build.ps1` | Packs the measurement mod into `dist/FS25_PerfProbe.zip`, with `-Install` directly into the mod folder. |
 | `tools/analyze.ps1` | Evaluates the `[PerfProbe]` lines from `log.txt`. |
 | `docs/findings.md` | What stands out in the code of AutoDrive 3.0.1.4 / Courseplay 8.1.0.3. |
@@ -33,6 +36,37 @@ powershell -ExecutionPolicy Bypass -File .\tools\test.ps1
   Time there only advances when a test advances it, so time measurements can be checked exactly.
 - **PowerShell tests** (`tests/*.Tests.ps1`) run with Pester 3.4, which ships with Windows.
 - Test runner: `tests/lib/luaunit.lua` (luaunit 3.3, BSD license, Philippe Fremy), taken from Courseplay.
+
+## The mod FS25_Lotse
+
+`game/FS25_Lotse` is the link between the game and `drive-lab/lua` (behaviour: `drive-lab/features/game_link.feature`).
+So far a helper of the game drives one vehicle along a given course; no user interface, no harvest.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\tools\build-lotse.ps1
+```
+
+This puts `dist/FS25_Lotse.zip` together and checks it; it installs nothing.
+
+| Path | What |
+|---|---|
+| `game/build.lua` | Wraps every module of `drive-lab/lua` for the mod's loader. The modules are never copied or changed by hand. |
+| `game/FS25_Lotse/scripts/Loader.lua` | `require` and what else the game's Lua does not have. |
+| `.../VehicleReader.lua` | A vehicle of the game as a `sim.Vehicles` rig or chopper: sizes, axles, hitch, where it is. |
+| `.../Controls.lua` | Curvature and speed from `drive.Driver` to steering wheel and pedals. |
+| `.../CourseTask.lua`, `CourseJob.lua` | The helper's job. |
+| `.../Main.lua` | `Lotse.drive(vehicle, sections, options)`; console commands `lotseShow` and `lotseDrive`. |
+| `game/check/` | The game outside the game: its own scripts from `sdk/debugger/gameSource.zip`, its Lua's library, its scene graph, real vehicles from their files, and their motion. |
+
+The checks are the tests `drive-lab/tests/test_game_*.lua`; those that need the game are skipped without it.
+`luajit game/check/lab_in_game_lua.lua` runs all of the lab's tests with the modules as the mod has them.
+
+What the game's Lua is (read from its program file, build of 2026-11-23): Luau, interpreted. It has no `require`, `io`,
+`os`, `jit`, `ffi`, and **no `coroutine`**. The lab's planners share their work among frames with coroutines; in the
+game each plan runs in one go until that is solved.
+
+Only assumed, as the game's scripts leave it out or the engine does it: `Game.REBUILT` in `game/check/game.lua`, how the
+tyres turn these angles into a curve, and how hard the vehicle accelerates and brakes.
 
 ## Measuring
 
