@@ -39,10 +39,15 @@ local function needs(...)
 end
 
 --- the mod's files: { [path in the mod] = text }
+local files
 local function modFiles()
+    if files then return files end
     local dir = os.getenv("LOTSE_MOD")
-    if not dir then return Build.files(ROOT) end
-    local files = {}
+    if not dir then
+        files = Build.files(ROOT)
+        return files
+    end
+    files = {}
     local pipe = io.popen('dir /s /b /a-d "' .. dir:gsub("/", "\\") .. '"')
     for line in pipe:lines() do
         local path = line:gsub("%s+$", ""):gsub("\\", "/")
