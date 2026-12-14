@@ -18,3 +18,12 @@ Begun, each on its own branch with a status note in `drive-lab/notes`:
 Then: merge the three, unload at the real silo, a first build the user can look at.
 Open: single frames of 7 to 14 ms in Luau, measured on a busy machine (`game/check/luau_times.lua`, again when it is idle);
 gap breaches between other rigs at three junctions of the network (lesson 4, see `features/silo_by_road.feature`).
+
+## The begun branches when the computer went off (2026-12-14)
+- `headland` (0250ee7): whole fields beginning with nothing cut come through with a Fendt 1050 and a Cargos 750. Red: "no way
+  off the field" in round 2 with an Axion 960 or a Fendt 930 (4 of the last 9 runs), 3 gap breaches with Fendt 930 and Cargos 760,
+  tests/test_headland.lua not written. Ask the user: nobody can turn round in the first round, so if it holds more than all the
+  wagons there, the mod does not start and says so; is that all right?
+- `order-window` (3ff04b3): both windows draw in the game's own GUI scripts, pictures in drive-lab/notes/order-window (two of them
+  shown to the user, no verdict yet). Red: test_game_code.lua (its setup has no GUI or farm yet). Ask the user: the key
+  (Left Alt + L), a button that ends a running order, rigs and silo fixed while it runs.
