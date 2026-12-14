@@ -316,6 +316,7 @@ function Parse.source(text, name)
         if take("local") then
             if take("function") then
                 local var = declare(needName())
+                var.isFunction = true
                 s = { kind = "LocalFunction", var = var }
                 s.fn = func(i + 1)
             else

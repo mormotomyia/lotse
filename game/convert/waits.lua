@@ -4,10 +4,13 @@ once. Waits.find(chunks) marks them: fn.converted, and of their calls those that
 
 How: which functions may be in which variable, field or result. Functions only: a field is known by its name, and by its
 table where that is certain: the module's own tables (local X = {}), require("x"), self in a function of such a
-table, and what X.new(...) and setmetatable(..., X) give. x.name and x:name of anything else is every function stored under that name anywhere.
+table, and what X.new(...) and setmetatable(..., X) give. x.name and x:name of anything else is every function stored
+under that name anywhere.
 A function waits if it calls one that may wait. One that only waits through a parameter (a `tick` handed on) counts as
-waiting only where something that waits is given for it: fn.through. Only what the body of a coroutine calls can be under
-way then: the rest (RowTeam:update, which may plan at once) stays as it is.
+waiting only where something that waits is given for it: fn.through. So does a call of something
+unknown that a function is handed to by its own name.
+Only what the body of a coroutine calls can be under way then: the rest (RowTeam:update, which may plan at once) stays
+as it is.
 
 Not certain, and it need not be: a call that waits though it is not marked here is noticed when it happens
 (Loader.lua: "was not converted"), it never goes on wrongly.
@@ -155,8 +158,19 @@ function Waits.find(chunks)
             if not tableOf(d[2], d[1].object) then dataFields[d[1].field] = true end
         end
     end
+    --- a function by its own name: function ..., a local function, X.f of a known table
+    local function isFunction(fn, e)
+        if e.kind == "Name" then return e.var ~= nil and e.var.isFunction == true end
+        if e.kind == "Index" then
+            local t = e.field and tableOf(fn, e.object)
+            return t ~= nil and t.written[e.field] == true
+        end
+        return e.kind == "Function"
+    end
+    --- what is stored; into a list only functions by their own name (nearly all of what goes through lists is data)
     local function keep(fn, e, from, t, name)
-        if t == nil and dataFields[name] and e and e.kind ~= "Function" then return end
+        local isList = name == listed(fn)
+        if (isList or t == nil and dataFields[name]) and not isFunction(fn, e) then return end
         store(from, t, name)
     end
 
@@ -244,8 +258,8 @@ function Waits.find(chunks)
     end
     function LIBRARY.unpack(_, _, fn) return any(listed(fn)) end
     LIBRARY.next, LIBRARY.rawget, LIBRARY["table.remove"] = LIBRARY.unpack, LIBRARY.unpack, LIBRARY.unpack
-    LIBRARY["table.insert"] = function(_, g, fn)
-        if #g >= 2 then store(g[#g], nil, listed(fn)) end
+    LIBRARY["table.insert"] = function(e, g, fn)
+        if #g >= 2 then keep(fn, e.args[#g], g[#g], nil, listed(fn)) end
     end
     LIBRARY["table.sort"] = function(e, g, fn)
         e.hidden = "table.sort"
@@ -344,6 +358,7 @@ function Waits.find(chunks)
             elseif k == "Function" then
                 local n, t = node(), s.target
                 local of = t.kind == "Index" and tableOf(fn, t.object)
+                if of then of.written[t.field] = true end
                 -- (self in a function of a table is that table, or made from it)
                 local self = s.fn.params[1]
                 if of and self and self.name == "self" and self.assigned == 0 then self.table = of end
@@ -353,7 +368,7 @@ function Waits.find(chunks)
                 else
                     expression(fn, t.object)
                     store(n, of or nil, t.field)
-                    if of then of.written[t.field] = true end
+
                 end
             elseif k == "Assign" then
                 assign(fn, s.targets, s.values)
@@ -449,6 +464,12 @@ function Waits.find(chunks)
         if p then
             through[p] = true
         elseif e.callee then
+            if next(e.callee.values) == nil then
+                -- (somebody outside of the modules: it may call back what it is given)
+                for n, a in ipairs(e.args) do
+                    if isFunction(fn, a) and anyWaits(e.given[n + #e.given - #e.args]) then always = true end
+                end
+            end
             for v in pairs(e.callee.values) do
                 if waiting(v) then always = true end
                 if v.kind == "function" then
