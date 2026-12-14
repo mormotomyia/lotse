@@ -110,6 +110,13 @@ Feature: An order: a field, what is to be done there, and the vehicles for it
     When the first one is done
     Then they drive to the field of the second one by themselves and begin there
 
+  # (decided by the user, 2026-12-14: later)
+  @wanted
+  Scenario: Another silo for one load  [wanted]
+    Given a full unloader on its way
+    When the player chooses another silo for it
+    Then it drives there by itself with this load, and to the silo of the order again with the next one
+
   # OPEN (with the user):
   # - the silo, for now: the Lotse enters the nearest one that takes the crop, the player can change it in the order
   # - two auger wagons: which one stands at the edge, the bigger one or the one the player says
