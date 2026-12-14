@@ -167,27 +167,15 @@ local function refPoint(r)
     return v.x, v.z
 end
 
---- the sections from `first` on that are driven in the same direction, as one way: flat arrays of x, z and s,
---- led in by a straight piece behind the start (the body standing behind it is on it) and led out by one past the
---- end (its front goes on past the end of its course: whoever stands there is on its way)
-local function buildRun(course, first, leadIn, leadOut, tick)
-    local sec = course.sections[first]
-    local run = { xs = {}, zs = {}, ss = {}, reverse = sec.reverse, first = first, last = first, offset = {} }
+--- the sections from the i-th on that are driven in the same direction, added to the run (that ends at the one before), then
+--- straight on past the end (its front goes on past the end of its course: whoever stands there is on its way)
+local function addSections(run, course, i, leadOut, tick)
     local xs, zs, ss = run.xs, run.zs, run.ss
-    local p1, p2 = sec.points[1], sec.points[2] or sec.points[1]
-    local dx, dz = p2.x - p1.x, p2.z - p1.z
-    local l = sqrt(dx * dx + dz * dz)
-    if l < 1e-9 then dx, dz, l = 0, 1, 1 end
-    dx, dz = dx / l, dz / l
-    local n = 0
-    for k = math.ceil(leadIn / 0.5), 1, -1 do
-        n = n + 1
-        xs[n], zs[n], ss[n] = p1.x - dx * k * 0.5, p1.z - dz * k * 0.5, -k * 0.5
-    end
-    local base, i = 0, first
+    local n, base, dx, dz = run.endN, run.endS, run.dx, run.dz
+    local sec = course.sections[i]
     while sec and sec.reverse == run.reverse do
         local pts = sec.points
-        local from = (i == first) and 1 or 2         -- (a section's first point is the last one's end)
+        local from = (i == run.first) and 1 or 2         -- (a section's first point is the last one's end)
         run.offset[i] = n - from + 1
         for k = from, #pts do
             n = n + 1
@@ -204,7 +192,8 @@ local function buildRun(course, first, leadIn, leadOut, tick)
     if el < 1e-9 then ex, ez, el = dx, dz, 1 end
     ex, ez = ex / el, ez / el
     local lx, lz, ls = xs[n], zs[n], ss[n]
-    run.endS = ls                -- (where its course ends, or turns round: the lead-out beyond it)
+    local firstChunk = run.n and max(1, floor((run.endN - 2) / CHUNK)) or 1
+    run.endN, run.endS = n, ls          -- (where its course ends, or turns round: the lead-out beyond it)
     for k = 1, math.ceil(leadOut / 0.5) do
         n = n + 1
         xs[n], zs[n], ss[n] = lx + ex * k * 0.5, lz + ez * k * 0.5, ls + k * 0.5
@@ -212,8 +201,7 @@ local function buildRun(course, first, leadIn, leadOut, tick)
     run.n = n
     -- chunks of CHUNK segments (chunk c: the segments ending at points (c-1) CHUNK + 2 .. c CHUNK + 1), each with a
     -- circle round its points: the searches along the way skip whole chunks far from what they look for
-    run.ccx, run.ccz, run.ccr = {}, {}, {}
-    for c = 1, math.ceil((n - 1) / CHUNK) do
+    for c = firstChunk, math.ceil((n - 1) / CHUNK) do
         local k0, k1 = (c - 1) * CHUNK + 1, min(n, c * CHUNK + 1)
         local minX, maxX, minZ, maxZ = huge, -huge, huge, -huge
         for k = k0, k1 do
@@ -223,6 +211,28 @@ local function buildRun(course, first, leadIn, leadOut, tick)
         run.ccr[c] = sqrt((maxX - minX) ^ 2 + (maxZ - minZ) ^ 2) / 2
     end
     return run
+end
+
+--- the sections from `first` on that are driven in the same direction, as one way: flat arrays of x, z and s,
+--- led in by a straight piece behind the start (the body standing behind it is on it) and led out by one past the
+--- end
+local function buildRun(course, first, leadIn, leadOut, tick)
+    local sec = course.sections[first]
+    local run = { xs = {}, zs = {}, ss = {}, reverse = sec.reverse, first = first, last = first, offset = {},
+                  ccx = {}, ccz = {}, ccr = {} }
+    local xs, zs, ss = run.xs, run.zs, run.ss
+    local p1, p2 = sec.points[1], sec.points[2] or sec.points[1]
+    local dx, dz = p2.x - p1.x, p2.z - p1.z
+    local l = sqrt(dx * dx + dz * dz)
+    if l < 1e-9 then dx, dz, l = 0, 1, 1 end
+    dx, dz = dx / l, dz / l
+    local n = 0
+    for k = math.ceil(leadIn / 0.5), 1, -1 do
+        n = n + 1
+        xs[n], zs[n], ss[n] = p1.x - dx * k * 0.5, p1.z - dz * k * 0.5, -k * 0.5
+    end
+    run.endN, run.endS, run.dx, run.dz = n, 0, dx, dz
+    return addSections(run, course, first, leadOut, tick)
 end
 
 --- the chunk of the segment that ends at point k
@@ -335,6 +345,68 @@ end
 --- the road network. Its passages through the junction areas of the old way are left (kept in r.history for the log).
 function Traffic:reroute(id, opts)
     local r = self.vehicles[id]
+    self:offTheRoad(r)
+    r.route = opts and opts.route
+    r.net = r.route ~= nil
+    r.course = r.driver.course
+    r.done = false
+    r.hitS, r.lineS = nil, nil
+    r.preparedRouteS, r.preparedWide = opts and opts.routeS, opts and opts.wide
+    self:place(r, opts and opts.prepared)
+    r.preparedRouteS, r.preparedWide = nil, nil
+end
+
+--- what is always the same of a way by road that is driven again and again (team.Trips), worked out beforehand: sec: its course
+--- section (drive.Course), route: its node ids; tick(n): so many points or distances were worked out
+--- -> { routeS (by node: m along it), wide (by Junctions.wideKey: is it wide in that passage) }
+function Traffic:prepareRoad(id, sec, route, tick)
+    local like = self.vehicles[id]
+    local r = { id = id, vehicle = like.vehicle, params = self.params, s = 0, route = route,
+                driver = { strictJoint = true, kJoint = like.driver.kJoint } }
+    geometry(r, false)
+    r.run = buildRun({ sections = { sec } }, 1, r.back + 2, r.front + self.params.standstillGap + 2, function() tick(1) end)
+    r.preparedRouteS = Junctions.routeS(r.run, self.network.g, route, function() tick(1) end)
+    Junctions.setup({ network = self.network, present = {}, params = self.params, jparams = self.jparams }, r, tick)
+    local wide = {}
+    for _, P in ipairs(r.passages) do
+        local key = Junctions.wideKey(P)
+        wide[key] = wide[key] or P.wide
+    end
+    return { routeS = r.preparedRouteS, wide = wide }
+end
+
+--- a vehicle's way has changed ahead of it (its driver has the new course already: Driver:extend). opts.road = { route, routeS
+--- (by node: m along the new sections), wide (prepareRoad's; nil: worked out now) }: the new sections are a route on the road network (team.Trips).
+--- On the road, or onto it, the way only grows: where the vehicle is on it and who goes first at which junction stay as they
+--- are. From the end of its road on it is off the network again: no junctions there, one of its team.
+function Traffic:wayGrew(id, opts)
+    local r, road = self.vehicles[id], opts and opts.road
+    local course, run = r.driver.course, r.run
+    local grows = (road or r.net) and not r.done and run.last < #course.sections
+            and course.sections[run.last + 1].reverse == run.reverse
+    for i = run.first, run.last do grows = grows and course.sections[i] == r.course.sections[i] end
+    if not grows then
+        self:reroute(id, { prepared = opts and opts.prepared, route = road and road.route, routeS = road and road.routeS,
+                            wide = road and road.wide })
+        return
+    end
+    self:unregister(r)
+    local roadEnds = run.endS
+    addSections(run, course, run.last + 1, r.front + r.params.standstillGap + 2)
+    r.course = course
+    self:register(r)
+    r.due = true
+    if not road then r.roadEnds = roadEnds return end
+    self:offTheRoad(r)
+    r.net, r.route, r.preparedRouteS = true, road.route, {}
+    for i, s in ipairs(road.routeS) do r.preparedRouteS[i] = roadEnds + s end
+    r.preparedWide = road.wide
+    Junctions.setup(self, r)
+    r.preparedRouteS, r.preparedWide = nil, nil
+end
+
+--- a vehicle is not on the road network any more (or on another route): its passages are kept in r.history for the log
+function Traffic:offTheRoad(r)
     if r.passages then
         r.history = r.history or {}
         for i, P in ipairs(r.passages) do
@@ -345,14 +417,7 @@ function Traffic:reroute(id, opts)
             r.history[#r.history + 1] = P
         end
     end
-    r.passages, r.pi, r.routeS = nil, nil, nil
-    r.route = opts and opts.route
-    r.net = r.route ~= nil
-    r.course = r.driver.course
-    r.done = false
-    r.hitS, r.lineS = nil, nil
-    self:place(r, opts and opts.prepared)
-    r.preparedRouteS = nil
+    r.passages, r.pi, r.routeS, r.route, r.net, r.roadEnds = nil, nil, nil, nil, false, nil
 end
 
 --- the work of a new way done beforehand (a pure function of the course and the route: the planner does it in its
@@ -378,7 +443,7 @@ end
 
 --- a chopper and its unloaders that drive as a team (team.Beside, team.RowTeam give their speeds and who goes first):
 --- their ways beside and through each other are no merge. Whoever is in another's corridor is still ahead of it:
---- rule A holds between them as for anyone.
+--- rule A holds between them as for anyone. Both on the road (wayGrew) they are no team there.
 function Traffic:setTeam(ids)
     for _, id in ipairs(ids) do self.vehicles[id].team = ids end
 end
@@ -732,7 +797,7 @@ function Traffic:check(r, gather)
     for i = 1, nc do
         local o = cands[i]
         cands[i] = nil
-        if o and not o.done and not o.held and not (o.team and o.team == r.team) then
+        if o and not o.done and not o.held and not (o.team and o.team == r.team and not (r.net and o.net)) then
             -- a merge or crossing, unless I am ahead of it on its way
             local sA, sB = self:findConflict(r, o, hitS)
             if sA and self:corridorHit(o, r) then sA = nil end
@@ -844,6 +909,7 @@ function Traffic:update(dt)
                 self:project(r, 1, r.run.n - 1)
             end
             if r.passages then Junctions.advance(self, r) end
+            if r.roadEnds and r.s >= r.roadEnds then self:offTheRoad(r) end
         elseif r.passages and r.pi <= #r.passages then
             Junctions.advance(self, r)
         end
