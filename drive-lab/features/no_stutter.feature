@@ -21,3 +21,17 @@ Feature: The game never stutters while the crews work something out (lesson 5: d
     Given the ways of a chopper and two unloaders through a turn
     Then the order is the same one as if every combination of places had been tried
     And where nobody is in another's way only a small part of them is looked at
+
+  Scenario: A whole field without a long frame  [TestNoStutter.testSeveralChoppers, TestNoStutter.testOneChopperAlone]
+    Given two choppers with five unloaders on 120 m by 200 m, or one chopper on a spiral of 120 m by 130 m
+    Then no frame of the crews' logic takes longer than the budget, from the first row to the last one
+    And all of the maize is harvested as before
+
+  Scenario: They drive on while it is worked out  [TestNoStutter.testTheyDriveOnMeanwhile]
+    When a chopper comes into a row
+    Then it harvests on while the row and the turn after it are worked out
+    And it does not come to the end of the row before the turn is known
+
+  Scenario: A computer that needs six times as long  [TestNoStutter.testASlowComputer]
+    Given everything takes six times as many frames to work out
+    Then the field is harvested all the same, and nobody is in anybody's way

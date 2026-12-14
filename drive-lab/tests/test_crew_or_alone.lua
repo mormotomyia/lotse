@@ -13,7 +13,7 @@ local runs = {}
 local function watched(name, run, ...)
     if runs[name] then return runs[name].r, runs[name].events end
     local events = {}
-    local joins, send, update, counts = RowTeam.joins, Alone.send, RowTeam.update, RowTeam.countsOn
+    local joins, send, update, counts, take = RowTeam.joins, Alone.send, RowTeam.update, RowTeam.countsOn, RowTeam.take
     function RowTeam:countsOn(k, i)
         local v, row = self.rigs[k], self.rows.rows[i]
         events[#events + 1] = { what = "counts", crew = self, k = k, row = i, t = self.time, lead = self.lead, length = row.length,
@@ -27,16 +27,24 @@ local function watched(name, run, ...)
                     chopperStands = math.abs(self.chopper.speed) < 0.1 }
         if lead then e.behind = self:alongRow(lead, i) - e.along end
         joins(self, k, i, cut)
-        -- (the turn after this row: who goes round in it together)
         e.together, e.last = {}, self.rows.rows[i + 1] == nil
-        for _, w in ipairs(row.after or {}) do e.together[w] = true end
         e.isLead, e.isSecond = self.lead == k, self.second == k
         events[#events + 1] = e
     end
-    function Alone.send(crew, k, i, cut)
-        local stands, c, v = crew.rows.units[k].stands, crew.called, crew.rigs[k]
-        local ok, why = send(crew, k, i, cut)
-        if stands and c then
+    -- (worked out a little each frame: from when it holds. The turn after this row: who goes round in it together)
+    function RowTeam:take(d, i)
+        local ok = take(self, d, i)
+        for _, e in ipairs(events) do
+            if ok and e.what == "joins" and e.crew == self and e.row == i then
+                for _, w in ipairs(self.rows.rows[i].after or {}) do e.together[w] = true end
+            end
+        end
+        return ok
+    end
+    function Alone.send(crew, k)
+        local stands, c, v, i = crew.rows.units[k].stands, crew.called, crew.rigs[k], crew.row
+        local ok, why = send(crew, k)
+        if stands and c and ok ~= "outdated" then
             events[#events + 1] = { what = "looks", crew = crew, k = k, t = crew.time, row = i, was = c.row, found = ok == true,
                                     now = ok == true and crew.called.row or nil, speed = math.abs(v.speed),
                                     bent = math.abs(math.sin(v.yaw - v.trailerYaw)),
@@ -57,7 +65,7 @@ local function watched(name, run, ...)
         return a, b
     end
     local ok, r = pcall(run, ...)
-    RowTeam.joins, Alone.send, RowTeam.update, RowTeam.countsOn = joins, send, update, counts
+    RowTeam.joins, Alone.send, RowTeam.update, RowTeam.countsOn, RowTeam.take = joins, send, update, counts, take
     if not ok then error(r, 0) end
     runs[name] = { r = r, events = events }
     return r, events

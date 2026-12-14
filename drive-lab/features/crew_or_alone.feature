@@ -44,3 +44,18 @@ Feature: An unloader belongs to a crew, or it is on its way alone (lesson 5: dri
     Given the one at the pipe is full and gone before the next one has come up
     Then the chopper stands, and the next one comes to the pipe and belongs to the crew from then on
     And that holds close to the end of a row too, where one that is on its way alone stops otherwise
+
+  # (2026-12-14, fields 6, 29 and 36 of tools/sweep_several.lua: three standstills)
+  Scenario: The one at the pipe turns already  [TestAlone.testItDoesNotJoinOnceTheFirstOneIsInItsBend]
+    Given the one at the pipe is in its bend at the end of the row already
+    When another one comes up behind it
+    Then it does not belong to the crew in this row any more, it stops before the end and joins them later
+
+  Scenario: Who waits on purpose is nobody to give way to  [TestAlone.testWhoWaitsForItsCrewHoldsNobodyUp]
+    Given an empty one waits until its crew has come by
+    When the one at the pipe comes to where their ways meet
+    Then it drives on, though the empty one would be there first
+
+  Scenario: Room to stand straight before the end of the row  [TestAlone.testItIsNotSentToTheVeryEndOfARow]
+    Given the one at the pipe will be full just before the end of the row
+    Then the empty one is not sent to a place from which it could not stand straight before the end of the field

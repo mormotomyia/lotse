@@ -9,6 +9,7 @@ local function crew(pool, bed)
     local c = { pool = pool, bed = bed, took = nil }
     function c:restOfWay() return self.way or {} end
     function c:takesOver(k) self.took = k end
+    function c:looksNoMore(k) self.let = k end
     return c
 end
 
@@ -26,6 +27,8 @@ function TestCrews:testTheFirstInTheQueueTakesTheUrgentJob()
     lu.assertEquals(urgent.took, 1)
     lu.assertEquals(early.took, 2)
     lu.assertTrue(pool.owner[1] == urgent and pool.owner[2] == early)
+    -- (what was being worked out for them is for nothing)
+    lu.assertEquals({ urgent.let, early.let }, { 2, 1 })
     -- nobody in its way: nothing changes
     early.took, urgent.took, pool.owner = nil, nil, { early, urgent }
     pool.rigs[1].x = 8

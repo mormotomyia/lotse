@@ -73,6 +73,8 @@ function Crews:changeJobs()
                     local v = rigs[o.k]
                     for m = 1, math.min(#way, 25) do
                         if (way[m].x - v.x) ^ 2 + (way[m].z - v.z) ^ 2 < 16 then
+                            urgent:looksNoMore(c.k)
+                            other:looksNoMore(o.k)
                             self.pool.owner[c.k], self.pool.owner[o.k] = other, urgent
                             urgent:takesOver(o.k)
                             other:takesOver(c.k)
@@ -86,6 +88,7 @@ function Crews:changeJobs()
 end
 
 function Crews:update(fills, dt)
+    self.pool.thinking:run(dt)
     self:assign(fills)
     self:changeJobs()
     self.ends:update(dt)

@@ -22,7 +22,9 @@ way ends before the end of the row it was to join them in; to a chopper without 
 they gone on without it, it stops where it stands straight and in nobody's way, and looks for another place from there;
 if there is none for a while it drives home.
 
-Alone.send(crew, k, i, cut) -> true, or "later" (nothing will do now), or nil, why
+Alone.look(crew, k, what): begins to work out where to and its way there, a little each frame (RowTeam:looksFor)
+Alone.send(crew, k), once that is done -> true, or "later" (nothing will do now), "outdated" (the crew is not where it was
+  meanwhile), or nil, why
 Alone.update(crew, i, cut, intoRow, dt): has it come up, does it look for another place
 Alone.speed(crew, i, along) -> the most it may drive (m/s); along: the chopper's place along its row
 Alone.isTooEarly(crew, k): it may not go into its row before the crew is in it
@@ -59,6 +61,12 @@ local function behind(first, second, v)
     local R = require("team.RowTeam").DEFAULTS
     return first.hitchOffset + first.trailerSpec.pivot + first.trailerRear + second.tractorFront
             + R.standstillGap + R.followGap + v + v * v / (2 * second.deceleration)
+end
+
+--- m along row r: the last place it comes onto the lane there, behind the one that will be full. Several crews: should they
+--- go on without it, it must come to stand straight before the end of the field (it drives on `straightens` m for that)
+function Alone.lastPlaceIn(crew, r)
+    return crew.ends and r.length - crew.rows.D.stopsBefore - Alone.DEFAULTS.straightens - 2 or huge
 end
 
 --- where it can join, in order: { row, along, waits (beside the lane), full (the one at the pipe will be full there), starts (s
@@ -114,7 +122,7 @@ local function places(crew, k, i, cut)
             local place = crew.rows:place(k, 0, full - crew.rows.headerFront) - D.comesIn
             for _, back in ipairs({ 0, 15, 40 }) do
                 -- (several crews: not where it would stand in the end of the field, should they go on without it)
-                if not crew.ends or place - back + 2 <= r.length - W.stopsBefore then
+                if place - back <= Alone.lastPlaceIn(crew, r) then
                     out[#out + 1] = { row = j, along = place - back, starts = starts, next = j > i, full = full, gap = gap }
                 end
             end
@@ -165,35 +173,47 @@ local function inTime(crew, p, seconds, trace)
     return p.full or seconds - p.starts <= p.latest
 end
 
-function Alone.send(crew, k, i, cut)
+--- -> true, the place, the way there; or "later"; or nil, why. L: RowTeam:looksFor
+local function find(crew, k, L)
+    local i, cut = L.row, crew.cut
     -- (several crews: on lanes round the field and let in at its ends one after the other, team.Ends)
-    local rows, others = crew.rows, not crew.ends and crew:onTheirWays(i, cut, k) or {}
-    local met = false
+    local rows, others = crew.rows, not crew.ends and crew:onTheirWays(i, cut, k, require("team.RowTeam").DEFAULTS.thinksFor) or {}
+    local standing, met = rows.rows[i].pass.standing, false
     for n, p in ipairs(places(crew, k, i, cut)) do
         -- (too late for it once is too late for it as long as the chopper is in this row: not worked out again)
-        local key = string.format("%d %d %d %s %s %s", k, i, p.row, p.waits and n or "-", tostring(p.full), tostring(crew.lead))
+        local key = string.format("%d %d %d %s %s %s", k, i, p.row, p.waits and n or "-", tostring(p.full), tostring(L.lead))
         local standsStill = rows.units[k].stands ~= nil
         for _ = 1, 3 do
             if crew.tooLate[key] and not standsStill then break end
-            local w, others_ = rows:wayBack(k, p.row, p.along, rows.rows[i].pass.standing, p.waits, others)
+            local w, others_ = rows:wayBack(k, p.row, p.along, standing, p.waits, others)
             met = met or others_ == true
             if not w then break end
-            local ok, on, early = inTime(crew, p, w.seconds, w.trace)
+            -- (it sets off only now, the crew has driven on since)
+            local ok, on, early = inTime(crew, p, w.seconds + crew.time - L.time, w.trace)
             if early then break end
-            if ok then
-                rows:takeBack(k, w)
-                crew.called = { k = k, row = p.row, along = p.along, waits = p.waits,
-                                holds = p.full and crew.ends and p.gap + Alone.DEFAULTS.clearBehind or nil }
-                crew.state[k] = "coming"
-                crew:newWay(k)
-                return true
-            end
+            if ok then return true, p, w end
             if not on then crew.tooLate[key] = true; break end
             p.along = on
         end
     end
-    if crew.lead or met then return "later" end
+    if L.lead or met then return "later" end
     return nil, "no way back to the chopper"
+end
+
+function Alone.look(crew, k, what) crew:looksFor(k, what, function(L) return find(crew, k, L) end) end
+
+function Alone.send(crew, k)
+    local L, rows = crew.looks[k], crew.rows
+    crew:looksNoMore(k)
+    if L.row ~= crew.row or L.lead ~= crew.lead or L.second ~= crew.second then return "outdated" end
+    local ok, p, w = unpack(L.job.result, 1, 3)
+    if ok ~= true then return ok, p end
+    rows:takeBack(k, w)
+    crew.called = { k = k, row = p.row, along = p.along, waits = p.waits,
+                    holds = p.full and crew.ends and p.gap + Alone.DEFAULTS.clearBehind or nil }
+    crew.state[k] = "coming"
+    crew:newWay(k)
+    return true
 end
 
 function Alone.isTooEarly(crew, k)
@@ -276,7 +296,9 @@ function Alone.update(crew, i, cut, intoRow, dt)
             local ahead = crew:alongRow(crew.lead, i) - here
             local rest = (r.length - cut) * r.pass.width * crew.litres / crew.models[crew.lead].trailerSpec.load.capacity
             -- (c.noRoom: worked out with it already, there is no way round for the two of them together)
-            if c.noRoom ~= i and ahead > 0 and ahead < behind(crew.models[crew.lead], crew.models[k], crew.chopper.speed) + D.upTo
+            -- (nor is the one at the pipe in its bend yet: their turn cannot be worked out anew any more)
+            local turns = r.bendFrom and crew:alongRow(crew.lead, i) > r.bendFrom - 3
+            if c.noRoom ~= i and not turns and ahead > 0 and ahead < behind(crew.models[crew.lead], crew.models[k], crew.chopper.speed) + D.upTo
                     and (r.length - cut > D.lastPlace or crew.fills[crew.lead] + rest > D.fullAt) then
                 crew:joins(k, i, cut)
                 return
@@ -284,24 +306,53 @@ function Alone.update(crew, i, cut, intoRow, dt)
         end
     end
     c.stale = c.taken or isStale(crew, i, cut)
-    if not c.stale then c.tries = nil; return end
+    local L = crew.looks[k]
+    if not c.stale then
+        c.tries = nil
+        if L then crew:looksNoMore(k); u.stands = nil end
+        return
+    end
+    if L then
+        if not L.job.done then return end
+        local ok
+        if L.what == "home" then
+            ok = L.job.result[1] and crew.rows:take(L.draft)
+            crew:looksNoMore(k)
+            if ok then
+                crew.called, crew.state[k] = nil, "leaving"
+                crew:newWay(k)
+            end
+            u.stands = nil
+            return
+        end
+        local road = u.stands.road
+        ok = Alone.send(crew, k)
+        if ok == true then return end
+        if ok == "outdated" then c.again = 0; u.stands = nil; return end
+        Alone.findsNone(crew, c, road)
+        return
+    end
     if crew.rigDrivers[k]:isFinished() and not isStraight(v) and u.ends and abs(v.speed) < 0.02 and not crew.turning and intoRow
             and crew.rows:reachesTo(u.ends.row, k, u.ends.along + D.straightens, true) then
         crew:newWay(k)
         return
     end
-    if abs(v.speed) > 0.02 or not isClear(crew, k) or crew.time < (c.again or 0) or crew.turning or not intoRow then return end
+    -- (has its way ended somebody else may have to go round it, but it does not get any further on this one)
+    local ended = crew.rigDrivers[k]:isFinished() and isStraight(v)
+    if abs(v.speed) > 0.02 or not (ended or isClear(crew, k)) or crew.time < (c.again or 0) or crew.turning or not intoRow then return end
     c.again = crew.time + D.again
     u.stands = from(crew, k)
     if not u.stands then return end
-    local road = u.stands.road
-    if not crew:isNeeded(i, cut) or Alone.send(crew, k, i, cut) ~= true then
-        c.tries = (c.tries or 0) + 1
-        if c.tries >= D.tries and not road and crew.rows:goesHomeFrom(k) then
-            crew.called, crew.state[k] = nil, "leaving"
-            crew:newWay(k)
-        end
-        u.stands = nil
+    if crew:isNeeded(i, cut) then Alone.look(crew, k, "on") else Alone.findsNone(crew, c, u.stands.road) end
+end
+
+--- there is no place for the one called from where it stands: it looks again in a while, at last for its way home
+function Alone.findsNone(crew, c, road)
+    c.tries = (c.tries or 0) + 1
+    if c.tries >= Alone.DEFAULTS.tries and not road then
+        crew:looksForHome(c.k, function(rows) return rows:goesHomeFrom(c.k) end)
+    else
+        crew.rows.units[c.k].stands = nil
     end
 end
 
@@ -310,6 +361,8 @@ function Alone.speed(crew, i, along)
     local k = c.k
     local v, rows = crew.rigs[k], crew.rows.rows
     local most = R.followSpeed
+    -- (it is looking for another way from here)
+    if crew.looks[k] then return 0 end
     local function upTo(room) return Beside.stopWithin(room, v.deceleration, 1) end
     -- (it stops where it can set off another way from)
     if c.stale then return isClear(crew, k) and from(crew, k) and 0 or most end

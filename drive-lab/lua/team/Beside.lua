@@ -123,7 +123,7 @@ function Beside.new(chopper, rig, course, way, opts)
     local self = setmetatable({}, Beside)
     self.D = setmetatable(opts or {}, { __index = Beside.DEFAULTS })
     self.chopper, self.rig, self.way = chopper, rig, way
-    self.chopperSec, self.rigSec = course.sections[1], Course.new(way.sections).sections[1]
+    self.chopperSec, self.rigSec = course.sections[1], (way.course or Course.new(way.sections)).sections[1]
     -- how far behind where the pipe turns the wagon may be at most, straight beside
     local reach = chopper.pipe.reach - self.D.reachMargin
     assert(reach > way.lateral, "beside: the pipe does not reach that far out")

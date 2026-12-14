@@ -300,7 +300,7 @@ function Traffic:place(r, prepared)
     local idx = driver:sectionIndex()
     local sec = r.course.sections[idx]
     geometry(r, sec.reverse)
-    if prepared and idx == 1 and prepared.course == r.course then
+    if prepared and idx == prepared.section and prepared.course == r.course then
         r.run = prepared.run
         r.preparedRouteS = prepared.routeS
     else
@@ -311,7 +311,7 @@ function Traffic:place(r, prepared)
             + r.params.horizonExtra
     local from = r.run.offset[idx] + 1
     -- (a way that grew ahead of it: where it is on it)
-    local here = prepared == nil and min(driver.hint or 1, #sec.points) or 1
+    local here = (prepared == nil or prepared.grown) and min(driver.hint or 1, #sec.points) or 1
     self:project(r, here > 80 and from + here - 80 or 1, from + here + 80)
     self:register(r)
     r.limitS, r.ahead, r.yieldTo = nil, nil, nil
@@ -357,9 +357,10 @@ end
 
 --- the work of a new way done beforehand (a pure function of the course and the route: the planner does it in its
 --- time slices, so the frame that switches to the new way only swaps it in): its way as one run, each route node's s
-function Traffic:prepareWay(id, course, route, yield, yieldEvery)
+--- section: its way has grown ahead of it, it is on that section of it now (nil: a new way, from its start)
+function Traffic:prepareWay(id, course, route, yield, yieldEvery, section)
     local r = self.vehicles[id]
-    local sec = course.sections[1]
+    local sec = course.sections[section or 1]
     local tmp = { vehicle = r.vehicle, params = r.params }
     geometry(tmp, sec.reverse)
     local tick
@@ -370,9 +371,9 @@ function Traffic:prepareWay(id, course, route, yield, yieldEvery)
             if count >= every then yield(count) count = 0 end
         end
     end
-    local run = buildRun(course, 1, tmp.back + 2, tmp.front + r.params.standstillGap + 2, tick)
+    local run = buildRun(course, section or 1, tmp.back + 2, tmp.front + r.params.standstillGap + 2, tick)
     local routeS = route and self.network and Junctions.routeS(run, self.network.g, route, tick) or nil
-    return { course = course, run = run, routeS = routeS, points = run.n }
+    return { course = course, run = run, routeS = routeS, points = run.n, section = section or 1, grown = section ~= nil }
 end
 
 --- a chopper and its unloaders that drive as a team (team.Beside, team.RowTeam give their speeds and who goes first):
@@ -623,9 +624,18 @@ function Traffic:priority(a, b, sA, sB)
     p.first, p.seen = first, self.time
     -- the merge point on each one's way (for the stop line kept until the first one is past it with all of it)
     local f, o = first == a.id and a or b, first == a.id and b or a
-    p.second, p.sFirst, p.sSecond = o.id, first == a.id and sA or sB, first == a.id and sB or sA
-    p.runFirst, p.runSecond = f.run, o.run
+    local sFirst, sSecond = first == a.id and sA or sB, first == a.id and sB or sA
+    -- (off the road network: the first one's front is past there, its wagon not yet: the line does not move on before that)
+    local stays = not o.net and p.second == o.id and p.runFirst == f.run and p.runSecond == o.run and sSecond > p.sSecond
+            and f.s - f.back < p.sFirst
+    if not stays then p.sFirst, p.sSecond = sFirst, sSecond end
+    p.second, p.runFirst, p.runSecond = o.id, f.run, o.run
     return first
+end
+
+--- where a, that lets o go first at their merge at s on its way, waits for it (Traffic:priority has just said so)
+function Traffic:lineFor(a, o, s)
+    return min(s, self.pairs[a.id < o.id and a.id * 65536 + o.id or o.id * 65536 + a.id].sSecond)
 end
 
 --- the stop line a keeps for o although o is already in its corridor: o went first at their merge and is not past
@@ -729,8 +739,9 @@ function Traffic:check(r, gather)
             -- in a junction area both pass, rule D decides (Junctions)
             if sA and r.net and Junctions.covers(self, r, o, sA) then sA = nil end
             if sA then
-                if self:priority(r, o, sA, sB) == o.id and (lineS == nil or sA < lineS) then
-                    lineS, lineId = sA, o.id
+                if self:priority(r, o, sA, sB) == o.id then
+                    local line = self:lineFor(r, o, sA)
+                    if lineS == nil or line < lineS then lineS, lineId = line, o.id end
                 end
                 if nearS == nil or sA < nearS then nearS = sA end
             end

@@ -55,6 +55,7 @@ local Dubins = require("plan.Dubins")
 local Obstacles = require("world.Obstacles")
 local Planner = require("plan.Planner")
 local Driver = require("drive.Driver")
+local Thinking = require("team.Thinking")
 
 local Round = {}
 Round.DEFAULTS = {
@@ -1262,8 +1263,12 @@ end
 function Round.startOff(rig, q, opts) return start(off, rig, q, opts) end
 function Round.startBack(rig, q, opts) return start(back, rig, q, opts) end
 
+--- in one go, or within team.Thinking's share of each frame
 local function whole(job)
-    job:step()
+    repeat
+        local done = job:step(Thinking.share())
+        Thinking.spend(job.lastUnits)
+    until done
     local r = job.result
     if not r.points then return nil, r.met end
     return r.points, r.length, r.seconds, r.trace

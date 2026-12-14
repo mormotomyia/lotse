@@ -56,6 +56,7 @@ local Beside = require("team.Beside")
 local Behind = require("team.Behind")
 local Round = require("team.Round")
 local Pattern = require("team.Pattern")
+local Thinking = require("team.Thinking")
 
 local Rows = {}
 Rows.__index = Rows
@@ -426,14 +427,21 @@ function Rows:enter(i, k, along)
     row.rigSections[k], row.enters[k], row.lanes[k] = #u.list, along, lane
 end
 
+--- section s of a way ends after its point `points`. A new one takes its place: points are only ever added to a section,
+--- so a draft (Rows:draft) may share them, and one with as many points as before is still the same (team.RowTeam's courses)
+local function shortened(list, s, points)
+    local sec = { reverse = list[s].reverse, points = {} }
+    for p = 1, points do sec.points[p] = list[s].points[p] end
+    list[s] = sec
+    return sec
+end
+
 --- its way ends there again
 function Rows:backTo(i, k)
     local u = self.units[k]
     local mark = u.at[i]
     for s = #u.list, mark.section + 1, -1 do u.list[s] = nil end
-    local pts = u.list[mark.section].points
-    for p = #pts, mark.points + 1, -1 do pts[p] = nil end
-    return u.list[mark.section]
+    return shortened(u.list, mark.section, mark.points)
 end
 
 --- straight on along row i, to a little past its end (until the rest is planned)
@@ -451,6 +459,59 @@ function Rows:comeIn(k, row, sec, from, beside, over)
                 row.left * (self.units[k].lateral + beside * (1 - m * m * (3 - 2 * m)))))
     end
     return from + over
+end
+
+---------------------------------------------------------------------------------------------------------------------
+-- a draft: the ways are worked out on it a little each frame, while everyone drives on by what holds (team.Thinking)
+
+local function copy(t)
+    local out = {}
+    for k, v in pairs(t) do out[k] = v end
+    return out
+end
+local BY_UNLOADER = { "enters", "lanes", "rigSections", "slots" }      -- (of a row)
+
+--- these rows as they are now, to be changed for the unloaders `who` in row i and the next one (nil: in none)
+function Rows:draft(i, who)
+    local d = setmetatable({ units = copy(self.units), rows = copy(self.rows), was = { units = {}, rows = {} } }, { __index = self })
+    for _, k in pairs(who) do
+        local u = copy(self.units[k])
+        u.list, u.at = copy(u.list), copy(u.at)
+        d.units[k], d.was.units[k] = u, copy(self.units[k])
+    end
+    for j = i or 1, i and math.min(i + 1, #self.rows) or 0 do
+        local row, was = copy(self.rows[j]), copy(self.rows[j])
+        for _, part in ipairs(BY_UNLOADER) do row[part], was[part] = copy(row[part]), copy(row[part]) end
+        d.rows[j], d.was.rows[j] = row, was
+    end
+    return d
+end
+
+local function carry(to, from, was, but)
+    for key, v in pairs(from) do if v ~= was[key] and not (but and but[key]) then to[key] = v end end
+    for key in pairs(was) do if from[key] == nil then to[key] = nil end end
+end
+
+--- what was worked out on a draft holds from now on -> true, or false: somebody else has changed the same since
+function Rows:take(d)
+    for j, was in pairs(d.was.rows) do
+        if self.rows[j].nextSlot ~= was.nextSlot and d.rows[j].nextSlot ~= was.nextSlot then return false end
+    end
+    local parts = {}
+    for _, part in ipairs(BY_UNLOADER) do parts[part] = true end
+    for j, was in pairs(d.was.rows) do
+        carry(self.rows[j], d.rows[j], was, parts)
+        for part in pairs(parts) do carry(self.rows[j][part], d.rows[j][part], was[part]) end
+    end
+    for k, was in pairs(d.was.units) do carry(self.units[k], d.units[k], was) end
+    return true
+end
+
+--- row i until it is worked out: the crew straight on along it
+function Rows:straight(i, lead, second)
+    local row = self.rows[i]
+    row.after = { lead, second }
+    if not row.pass.opens then row.way = Beside.way(row.course, self.vehicle, self.units[lead].rig, { side = row.side }) end
 end
 
 --- where they set off: the first one at the pipe (filled to `fill`), the second one on the harvested ground beside the
@@ -495,9 +556,17 @@ function Rows:drive(k, i, from, to, obstacles, gap)
     local u = self.units[k]
     local key = string.format("%s %s %.2f %.2f %.2f > %.2f %.2f %.2f, %d %.2f", u.rig.tractor, tostring(u.rig.trailer),
             from.x, from.z, from.yaw, to.x, to.z, to.yaw, i, gap)
-    local p = self.known[key] or Planner.plan({ vehicle = "rig", tractor = u.rig.tractor, trailer = u.rig.trailer,
-                                                start = from, goal = to, obstacles = obstacles, gap = gap })
-    self.known[key] = p
+    local p = self.known[key]
+    if not p then
+        local job = Planner.start({ vehicle = "rig", tractor = u.rig.tractor, trailer = u.rig.trailer, start = from, goal = to,
+                                    obstacles = obstacles, gap = gap })
+        repeat
+            local done = job:step(Thinking.share())
+            Thinking.spend(job.lastUnits)
+        until done
+        p = job.result
+        self.known[key] = p
+    end
     if not p.sections then return nil, p.reason end
     for s, sec in ipairs(p.sections) do
         if s > 1 or sec.reverse ~= u.list[#u.list].reverse then newSection(u.list, sec.reverse) end
@@ -593,11 +662,11 @@ function Rows:goesOnHere(u)
         local d = (q.x - at.x) ^ 2 + (q.z - at.z) ^ 2
         if d < best and math.abs(s - u.stands.s) < 12 then near, best = p, d end
     end
-    for p = #sec.points, near + 1, -1 do sec.points[p] = nil end
     if (at.x - sec.points[near].x) * sin(at.yaw) + (at.z - sec.points[near].z) * cos(at.yaw) < 0 and near > 1 then
         -- (that one is still ahead of it)
-        sec.points[near] = nil
+        near = near - 1
     end
+    sec = shortened(u.list, u.stands.section, near)
     add(sec, at.x, at.z)
     u.stands = nil
     return newSection(u.list)
@@ -772,7 +841,7 @@ function Rows:pullsOut(i, k, nextOne, begins, over, ahead)
         local m = max(0, min(1, (along - begins) / D.pullOutOver))
         return u.lateral + aside * m * m * (3 - 2 * m)
     end
-    row.change.out = true
+    row.change.out, row.pullsFrom = true, begins
     for along = begins, over, 1 do add(u.list[#u.list], Pattern.at(row.pass, along, left * out(along))) end
     add(u.list[#u.list], Pattern.at(row.pass, over, left * (u.lateral + aside)))
     -- (off the field beside the lane the others go on in)

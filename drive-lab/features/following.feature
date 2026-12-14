@@ -24,6 +24,12 @@ Feature: Several vehicles at once: following with a safe gap (stage 2)
     Then the rear rig stops between 5 m and 6 m behind the front one's rear
     And when the front one drives on again, the rear one follows
 
+  # (2026-12-14: in the yard one crept on a metre while the other's wagon still came round the bend)
+  Scenario: Who waits at a merge stays until the other one's wagon is past too  [TestTraffic.testTheStopLineStaysUntilTheFirstOneIsPast]
+    Given a rig waits for another one that turns in front of it
+    When the place where the two ways meet moves on ahead, as the first one's front has passed
+    Then the one waiting stays at its line until all of the first one is past where it first waited for it
+
   Scenario: A convoy of three through waves  [TestFollowing.testAConvoyOfThreeThroughWaves]
     Given a rig, a chopper and a rig one behind the other on the wave course
     When all drive

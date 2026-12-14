@@ -28,7 +28,7 @@ TurnOrder.DEFAULTS = { clear = 0.4 }
 
 local sin, cos, max, min, huge = math.sin, math.cos, math.max, math.min, math.huge
 
-local UNITS, PAIR_UNITS = 5, 1  -- of work a state looked at is, of all or of two alone (team.Thinking)
+local UNITS, PAIR_UNITS = 5, 3  -- of work a state looked at is, of all or of two alone (team.Thinking)
 
 local function corners(b, grow)
     local fx, fz = sin(b.yaw), cos(b.yaw)

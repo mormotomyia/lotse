@@ -929,11 +929,13 @@ function Lab.runMany(challenge, opts)
         local leader
         for _, rec in ipairs(all) do if rec.name == crew.name then leader = rec end end
         crew.leader = leader
-        crew.team:start(leader.v, rigs, leader.driver, drivers, function(k, course)
+        crew.team:start(leader.v, rigs, leader.driver, drivers, function(k, course, prepared)
             -- (an unloader's way has grown: where it is on it and what it has driven stay as they are)
             local rec = unloaders[k]
             rec.course, rec.finishedAt = course, nil
-            if traffic then traffic:reroute(rec.index) end
+            if traffic then traffic:reroute(rec.index, { prepared = prepared }) end
+        end, traffic and function(k, course, section, yield, every)
+            return traffic:prepareWay(unloaders[k].index, course, nil, yield, every, section)
         end)
         for _, rec in ipairs(unloaders) do
             if not rec.pipe.team then rec.pipe.crop, rec.pipe.team = crop, crew.team end
@@ -1181,7 +1183,7 @@ function Lab.runMany(challenge, opts)
                 rec.close = crew and team:isCloseBehind(k) and crew.leader or nil
                 if traffic then
                     traffic:setClose(rec.index, rec.close and rec.close.index)
-                    traffic:setHeld(rec.index, crew and together.ends:stops(team, k) or false)
+                    traffic:setHeld(rec.index, crew and (together.ends:stops(team, k) or team:waitsOnPurpose(k)) or false)
                     traffic.vehicles[rec.index].team = crew and team:isOrdered(k) and crew or rec
                 end
             end

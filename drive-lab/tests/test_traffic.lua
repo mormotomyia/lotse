@@ -84,6 +84,27 @@ function TestTraffic:testWhoGivesWayWaitsBeforeItsBend()
     lu.assertTrue(before >= -1 and before < inBend + 15, before)
 end
 
+function TestTraffic:testTheStopLineStaysUntilTheFirstOneIsPast()
+    local t = setmetatable({ params = Traffic.DEFAULTS, time = 10, pairs = {} }, { __index = Traffic })
+    local function rig(id, s, speed) return { id = id, s = s, front = 3, back = 14, decel = 2, vehicle = { speed = speed }, run = {} } end
+    local waits, first = rig(1, 50, 0), rig(2, 40, 3.8)
+    -- the first one turns in front of it: they meet 60 m on its own way, 50 m on the first one's
+    lu.assertEquals(t:priority(waits, first, 60, 50), 2)
+    lu.assertEquals(t:lineFor(waits, first, 60), 60)
+    -- its front is past there, what is left of its way meets the other one further on: the line stays
+    first.s, t.time = 55, 14
+    lu.assertEquals(t:priority(waits, first, 66, 60), 2)
+    lu.assertEquals(t:lineFor(waits, first, 66), 60)
+    -- all of it is past there: on to where they meet next
+    first.s, t.time = 65, 17
+    lu.assertEquals(t:priority(waits, first, 72, 70), 2)
+    lu.assertEquals(t:lineFor(waits, first, 72), 72)
+    -- nearer than before: at once
+    t.time = 17.1
+    lu.assertEquals(t:priority(waits, first, 70, 69), 2)
+    lu.assertEquals(t:lineFor(waits, first, 70), 70)
+end
+
 function TestTraffic:testItFindsWhoIsFirstOnItsWayAheadAndNotWhoIsBesideIt()
     local a = Vehicles.rig({ x = 0, z = 0, yaw = 0 })
     local b = Vehicles.rig({ x = 0, z = -40, yaw = 0 })
