@@ -94,6 +94,7 @@ Rows.DEFAULTS = {
     runOn = 4,              -- m the full one drives straight on before its way off the field begins
     crosses = 6,            -- m past the row's end the full one may cross in front of the chopper
     settleOut = 18,         -- m it drives on out there before it turns off (pulled out at once, full)
+    byTheGate = 200,        -- m of its way to the yard at most if it turns off by the gate there (past it: once more round the field)
     settleRound = 6,        -- m ... where it has to go round a corner of the headland
     runOut = 10,            -- m past the end of a row an unloader's way goes until the turn after it is planned
     laneBack = 60,          -- m back along that lane it keeps clear of it
@@ -732,6 +733,8 @@ function Rows:roundThrough(i, k, first, atPipe, fill)
     end
     local begins = base + bend.begins
     stands = stands or begins
+    -- (behind a chopper that goes straight on into its bend: not in its own already, its front would be in the chopper's way)
+    if pass.opens and not nextPass.opens then stands = min(stands, begins) end
     local from = begins
     if math.abs(line - lane) > 0.01 then
         -- (out beside the chopper's way before it stands there)
@@ -909,7 +912,8 @@ function Rows:oneWay(i)
 end
 
 --- unloader k's way goes on off the field, to the yard
-function Rows:leave(k, i, along, aside, standingThen, lane, ahead, withOnly)
+--- most: m it may be at most (nil: any)
+function Rows:leave(k, i, along, aside, standingThen, lane, ahead, withOnly, most)
     local D, u, row, G = self.D, self.units[k], self.rows[i], self.field.gate
     if not G then return nil, "the field has no gate" end
     local x, z = Pattern.at(row.pass, along, aside)
@@ -926,16 +930,16 @@ function Rows:leave(k, i, along, aside, standingThen, lane, ahead, withOnly)
                     withOnly = withOnly and self.field.whole and not self.bothWays and true or nil, oneWay = self:oneWay(i) }
         -- (what stands there now: its way may lead past it before the neighbour has cut it)
         for _, p in ipairs(othersOf(self.field, 0)) do q.around[#q.around + 1] = p end
-        local points, _, _, trace = Round.off(u.rig, q)
+        local points, length, _, trace = Round.off(u.rig, q)
         if not points and #others > 0 then
             -- (they meet somewhere, whichever way: traffic.Traffic has to see to it)
             q.others = nil
-            points, _, _, trace = Round.off(u.rig, q)
+            points, length, _, trace = Round.off(u.rig, q)
         end
-        w = points and { points = points, trace = trace } or false
+        w = points and { points = points, trace = trace, length = length } or false
         known[key] = w
     end
-    if not w then return nil, "no way off the field" end
+    if not w or most and w.length > most then return nil, "no way off the field" end
     for _, q in ipairs(w.points) do add(u.list[#u.list], q.x, q.z) end
     u.trace, u.traceAt = w.trace, 1
     return true
@@ -1251,7 +1255,7 @@ function Rows:runsOn(i, k, on, ahead)
         local lane = self:laneOf(i, k)
         on = on - D.runOn + 0.5
         add(u.list[#u.list], Pattern.at(row.pass, on, lane))
-        return self:leave(k, i, on, lane, row.pass.standing, nil, ahead)
+        return self:leave(k, i, on, lane, row.pass.standing, nil, ahead, nil, D.byTheGate)
     end
     add(u.list[#u.list], Pattern.at(row.pass, on, left * u.lateral))
     local edge = left * (u.lateral - u.half - D.laneGap)
