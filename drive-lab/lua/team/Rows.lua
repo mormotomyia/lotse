@@ -729,6 +729,14 @@ end
 --- one that starts in the yard, the place-th there
 function Rows:inTheYard(k, place)
     local p = Round.yard(self.field.gate, place)
+    if self.field.gate.road then
+        -- (a field by a road: where one waits before the gate, there is room for one)
+        for n, u in pairs(self.units) do
+            assert(not u.waitsAtGate, "by road only one more unloader than set off with the choppers: there is room for one to wait")
+        end
+        self.units[k].waitsAtGate = true
+        p = Round.waits(self.field.gate)
+    end
     local sec = newSection(self.units[k].list)
     add(sec, p.x - 2 * sin(p.yaw), p.z - 2 * cos(p.yaw))
     add(sec, p.x, p.z)
