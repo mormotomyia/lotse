@@ -51,6 +51,33 @@ Feature: An order: a field, what is to be done there, and the vehicles for it
     Then the first auger wagon takes the grain from the combine
     And the bigger one stands at the edge of the field and takes it over from the first one
 
+  # Taking over (the user, 2026-12-14): a button that pauses a rig, not just steering. Easy, and it must not forget where it
+  # was, as Courseplay does when it is stopped. How the going on works below is proposed, not decided yet.
+  @wanted
+  Scenario: Steering alone does nothing, a button pauses the rig  [wanted]
+    Given the player sits in a rig that works for an order
+    When he steers without having paused it
+    Then it drives on by itself
+    When he presses pause
+    Then it stops, he can drive it, and it still belongs to the order
+
+  @wanted
+  Scenario: The harvester goes on where the crop begins  [wanted]
+    Given a paused harvester
+    When the player lets it go on
+    Then it goes on in the row it was in, from where the crop stands now
+    And that is the same place if nothing has changed, further on if the player has harvested himself, and it drives back
+      there if he has driven it away
+    And only this row and the turn after it are worked out again, not the whole field
+
+  @wanted
+  Scenario: A short pause of an unloader calls nobody  [wanted]
+    Given the player pauses the unloader at the pipe
+    Then the harvester waits, and no other unloader sets off at once
+    When the pause gets long, or the player drives it away
+    Then the next one takes its place
+    And let go on, the paused one is the next in the queue, it does not stand in the way
+
   # The headland (agreed with the user, 2026-12-14): how wide it is comes from the rigs' turning, not from how many there are.
   @wanted
   Scenario: The headland is as wide as the rigs need to turn  [wanted]
