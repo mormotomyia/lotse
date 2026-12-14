@@ -126,6 +126,12 @@ local FIELDS = {
     ["l5-9-drei-abfahrer"] = { pattern = "spiral", across = 200, length = 220, unloaders = 3, unload = 120, maxTime = 5000,
             text = "Ein großes Feld, 200 x 220 m, mit drei Abfahrern. Abladen dauert 2 Minuten. Oft fährt einer voll hinaus, "
             .. "während ein anderer leer hereinkommt: Jeder kennt den Weg des anderen, sie kommen sich nicht in die Quere." },
+    -- (by a road of the savegame3 snapshot, 45 m off it: features/silo_by_road.feature)
+    ["l5-12-silo-strasse"] = { pattern = "spiral", across = 120, length = 130, unload = 170, maxTime = 2500, silo = "Silage-1",
+            network = "networks/savegame3-snapshot.xml", at = { x = 1056.25, z = -1464.5, yaw = 0 }, text = "Ein Feld an einer "
+            .. "Straße im echten Netz (savegame3). Der volle fährt aus dem Tor auf die Straße, zum Silo-Marker Silage-1, lädt "
+            .. "dort ab (knapp 3 Minuten) und kommt auf der Straße zurück. Auf der Straße gilt die Vorfahrt des Netzes, im Feld "
+            .. "sagt der Trupp, wo es langgeht; seinen Platz dort bekommt der leere schon unterwegs." },
 }
 for name, f in pairs(FIELDS) do
     local vehicles = { { name = "H", color = "#2e7d32", vehicle = "chopper", headerWidth = 7.5, speed = r4(10 * KMH), sections = {} } }
@@ -136,9 +142,9 @@ for name, f in pairs(FIELDS) do
     local file = assert(io.open(LAB .. "/challenges/" .. name .. ".json", "wb"))
     file:write(Json.encode({
         field = { pattern = f.pattern, across = f.across, length = f.length, width = 7.5, headland = 22.5, strip = 4,
-                  litresPerSquareMetre = 10, unload = f.unload or 20,
-                  gate = { x = 3.75 - f.across / 2, z = -26.5, yaw = r4(math.pi) } },
-        vehicles = vehicles,
+                  litresPerSquareMetre = 10, unload = f.unload or 20, silo = f.silo, at = f.at,
+                  gate = not f.silo and { x = 3.75 - f.across / 2, z = -26.5, yaw = r4(math.pi) } or nil },
+        vehicles = vehicles, network = f.network,
         maxTime = f.maxTime or 1500, obstacles = {}, gap = 1,
         description = f.text .. " Geprüft: aller Mais landet im Wagen, niemand fährt durch stehenden Mais, niemand berührt "
                 .. "einen anderen, Abstand nach Regel A, niemand verlässt den Grasstreifen." }), "\n")
