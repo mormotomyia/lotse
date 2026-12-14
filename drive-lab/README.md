@@ -33,6 +33,10 @@ Every challenge the user gives must be solved, within that challenge's own limit
 | `web/index.html` | Draw a course, drive it, play it back, and see the swept path. |
 | `challenges/` | The user's saved challenges. `tests/test_challenges.lua` requires every one of them to pass. |
 
+In the game these files run as they are, in the mod `game/FS25_Lotse` (`features/game_link.feature`, main README). So a
+module under `drive`, `network`, `plan`, `team`, `traffic` (and what it requires) uses only what the game's Lua has:
+`tests/test_game_loader.lua` fails otherwise.
+
 Conventions:
 - yaw = atan2(dirX, dirZ); facing +z, the left is +x; yaw grows turning left.
 - A command is `{ curvature (1/m, > 0 left), speed (m/s, < 0 reverse) }`.

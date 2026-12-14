@@ -1,0 +1,82 @@
+Feature: The link to the game: the lab's decisions drive a real vehicle
+  All driving is decided in drive-lab/lua and tried out in the simulation. The mod (game/FS25_Lotse) takes these files
+  as they are into the game, reads a real vehicle as they need it, and has a helper of the game drive it along a given
+  course. No user interface, no harvest and no field yet.
+  The user does not test in the game, so the build finds the errors: it runs the mod with the scripts the game ships
+  for modders (tests/test_game_code.lua, tools/build-lotse.ps1), with the files of real vehicles.
+
+  Scenario: Every module of the lab runs in the game's Lua  [TestGameLoader.testEveryModuleLoads, TestGameLoader.testNothingInTheSourcesTheGameDoesNotKnow, TestGameLua]
+    Given the game's Lua has no require, no files, no clock and nothing of LuaJIT
+    Then every module the mod runs loads there, and none uses what the game does not have
+
+  Scenario: The lab and the mod use the same files  [TestGameLoader.testTheSourceIsTakenAsItIs, TestGameLoader.testALineInAnErrorIsTheLineInTheLab, TestGameLoader.testWhatTheLabOnlyNeedsStaysThere]
+    When the mod is built
+    Then each module is the lab's file, unchanged, with one line of the build before and after it
+    And a line number in the game's log is the line in the lab's file
+
+  # (the game's program has no coroutines at all, found 2026-12-14: what the lab shares among many frames comes in one)
+  Scenario: Nobody in the game can pause work and go on with it later  [TestGameLoader.testAJobRunsToItsEndAtOnce, TestGameLoader.testAnErrorInAJobComesBackAsResumeGivesIt, TestGameLoader.testTheRealOneIsTakenWhenTheGameHasIt]
+    Given a planner that works a little each frame in the lab
+    When it runs in the game
+    Then it gives the same result, but all in the frame in which it starts
+
+  Scenario: A planner finds the same way in the game's Lua  [TestGameLoader.testAPlannerFindsTheSameWay]
+    Given a rig and an obstacle on its way
+    Then the way found in the game's Lua is the one found in the lab
+
+  Scenario: A tractor with its trailer, described from the game  [TestGameVehicle.testATractorWithATrailer, TestGameVehicle.testATractorAlone, TestGameVehicle.testAFrontWeightMakesItLonger, TestGameVehicle.testACasteringAxleDoesNotHoldTheTrailer]
+    Given a tractor of the game pulling a trailer
+    Then its wheelbase, turning radius, hitch, joint and size are read from it, and the trailer's axles, those that
+      steer with their angle, and where it is filled
+
+  Scenario: The user's own vehicles, read from their files  [TestGameRealVehicles.testTheUsersTractorAndWagon, TestGameRealVehicles.testOtherTractorsOfTheUser]
+    Given the files of the Fendt 1050, the Fendt 930 and the Claas Cargos 750
+    When the game's own code works out their steering and the mod reads them
+    Then the numbers are the ones read from the files by hand for the lab
+
+  Scenario: A chopper with its header  [TestGameVehicle.testAChopper]
+    Then its header is what it cuts wide, and as far ahead of the front axle as in the game
+
+  Scenario: A chopper steers with its rear wheels  [TestGameRealVehicles.testChoppers, TestGameDrives.testAChopperWithRearWheelSteering]
+    Given a Claas Jaguar 990 on tracks and a Fendt Katana from the game's files
+    Then the point that follows the course is the axle that does not steer
+    And the Jaguar drives a course forwards and backwards as exactly as a chopper in the lab
+
+  Scenario: The wheels turn it as much as asked for  [TestGameRealVehicles.testTheWheelsTurnItAsAskedFor]
+    Given the game turns the inner and the outer wheel each at its own speed
+    When the driver asks for a curvature
+    Then the steering wheel is turned as far as all steered wheels together need for it
+
+  Scenario: Where it is, every frame  [TestGameVehicle.testWhereItIs, TestGameVehicle.testAnotherTrailerIsNoticed]
+    Then place, heading and speed of the vehicle and of its trailer are read every frame, without making garbage
+
+  Scenario: A vehicle it cannot drive is left alone, and it says why  [TestGameVehicle.testWhatItCannotDrive, TestGameVehicle.testAPartThatSwingsWithoutWheelsIsNoDrawbar]
+    Given a vehicle that bends in the middle, or with its seat turned round, or with two trailers, or with a trailer
+      on a turntable, or a harvester with a trailer
+    Then no drive is started
+
+  Scenario: Steering wheel and pedals  [TestGameControls]
+    Then the wheels turn no faster than a helper of the game turns them, and no further than they go
+    And speed, reverse and standing still are given to the game as its own helper gives them
+
+  Scenario: The mod loads without an error  [TestGameMod]
+    When the game loads the mod as its description says
+    Then nothing is missing, the log has no warning, and all of the game that the mod names exists
+
+  Scenario: A helper drives a course  [TestGameDrives.testTheUsersRigAlongACourse, TestGameDrives.testTheDevelopersCommands]
+    Given the Fendt 1050 with the Cargos 750 and a course with a bend to each side and a way backwards
+    When a helper is sent along it
+    Then the game starts the engine and pays him
+    And the tractor keeps to the course as exactly as in the lab, backwards the trailer does
+    And at the end it stands, and the helper is gone
+
+  Scenario: The player sends the helper away  [TestGameDrives.testDismissed]
+    Then the vehicle brakes and stands
+
+  Scenario: It does not get on  [TestGameDrives.testBlocked, TestGameDrives.testAToolThatDoesNotFold, TestGameDrives.testTheTrailerIsUnhitchedOnTheWay]
+    Given it is held up for 10 s, or a tool does not get ready, or its trailer is taken away
+    Then the helper gives up, with the game's message
+
+  Scenario: What it does not start, and why  [TestGameDrives.testWhatItDoesNotStart, TestGameMod.testTheGamesMenuDoesNotOfferItWithoutACourse]
+    Given a course that begins somewhere else or is empty, no helper left, or a player who does not host the game
+    Then no drive is started, and it says why

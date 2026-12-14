@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8" standalone="no" ?>
+<modDesc descVersion="105">
+    <author>fs25-ai-perf</author>
+    <version>0.1.0.0</version>
+    <title>
+        <en>Lotse (development version)</en>
+        <de>Lotse (Entwicklungsversion)</de>
+    </title>
+    <description>
+        <en><![CDATA[Drives forage harvesters and their unloaders. So far only the link to the game: a helper drives one vehicle along a given course. No user interface yet.]]></en>
+        <de><![CDATA[Fährt Feldhäcksler und ihre Abfahrer. Bisher nur die Verbindung zum Spiel: Ein Helfer fährt ein Fahrzeug einen vorgegebenen Kurs ab. Noch keine Bedienoberfläche.]]></de>
+    </description>
+    <iconFilename>icon_Lotse.dds</iconFilename>
+    <multiplayer supported="false" />
+    <extraSourceFiles>
+        <sourceFile filename="scripts/Loader.lua" />
+        <sourceFile filename="modules/list.lua" />
+        <sourceFile filename="scripts/VehicleReader.lua" />
+        <sourceFile filename="scripts/Controls.lua" />
+        <sourceFile filename="scripts/CourseTask.lua" />
+        <sourceFile filename="scripts/CourseJob.lua" />
+        <sourceFile filename="scripts/Main.lua" />
+    </extraSourceFiles>
+    <l10n>
+        <text name="lotse_jobTitle">
+            <en>Drive a course</en>
+            <de>Kurs fahren</de>
+        </text>
+    </l10n>
+</modDesc>
