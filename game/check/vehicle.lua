@@ -105,6 +105,9 @@ local CLASSES = { spec_wheels = "Wheels", spec_attacherJoints = "AttacherJoints"
                   spec_aiJobVehicle = "AIJobVehicle", spec_aiDrivable = "AIDrivable", spec_drivable = "Drivable",
                   spec_motorized = "Motorized", spec_fillUnit = "FillUnit", spec_aiImplement = "AIImplement" }
 
+--- what other mods add to the game's vehicles and this one looks for: not there without them
+Vehicle.OF_OTHER_MODS = { ad = "AutoDrive" }
+
 local function strictly(game, vehicle, specs)
     local G = game.G
     return setmetatable(vehicle, { __index = function(_, k)
@@ -112,7 +115,7 @@ local function strictly(game, vehicle, specs)
             local class = G[CLASSES[spec]]
             if type(class[k]) == "function" then return class[k] end
         end
-        if game.vehicleHas(k) then return nil end
+        if game.vehicleHas(k) or Vehicle.OF_OTHER_MODS[k] then return nil end
         if type(k) == "string" and k:match("^spec_") and G[k:sub(6, 6):upper() .. k:sub(7)] ~= nil then return nil end
         error("no script of the game's vehicles has '" .. tostring(k) .. "'", 2)
     end })

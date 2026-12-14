@@ -184,7 +184,7 @@ function TestGameMod:testItOnlyUsesWhatTheGameHas()
         local code = Luau.bare(source)
         for _, object in ipairs({ "vehicle", "object", "trailerObject" }) do
             for field in code:gmatch("%f[%w_]" .. object .. "[%.:]([%a_][%w_]*)") do
-                lu.assertTrue(game.vehicleHas(field), name .. ": the game's vehicles have no " .. field)
+                lu.assertTrue(game.vehicleHas(field) or Vehicle.OF_OTHER_MODS[field] ~= nil, name .. ": the game's vehicles have no " .. field)
             end
         end
     end
