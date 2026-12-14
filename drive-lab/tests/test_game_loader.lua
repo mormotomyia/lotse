@@ -19,12 +19,17 @@ local function loader()
     return env
 end
 
+--- the modules as the build makes them (worked out once)
+local made
+local function converted()
+    made = made or Build.converted(Build.modules(LAB .. "/lua"))
+    return made
+end
+
 --- the mod's modules as the game would have them; -> its environment
 local function bundle()
     local env = loader()
-    for _, m in ipairs(Build.modules(LAB .. "/lua")) do
-        Luau.run(Build.wrap(m.name, m.source), m.name, env)
-    end
+    for _, m in ipairs(converted()) do Luau.run(Build.wrap(m.name, m.source), m.name, env) end
     return env
 end
 
@@ -44,7 +49,7 @@ end
 
 function TestGameLoader:testNothingInTheSourcesTheGameDoesNotKnow()
     local allowed = { io = { ["network.ADNetwork"] = true } }      -- (reads and writes AutoDrive's file: the lab only)
-    for _, m in ipairs(Build.modules(LAB .. "/lua")) do
+    for _, m in ipairs(converted()) do
         lu.assertEquals(Luau.problems(m.source, m.name), {})
         for global, line in pairs(Luau.globals(Build.wrap(m.name, m.source), m.name)) do
             local known = Luau.BASE[global] or Luau.LIBRARY[global] or global == "Lotse"
@@ -56,13 +61,17 @@ end
 
 -- Scenario: The lab and the mod use the same files
 function TestGameLoader:testTheSourceIsTakenAsItIs()
-    for _, m in ipairs(Build.modules(LAB .. "/lua")) do
-        local wrapped = Build.wrap(m.name, m.source)
-        lu.assertNotNil(wrapped:find(m.source, 1, true), m.name)
-        -- what the game's log says is the line of the lab's file
-        local first = m.source:match("^[^\n]*")
-        lu.assertStrContains(wrapped:match("^[^\n]*"), first)
+    local same, now = 0, converted()
+    for n, m in ipairs(Build.modules(LAB .. "/lua")) do
+        lu.assertEquals(now[n].name, m.name)
+        lu.assertNotNil(Build.wrap(m.name, m.source):find(m.source, 1, true), m.name)
+        -- only functions that wait are written anew, and what the game's log says is the line of the lab's file
+        local _, before = m.source:gsub("\n", "")
+        local _, after = now[n].source:gsub("\n", "")
+        lu.assertEquals(after, before, m.name)
+        if now[n].source == m.source then same = same + 1 else lu.assertStrContains(now[n].source, "S_.is(") end
     end
+    lu.assertTrue(same >= 14, same)
 end
 
 function TestGameLoader:testALineInAnErrorIsTheLineInTheLab()
@@ -102,20 +111,11 @@ function TestGameLoader:testAModuleThatIsMissingSaysSo()
     lu.assertStrContains(err, "module 'no.Such' not found")
 end
 
--- Scenario: Nobody in the game can pause work and go on with it later
-function TestGameLoader:testAJobRunsToItsEndAtOnce()
+function TestGameLoader:testAJobThatNeverWaitsRunsToItsEnd()
     local co = loader().Lotse.coroutine
-    local steps = 0
-    local job = co.create(function(a)
-        for _ = 1, 3 do
-            co.yield("not yet")
-            steps = steps + a
-        end
-        return "done", 7
-    end)
+    local job = co.create(function(a) return "done", a end)
     lu.assertEquals(co.status(job), "suspended")
-    lu.assertEquals({ co.resume(job, 2) }, { true, "done", 7 })
-    lu.assertEquals(steps, 6)
+    lu.assertEquals({ co.resume(job, 2) }, { true, "done", 2 })
     lu.assertEquals(co.status(job), "dead")
     lu.assertFalse((co.resume(job)))
 end
@@ -125,13 +125,6 @@ function TestGameLoader:testAnErrorInAJobComesBackAsResumeGivesIt()
     local job = co.create(function() error("lost", 0) end)
     lu.assertEquals({ co.resume(job) }, { false, "lost" })
     lu.assertEquals(co.status(job), "dead")
-end
-
-function TestGameLoader:testTheRealOneIsTakenWhenTheGameHasIt()
-    local env = Luau.environment()
-    env.coroutine = coroutine
-    Luau.run(Build.read(GAME .. "/FS25_Lotse/scripts/Loader.lua"), "Loader.lua", env)
-    lu.assertEquals(env.Lotse.coroutine, coroutine)
 end
 
 -- Scenario: A planner finds the same way in the game's Lua
@@ -147,7 +140,7 @@ function TestGameLoader:testAPlannerFindsTheSameWay()
         local job = Planner.start(task)
         local steps = 0
         while not job:step(50) do steps = steps + 1 end
-        lu.assertEquals(steps, 0)           -- (all at once: see Loader.lua)
+        lu.assertTrue(steps > 5, steps)     -- (a little at a time, without coroutines)
         local there = job.result
         lu.assertEquals(there.sections, here.sections)
     end)

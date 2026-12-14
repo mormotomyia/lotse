@@ -11,14 +11,29 @@ Feature: The link to the game: the lab's decisions drive a real vehicle
 
   Scenario: The lab and the mod use the same files  [TestGameLoader.testTheSourceIsTakenAsItIs, TestGameLoader.testALineInAnErrorIsTheLineInTheLab, TestGameLoader.testWhatTheLabOnlyNeedsStaysThere]
     When the mod is built
-    Then each module is the lab's file, unchanged, with one line of the build before and after it
+    Then each module is the lab's file with one line of the build before and after it, and only the functions that
+      wait for the next frame are written anew
     And a line number in the game's log is the line in the lab's file
 
-  # (the game's program has no coroutines at all, found 2026-12-14: what the lab shares among many frames comes in one)
-  Scenario: Nobody in the game can pause work and go on with it later  [TestGameLoader.testAJobRunsToItsEndAtOnce, TestGameLoader.testAnErrorInAJobComesBackAsResumeGivesIt, TestGameLoader.testTheRealOneIsTakenWhenTheGameHasIt]
-    Given a planner that works a little each frame in the lab
-    When it runs in the game
-    Then it gives the same result, but all in the frame in which it starts
+  # (the game's program has no coroutines at all, found 2026-12-14)
+  Scenario: What waits goes on where it was, without coroutines  [TestGameConvert.testLocalsLoopsAndBranches, TestGameConvert.testCallsWithinExpressions, TestGameConvert.testClosuresShareTheirVariables, TestGameConvert.testTheSameNameTwice, TestGameConvert.testAParameterAnArgumentAndWhatComesBack, TestGameConvert.testAnIteratorGoesOn, TestGameConvert.testACoroutineWithinOne, TestGameConvert.testAnyProgram, TestGameLoader.testAJobThatNeverWaitsRunsToItsEnd, TestGameLoader.testAnErrorInAJobComesBackAsResumeGivesIt]
+    Given work that the lab shares among many frames with coroutines
+    When the build has converted what may be under way while it waits
+    Then it waits at the same places, and what it hands out, gets and returns is the same
+    And what does not wait stays letter by letter as it is  # TestGameConvert.testWhatDoesNotWaitStaysLetterByLetter
+
+  Scenario: In Luau itself  [TestGameLuau]
+    Given the official Luau, the Lua the game runs
+    Then every module of the mod loads there, a plan is the same as in the lab, and so is what any program hands out
+
+  Scenario: An error names the line of the lab's file  [TestGameConvert.testAnErrorKeepsItsLine, TestGameLoader.testALineInAnErrorIsTheLineInTheLab]
+    When converted code goes wrong
+    Then the message names the file and the line in the lab
+
+  Scenario: What the converter cannot do stops the build  [TestGameConvert.testWhatItCannotDoIsAnError, TestGameConvert.testWaitingThroughSomethingUnconvertedIsNoticed]
+    Given something in a function that waits that the converter does not know
+    Then there is no mod, and the message names file and line
+    And work that waits through a function nobody converted is an error when it does, it never goes on wrongly
 
   Scenario: A planner finds the same way in the game's Lua  [TestGameLoader.testAPlannerFindsTheSameWay]
     Given a rig and an obstacle on its way
