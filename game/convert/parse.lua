@@ -4,7 +4,8 @@ Parse - the syntax tree of a Lua 5.1 source, for the converter (convert.lua).
   Parse.source(text, name) -> chunk (a function node), or an error "name:line: ..."
 Every node has kind, i and j: its first and last token. chunk.tokens = { { text, kind, line } ... }; a name that is a
 variable has token.var: { name, fn (the function it belongs to), i (the token that declares it), captured (a function
-inside uses it), assigned (how often after its declaration), param, loop }. A global: token.global.
+inside uses it), assigned (how often after its declaration), param, loop, data (it is indexed or counted with) };
+chunk.data = { { node, the function it is in } ... }: the x.name of which the same is true. A global: token.global.
 
 Statements: Local{vars, values} LocalFunction{var, fn} Function{target, method, fn} Assign{targets, values} Call{call}
   Do{block} While{cond, block} Repeat{block, cond} If{clauses = {{cond, block}...}, other (block)}
@@ -95,6 +96,7 @@ function Parse.source(text, name)
     local at = 1
     local fn, scope                 -- the function and the block we are in
     local block, expr               -- (defined below)
+    local data = {}
 
     local function fail(what, i)
         error(string.format("%s:%d: %s", name, tokens[i or at].line, what), 0)
@@ -208,6 +210,12 @@ function Parse.source(text, name)
         return node
     end
 
+    --- what is indexed or counted with is no function
+    local function isData(node)
+        if node.var then node.var.data = true end
+        if node.field then data[#data + 1] = { node, fn } end
+    end
+
     local function args()
         if tokens[at].kind == "string" then
             at = at + 1
@@ -255,6 +263,7 @@ function Parse.source(text, name)
             else
                 return node
             end
+            if after.kind ~= "Call" then isData(node) end
             after.i, after.j = i, at - 1
             node = after
         end
@@ -294,6 +303,10 @@ function Parse.source(text, name)
             if not binds or binds[1] <= limit then return left end
             at = at + 1
             local right = expr(binds[2])
+            if op ~= "and" and op ~= "or" and op ~= "==" and op ~= "~=" then
+                isData(left)
+                isData(right)
+            end
             left = { kind = "Binary", op = op, left = left, right = right, i = i, j = at - 1, parts = { left, right } }
         end
     end
@@ -422,6 +435,7 @@ function Parse.source(text, name)
     chunk.block = block()
     if tokens[at].kind ~= "end" then fail("'" .. tokens[at].text .. "' does not belong here") end
     chunk.j = at - 1
+    chunk.data = data
     return chunk
 end
 
