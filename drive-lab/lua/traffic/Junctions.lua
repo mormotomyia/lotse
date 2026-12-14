@@ -164,11 +164,21 @@ end
 
 Junctions.routeS = routeS
 
+--- a passage among those of a route
+local function wideKey(P)
+    local e = P.area.approaches[P.approach].edge
+    return (e[1] * KEY + e[2]) * (P.startsInside and -1 or 1)
+end
+
+Junctions.wideKey = wideKey
+
 --- is the vehicle wide in this passage: its course (its run from the entry to the exit) more than wideOff m off the
 --- area's path (AutoDrive's line: a corner cut), or turning tighter than its trailer allows (Driver.kJoint, on the road
 --- network: it will swing out), or a chopper turning (its tail swings out). Then the conflict boxes on AutoDrive's
 --- lines do not hold for it (proposed lesson 4).
-local function wideIn(T, r, P)
+--- Known beforehand for a way that is always the same (r.preparedWide: Traffic:prepareRoad); tick(n): n distances worked out
+local function wideIn(T, r, P, tick)
+    if r.preparedWide then return r.preparedWide[wideKey(P)] or false end
     -- a chopper (rear wheels steering) turning swings its tail out, the other way round to a trailer: wide
     if r.vehicle.kind == "chopper" and P.path.turn ~= "straight" then return true end
     local run, poly = r.run, P.path.poly
@@ -181,6 +191,7 @@ local function wideIn(T, r, P)
     for k = k0, n, 2 do
         if ss[k] > P.exitS then break end
         last = k
+        if tick then tick(#poly) end
         local x, z = xs[k], zs[k]
         local best = huge
         for i = 2, #poly do
@@ -234,7 +245,7 @@ local function runCurvature(run, s0, s1)
 end
 
 --- the vehicle's passages through the junction areas on its route (once, when it is placed)
-function Junctions.setup(T, r)
+function Junctions.setup(T, r, tick)
     local net = T.network
     if net == nil or r.route == nil or r.passages ~= nil then return end
     local g, areas = net.g, net.areas
@@ -287,7 +298,7 @@ function Junctions.setup(T, r)
             local stopS = max(s[1], r.s + r.front)
             local P = { area = area, approach = path.approach, path = path, entryS = s[1] - offset, exitS = s[j],
                         safeS = s[j], stopS = stopS, vehicle = r.id, state = "approach", startsInside = true }
-            P.wide = T.jparams.wide ~= false and wideIn(T, r, P) or false
+            P.wide = T.jparams.wide ~= false and wideIn(T, r, P, tick) or false
             table.insert(r.passages, P)
             addPresent(area, P)
             i = j + 1
@@ -332,7 +343,7 @@ function Junctions.setup(T, r)
                 end
                 -- (in a ring: the ring goes first, it never yields, not to a long waiter either)
                 if ringEdges[nodes[i - 1] * KEY + nodes[i]] then P.ring = true end
-                P.wide = T.jparams.wide ~= false and wideIn(T, r, P) or false
+                P.wide = T.jparams.wide ~= false and wideIn(T, r, P, tick) or false
                 table.insert(r.passages, P)
                 addPresent(area, P)
             end

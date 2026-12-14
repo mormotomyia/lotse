@@ -10,7 +10,8 @@ Which point follows the course:
                            of its front axle)
   backwards with a trailer the trailer's axle (as a driver does it: he puts the trailer where it shall go)
   backwards without        the reference point
-At the end of a section it stops; then it drives the next one (a cusp: the direction changes).
+At the end of a section it stops; then it drives the next one (a cusp: the direction changes). One with goesOn = true, and
+the next one the same way round: it drives on without a stop (a way that grew while it was on it: team.Trips).
 
 Steering, in the direction of travel, per metre driven (so it behaves the same at any speed):
   curvature = curvature of the course a little ahead (steering lag) - gainLateral * lateral error
@@ -130,7 +131,13 @@ end
 --- its course has changed ahead of it (longer, or another way on): it drives on where it is. What it has driven and
 --- the section it is on up to there are the same (team.RowTeam: ways that grow row by row).
 function Driver:extend(course)
+    -- (the profiles of the sections that stay are kept)
+    local old = self.profiles
     self.course, self.profiles = course, nil
+    if old then
+        self.profiles = {}
+        for i = self.index, #course.sections do self.profiles[course.sections[i] ] = old[course.sections[i] ] end
+    end
     if self.index <= #course.sections then
         self.arrived = false
         -- (cut off where it stands: not beyond its end)
@@ -192,6 +199,12 @@ function Driver:profileOf(sec, vMax, tick)
     return prof
 end
 
+--- the section it goes on to from this one without a stop, or nil
+function Driver:goesOnTo(sec)
+    local nxt = sec.goesOn and self.course.sections[self.index + 1]
+    return nxt and nxt.reverse == sec.reverse and nxt or nil
+end
+
 --- the speed it may drive at s on the section: curves ahead braked for in time (the profile), the end of the section
 function Driver:speedAt(sec, s, vMax, hint)
     local pts = sec.points
@@ -213,6 +226,10 @@ function Driver:speedAt(sec, s, vMax, hint)
     local v = vMax
     if lo then
         v = math.min(v, math.sqrt(prof[lo] + 2 * self.deceleration * (pts[lo].s - s)))
+    end
+    local nxt = self:goesOnTo(sec)
+    if nxt then
+        return math.max(self.creepSpeed, math.min(v, math.sqrt(self:profileOf(nxt, vMax)[1] + 2 * self.deceleration * (sec.length - s))))
     end
     local remaining = math.max(0, sec.length - s - self.endTolerance)
     v = math.min(v, math.sqrt(2 * self.deceleration * remaining))
@@ -242,6 +259,10 @@ function Driver:update(dt, state)
     self.s = q.s                -- (where it is on its section, for whoever coordinates it: team.RowTeam)
     local speedNow = math.abs(pose.speed or 0)
 
+    if q.s >= sec.length - self.endTolerance and self:goesOnTo(sec) then
+        self.index, self.hint, self.arrived, self.projected = self.index + 1, 1, false, false
+        return self:update(dt, state)
+    end
     -- at the end of the section: stand, then the next one
     if q.s >= sec.length - self.endTolerance or self.arrived then
         self.arrived = true

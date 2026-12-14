@@ -110,9 +110,11 @@ local function courseOf(sections)
     for i, sec in ipairs(sections) do
         local known = courses[sec]
         if not known or known.points ~= #sec.points then
-            known = { points = #sec.points, section = Course.new({ sec }, SLICED).sections[1] }
+            -- (sec.course: worked out already, a way by road: team.Trips)
+            known = { points = #sec.points, section = sec.course or Course.new({ sec }, SLICED).sections[1] }
             courses[sec] = known
         end
+        known.section.goesOn = sec.goesOn or sec.course ~= nil
         course.sections[i], course.length = known.section, course.length + known.section.length
     end
     return course
@@ -188,7 +190,8 @@ end
 function RowTeam:waitsInYard(k)
     assert(self.field.gate, "more than two unloaders wait in the yard: the field needs a gate")
     self.rows:inTheYard(k, k)
-    self.state[k] = "yard"
+    -- (a field by a road: before the gate, as one that has come back)
+    self.state[k] = self.field.gate.road and "road" or "yard"
     self:newWay(k)
 end
 
@@ -198,7 +201,7 @@ function RowTeam:owns(k) return self.pool.owner[k] == self end
 function RowTeam:needsOne()
     if self.over or self.second or self.called or not self:isNeeded(self.row, self.cut) then return false end
     for k, owner in pairs(self.pool.owner) do
-        if owner == self and (self.pool.called[k] or self.state[k] == "coming") then return false end
+        if owner == self and (self.pool.called[k] or self.state[k] == "coming" or self.state[k] == "road") then return false end
     end
     return true
 end
@@ -213,8 +216,8 @@ function RowTeam:takesOver(k)
     self.called = { k = k, row = self.row, along = 0, stale = true, taken = true }
 end
 
---- the vehicles and their drivers (by unloader; each on its way's course); onWay(k, course, prepared): an unloader's way
---- has grown; prepareWay(k, course, section (it is on), yield, every), optional: what that takes done beforehand -> prepared
+--- the vehicles and their drivers (by unloader; each on its way's course); onWay(k, course, prepared, road): an unloader's way
+--- has grown (road: by road, team.Trips); prepareWay(k, course, section (it is on), yield, every), optional: what that takes done beforehand -> prepared
 function RowTeam:start(chopper, rigs, chopperDriver, rigDrivers, onWay, prepareWay)
     self.chopper, self.rigs, self.chopperDriver, self.rigDrivers, self.onWay = chopper, rigs, chopperDriver, rigDrivers, onWay
     self.prepareWay = prepareWay
@@ -222,13 +225,13 @@ function RowTeam:start(chopper, rigs, chopperDriver, rigDrivers, onWay, prepareW
     for i in pairs(self.planned) do self:besides(i) end
 end
 
---- unloader k's way has changed ahead of it: its course anew (what it has driven is the same). ready: { way, prepared }
+--- unloader k's way has changed ahead of it: its course anew (what it has driven is the same). ready: { way, prepared, road }
 function RowTeam:newWay(k, ready)
     self.ways[k] = ready and ready.way or wayOf(self.rows.units[k].list, self.how[k])
     self.zeroS[k] = {}
     if self.rigDrivers then
         self.rigDrivers[k]:extend(self.ways[k].course)
-        if self.onWay then self.onWay(k, self.ways[k].course, ready and ready.prepared) end
+        if self.onWay then self.onWay(k, self.ways[k].course, ready and ready.prepared, ready and ready.road) end
     end
 end
 
@@ -777,7 +780,7 @@ end
 function RowTeam:isDone(k) return k == self.second and self.secondThere or false end
 
 --- what unloader k is about: "pipe" (at the pipe), "behind" (behind the one at the pipe), "leaving" (off the field),
---- "yard", "coming" (back), "waiting" (beside the lane, for the crew to come by)
+--- "yard", "road" (back by road, or at the gate: team.Trips), "coming" (back), "waiting" (beside the lane, for the crew to come by)
 function RowTeam:doing(k)
     local state = self.state[k]
     if (state == "coming" or k == self.second) and self.rows.units[k].spot and math.abs(self.rigs[k].speed) < 0.05 then return "waiting" end
@@ -824,7 +827,12 @@ function RowTeam:onTheirWays(i, cut, but, later)
         local change, owner = r.change, self.pool.owner[k]
         -- (one whose place has become none looks for another way itself)
         local looks = owner and owner.called and owner.called.k == k and owner.called.stale
-        if k ~= but and u.trace and not looks and (self.state[k] == "leaving" or self.state[k] == "coming") then
+        local trips = self.pool.trips
+        local byRoad = trips and trips:place(k)
+        if byRoad then
+            -- (out: it is gone; back: it comes to the field in so long)
+            if k ~= but and not looks and self.state[k] == "coming" then at = -trips:secondsToField(k) end
+        elseif k ~= but and u.trace and not looks and (self.state[k] == "leaving" or self.state[k] == "coming") then
             -- where on it: the nearest place ahead
             local best, n = math.huge, u.traceAt
             for m = u.traceAt, #u.trace do
@@ -839,7 +847,9 @@ function RowTeam:onTheirWays(i, cut, but, later)
         elseif k ~= but and u.trace and change and change.from == k and self.planned[i] then
             at = -math.max(0, (change.at or r.length) - cut) / self.chopperWay.speed
         end
-        if at then out[#out + 1] = { trace = u.trace, at = at + (later or 0) } end
+        if at then
+            out[#out + 1] = { trace = u.trace, at = at + (later or 0), drivesOn = trips and self.state[k] ~= "coming" or nil }
+        end
     end
     return out
 end
@@ -1140,7 +1150,11 @@ function RowTeam:update(fills, dt)
     local D, c, speeds = RowTeam.DEFAULTS, self.chopper, self.rigSpeeds
     local rows = self.rows.rows
     -- (several crews: team.Crews sees to it)
-    if not self.ends then self.pool.thinking:run(dt) end
+    local trips = self.pool.trips
+    if not self.ends then
+        self.pool.thinking:run(dt)
+        if trips then trips:update(dt, fills) end
+    end
     self.fills, self.time = fills, self.time + dt
     local r = rows[self.row]
     local along = Pattern.along(r.pass, c.x, c.z)
@@ -1199,9 +1213,10 @@ function RowTeam:update(fills, dt)
                 self:looksForHome(k, function(rows) return rows:goesHome(k) end)
             end
         end
-        if self.state[k] == "leaving" and finished then self.state[k], self.free[k], self.followers[k] = "yard", nil, nil end
-        if self.state[k] == "yard" and finished and fills[k] <= 0.001 and math.abs(rig.speed) < 0.01
-                and not self.over and not self.second and not self.called and not self.turning and intoRow
+        if self.state[k] == "leaving" and finished and not (trips and trips:isOff(k)) then self.state[k], self.free[k], self.followers[k] = "yard", nil, nil end
+        local isBack = self.state[k] == "yard" and finished and fills[k] <= 0.001 and math.abs(rig.speed) < 0.01
+        if trips then isBack = trips:isBack(k) end
+        if isBack and not self.over and not self.second and not self.called and not self.turning and intoRow
                 and self.time >= (self.tryAgain or 0) and self:isNeeded(i, cut) then
             local L = self.looks[k]
             if L and L.job.done then
@@ -1224,7 +1239,7 @@ function RowTeam:update(fills, dt)
     end
     local rig, rigDriver, second = self.rigs[lead], self.rigDrivers[lead], self.rigs[next2]
     local chopperSpeed = math.huge
-    for k in ipairs(self.rigs) do if self:owns(k) then speeds[k] = D.followSpeed end end
+    for k in ipairs(self.rigs) do if self:owns(k) then speeds[k] = trips and trips:speedOf(k) or D.followSpeed end end
     for k, turn in pairs(self.free) do
         local o = self.order[turn]
         for p, w in ipairs(o and o.who or {}) do

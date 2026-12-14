@@ -1372,6 +1372,7 @@ function harvesting(r, h = r.vehicles.find(v => v.vehicle === 'chopper')) {
 }
 //--- the yard at the end of the road from the gate (where they unload)
 function yardOf(g) {
+  if (g.road) return { x0: g.x - 60, x1: g.x + 60, z0: g.z - 60, z1: g.z + 60 };      // (a field by a road: the gate, the road beyond it)
   const c = Math.round(Math.cos(g.yaw)), n = Math.round(Math.sin(g.yaw)), y0 = 62, y1 = 108, yw = 28;
   return { x0: Math.min(g.x + n * y0, g.x + n * y1) - yw * Math.abs(c), x1: Math.max(g.x + n * y0, g.x + n * y1) + yw * Math.abs(c),
            z0: Math.min(g.z + c * y0, g.z + c * y1) - yw * Math.abs(n), z1: Math.max(g.z + c * y0, g.z + c * y1) + yw * Math.abs(n),
@@ -1386,6 +1387,20 @@ function bedLines(b, n) {
   }
   return out;
 }
+//--- a field by a road: the lanes of the network as the run gives them (all of it as seen from the field), the silo
+function drawRoads(r) {
+  const k = cam.scale * devicePixelRatio;
+  ctx.lineCap = 'round';
+  for (const [w, color] of [[3.4, '#c9c4b8'], [0.25, '#8d887c']]) {
+    ctx.lineWidth = Math.max(w * k, w > 1 ? 2 : 1); ctx.strokeStyle = color;
+    ctx.beginPath();
+    (r.network || []).forEach(l => { ctx.moveTo(X(l[0]), Y(l[1])); ctx.lineTo(X(l[2]), Y(l[3])); });
+    ctx.stroke();
+  }
+  ctx.lineCap = 'butt';
+  const s = r.field.silo;
+  if (s) nameTag('Silo: ' + s.name, X(s.x) + 60 * devicePixelRatio, Y(s.z), '#6f6c64');
+}
 function drawField(r) {
   const f = r.field;
   if (!f) return;
@@ -1396,7 +1411,8 @@ function drawField(r) {
   const b = f.block, hl = f.headland, s = f.strip, far = f.open ? b.x0 - 20 : b.x0 - hl, more = f.open ? 0 : s;
   rect(far - more, b.x1 + hl + s, b.z0 - hl - s, b.z1 + hl + s, '#cfe0b4');        // the strip of grass
   rect(far, b.x1 + hl, b.z0 - hl, b.z1 + hl, '#e9dcbf');                            // harvested ground
-  if (f.gate) {                                                                    // the gate and the road from it
+  if (f.road) drawRoads(r);
+  else if (f.gate) {                                                               // the gate and the road from it
     const g = f.gate, c = Math.round(Math.cos(g.yaw)), n = Math.round(Math.sin(g.yaw)), w = (g.width || 20) / 2, l = 70;
     rect(Math.min(g.x - w * Math.abs(c), g.x + n * l), Math.max(g.x + w * Math.abs(c), g.x + n * l),
          Math.min(g.z - w * Math.abs(n), g.z + c * l), Math.max(g.z + w * Math.abs(n), g.z + c * l), '#c9c4b8');
@@ -1427,7 +1443,7 @@ function tooClose(r, rv, t) {
   return ((r.metrics || {}).breaches || []).find(b => (b.vehicle === rv.name || r.vehicles[b.vehicle - 1] === rv) && Math.abs(b.t - t) < 2);
 }
 //--- several choppers, under the player: a line each with what it has harvested, its unloaders by what they do
-const CREW_JOBS = [['pipe', 'am Rohr', 10], ['behind', 'dahinter', 9], ['leaving', 'voll, zum Hof', 14], ['yard', 'auf dem Hof', 23], ['coming', 'leer, kommt', 16]];
+const CREW_JOBS = [['pipe', 'am Rohr', 10], ['behind', 'dahinter', 9], ['leaving', 'voll, fährt ab', 14], ['yard', 'beim Abladen', 23], ['coming', 'leer, kommt', 16]];
 function crewTable(r, colors) {
   const sw = rv => `<span class="sw" style="background:${esc(colors[r.vehicles.indexOf(rv)])}"></span>`;
   let h = '<table class="crews"><tr><th style="width:14%">Häcksler</th><th style="width:14%">geerntet</th>' +
@@ -1439,9 +1455,9 @@ function crewTable(r, colors) {
     const cells = {};
     crew.rigs.forEach(rv => {
       const q = at(rv), p = q.pipe || {}, full = `${de((p.fill || 0) * 100, 0)} %`, stands = Math.abs(q.speed) < 0.05;
-      const job = p.job === 'waiting' ? 'coming' : CREW_JOBS.some(j => j[0] === p.job) ? p.job : 'behind';
+      const job = p.job === 'waiting' || p.job === 'road' ? 'coming' : CREW_JOBS.some(j => j[0] === p.job) ? p.job : 'behind';
       const missed = job === 'pipe' && !p.reached && harvesting(r, crew.h);
-      const text = job === 'yard' ? (p.fill > 0 ? full : 'leer') : p.job === 'waiting' ? 'wartet' : job === 'coming' ? (stands ? 'steht' : '')
+      const text = job === 'yard' ? (p.fill > 0 ? full : 'leer') : p.job === 'waiting' || p.job === 'road' && stands ? 'wartet' : job === 'coming' ? (stands ? 'steht' : '')
         : job === 'leaving' && stands ? `${full}, steht` : full;
       (cells[job] = cells[job] || []).push(`<span class="chip">${sw(rv)}<b>${esc(rv.name)}</b> ${missed ? `<span class="bad">${text}, daneben</span>` : text}` +
         (tooClose(r, rv, q.t) ? ' <span class="bad">zu nah</span>' : '') + '</span>');
@@ -1516,8 +1532,9 @@ function drawMultiRun(r) {
   $('fleetNow').innerHTML = '<table>' + vs.map((rv, k) => {
     const s = at(rv), ahead = s.ahead ? vs[s.ahead - 1] : null;
     const away = s.pipe && typeof s.pipe.px !== 'number';       // (two unloaders: it is not this one's turn)
-    const job = s.pipe && { leaving: 'voll, fährt zum Hof', coming: 'leer, fährt zum Häcksler', waiting: 'wartet, bis der Häcksler vorbeikommt',
-      behind: 'fährt hinterher', yard: s.pipe.fill > 0 ? 'lädt auf dem Hof ab' : 'leer, steht auf dem Hof' }[s.pipe.job];
+    const job = s.pipe && { leaving: 'voll, fährt zum Abladen', coming: 'leer, fährt zum Häcksler', waiting: 'wartet, bis der Häcksler vorbeikommt',
+      road: Math.abs(s.speed) < 0.05 ? 'leer, wartet auf seinen Platz' : 'leer, kommt auf der Straße zurück',
+      behind: 'fährt hinterher', yard: s.pipe.fill > 0 ? 'lädt ab' : 'leer, steht, wo er abgeladen hat' }[s.pipe.job];
     const gap = s.ahead && typeof s.gap === 'number'
       ? `<span class="${s.gap >= s.requiredGap ? 'ok' : 'bad'}">${gapText(s)}</span> hinter ${esc(ahead ? ahead.name : s.ahead)}`
       : away ? `<span class="hint">${job || (s.pipe.fill > 0.5 ? (s.section > rv.course.sections.length ? 'voll, vom Feld' : 'voll, fährt vom Feld') : 'fährt hinterher')}</span> · Wagen ${de(s.pipe.fill * 100, 0)} % voll`
@@ -1751,6 +1768,7 @@ $('netHide').onclick = () => { NET.shown = false; showNetworkLegend(false); draw
 //--- a challenge on a road network ("network": "networks/<name>.xml"): show that network under it
 async function showNetworkOf(c) {
   if (!c || !c.network) return;
+  if (c.field && c.field.silo) { NET.shown = false; showNetworkLegend(false); return; }      // (the run brings its roads: drawRoads)
   const m = String(c.network).match(/([A-Za-z0-9_-]+)\.xml$/);
   const id = m && 'lab-' + m[1];
   if (!id || !NET.list || !NET.list.some(n => n.id === id)) return;

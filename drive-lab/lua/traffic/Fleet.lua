@@ -289,6 +289,9 @@ local function planWork(self, m, to)
     return route, built, replans, course, prepared
 end
 
+--- the same, for whoever has a queue of its own (team.Trips): to be called in a coroutine, which yields as planWork does
+function Fleet:wayTo(m, to) return planWork(self, m, to) end
+
 --- starts planning m's next leg (to its tour's next marker); it plans while it waits at the marker
 function Fleet:startPlan(m)
     local to = m.tour[m.next]
