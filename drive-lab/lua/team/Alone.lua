@@ -42,6 +42,7 @@ Alone.DEFAULTS = {
     rowsAhead = 3,                  -- that many rows on it may wait for them
     fullAt = 0.97,                  -- the one at the pipe drives off about then
     lastsPast = 45, leavesBefore = 40,
+    beforeLane = 35,                -- m before it is on its own side of the lane there it may belong to the crew
     roomBehind = 45,                -- m that are cut of the headland's first row behind the crew where it comes onto the lane
     lastPlace = 45,                 -- m before the end of a row: later than that the turn is not worked out again
     comesIn = 14,                   -- m behind its place at the pipe it comes onto the lane, if nobody is there
@@ -285,12 +286,18 @@ local function from(crew, k)
              s = d:isFinished() and course.sections[last].length or d.s or 0 }
 end
 
+--- does one that was to join them in the row before row i follow them round the corner: on the headland's first round, and out of it
+function Alone.follows(crew, i)
+    local pass, before = crew.rows.passes[i], crew.rows.passes[i - 1]
+    return pass.round == 1 or before ~= nil and before.maize ~= nil
+end
+
 --- has the place it is to join them at become none
 local function isStale(crew, i, cut)
     local c = crew.called
     local k = c.k
     -- (on the headland's first round there is one lane: it follows them round, Rows:comesRound)
-    if c.row < i then return crew.rows.rows[i].pass.round ~= 1 end
+    if c.row < i then return not Alone.follows(crew, i) end
     -- (nobody is at the pipe: the chopper stands here, they do not come into the next row before it is there)
     if crew.turning then return false end
     if c.row > i then return not crew.lead end
@@ -318,7 +325,7 @@ function Alone.update(crew, i, cut, intoRow, dt)
                 here = crew:alongRow(k, i)
             end
             if here > place - 6 and crew:onLane(k, r) then crew:joins(k, i, cut); return end
-        elseif crew.beside and not crew.second and here >= r.enters[k] then
+        elseif crew.beside and not crew.second and here >= r.enters[k] - (r.pass.round == 1 and D.beforeLane or 0) then
             local ahead = crew:alongRow(crew.lead, i) - here
             local rest = (r.length - cut) * r.pass.width * crew.litres / crew.models[crew.lead].trailerSpec.load.capacity
             -- (c.noRoom: worked out with it already, there is no way round for the two of them together)
@@ -331,7 +338,7 @@ function Alone.update(crew, i, cut, intoRow, dt)
             end
         end
     end
-    if c.row < i and not c.taken and not crew.turning and intoRow and r.pass.round == 1 and crew.rows.rows[c.row].enters[k] then
+    if c.row < i and not c.taken and not crew.turning and intoRow and Alone.follows(crew, i) and crew.rows.rows[c.row].enters[k] then
         -- (the headland's first round: there is one lane, on after them)
         local here = crew:alongRow(k, c.row)
         if crew.rows:comesRound(k, c.row, i, here, crew.rigDrivers[k]:isFinished()) then c.row, c.along = i, r.enters[k] end
