@@ -30,6 +30,12 @@ Feature: Several vehicles at once: following with a safe gap (stage 2)
     When the place where the two ways meet moves on ahead, as the first one's front has passed
     Then the one waiting stays at its line until all of the first one is past where it first waited for it
 
+  # (2026-12-14, fields 6 and 27 and 900x300-3-near of tools/sweep_several.lua: two full ones from two lanes into one gate)
+  Scenario: In a bend right behind a merge the first one's wagon comes back towards the other one  [TestFollowing.testTwoLanesIntoOneGateOneAfterTheOther]
+    Given two rigs on two lanes 3.6 m apart that turn off into the same gate, one behind the other
+    When the first one's wagon cuts the corner
+    Then the second one has kept behind it since the merge, with the gap of rule A all the time
+
   Scenario: A convoy of three through waves  [TestFollowing.testAConvoyOfThreeThroughWaves]
     Given a rig, a chopper and a rig one behind the other on the wave course
     When all drive

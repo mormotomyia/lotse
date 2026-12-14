@@ -381,6 +381,29 @@ function TestFollowing:testTwoWaysMergeAtAShallowAngleNearlyAtOnce()
     lu.assertTrue(timeAt(r.vehicles[1], 120) < timeAt(r.vehicles[2], 120), "A first")
 end
 
+--- along a lane at `z` towards +x, from x = `from` on, then round a bend (radius r) onto x = 0, towards -z to zEnd: into a gate
+local function intoTheGate(z, from, r, zEnd)
+    local pts = { { x = from, z = z } }
+    for a = 0, 90, 5 do
+        pts[#pts + 1] = { x = r * (math.sin(math.rad(a)) - 1), z = z + r * (math.cos(math.rad(a)) - 1) }
+    end
+    pts[#pts + 1] = { x = 0, z = zEnd }
+    return { { points = pts } }
+end
+
+function TestFollowing:testTwoLanesIntoOneGateOneAfterTheOther()
+    -- (the second one's lane is the outer one: its way comes to the gate beside the first one's wagon)
+    for _, behind in ipairs({ 26, 34, 42 }) do
+        local function rig(name, sections)
+            return { name = name, vehicle = "rig", tractor = "fendt1050", trailer = "cargos750", sections = sections,
+                     speed = 25 / 3.6, lateralAcceleration = 1 }
+        end
+        local r = Lab.runMany({ maxTime = 100, vehicles = { rig("A", intoTheGate(-3.6, -60, 10, -120)),
+                                                            rig("B", intoTheGate(0, -60 - behind, 12, -80)) } })
+        lu.assertTrue(r.passed, behind .. " m: " .. failures(r))
+    end
+end
+
 function TestFollowing:testAQueueAtACrossingDoesNotLock()
     -- Scenario: Two ways merge: the first at the merge point goes first (crossing ways, one of them with a queue;
     -- found in the load test, 2026-12-08). N2 is quicker to the crossing than X, but it queues behind N1, and N1
