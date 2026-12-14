@@ -71,7 +71,8 @@ doing so; the build converts them (`game/convert/convert.lua` says how):
 - What the converter does not know stops the build with module and line: `...` in a function that waits, waiting inside
   `pcall`, `table.sort` or a loop's iterator, assigning to a loop's own variable, `t[f()] = x` with an `f` that waits.
 - Code of the mod's own that waits, or hands a function on that does, has to go through the converter too. If work
-  waits through something that was not converted, that is an error at once ("was not converted").
+  waits through something that was not converted, that is an error at once ("was not converted"). So new code that waits
+  needs a test that makes it wait, run with `luajit game/check/lab_in_game_lua.lua` (TEST_ONLY=<file> for one).
 - `luajit game/check/steps.lua` shows what it costs: 1.04 to 1.26 times the steps for the shared work, nothing for the rest
   of a frame (2026-12-14). `luajit game/check/luau_times.lua <luau.exe>` times whole fields in Luau itself.
 
