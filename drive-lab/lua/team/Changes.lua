@@ -12,7 +12,7 @@ wagon would be full. How much stands on each pass is known, so the places are kn
 Changes.plan(passes (team.Pattern), { litresPerSquareMetre, capacity (l, by unloader), fill (by unloader, 0..1),
   first, cut (the pass the chopper is in and how many m of it are cut: from there on; nil: the whole field),
   ready (the next one comes up behind the one at the pipe that many m into the first pass; nil: it is there),
-  atEndOnly = { [pass] = true } (no room there to change within the pass), refused = { [Changes.key] = true } (places that turned out to have no way off the field) })
+  atEndOnly = { [pass] = true } (no room there to change within the pass), never (the same: nor at its end), refused = { [Changes.key] = true } (places that turned out to have no way off the field) })
   -> { [pass] = { from, to (unloaders), at (m of it cut when the pipe turns over to the next one; nil: at its end) } }
 They take over in their order, each once.
 ]]
@@ -34,7 +34,7 @@ function Changes.plan(passes, opts)
         if i == (opts.first or 1) then before = total + (opts.cut or 0) * p.width * (opts.litresPerSquareMetre or 10) end
         perMetre[i] = p.width * (opts.litresPerSquareMetre or 10)
         starts[i] = total
-        total = total + p.length * perMetre[i]
+        total = total + (p.maize or p.length) * perMetre[i]
     end
     local function fill(k) return opts.fill and opts.fill[k] or 0 end
     local taken = before                         -- l harvested when the one at the pipe took over
@@ -43,9 +43,11 @@ function Changes.plan(passes, opts)
         local upTo = taken + (D.full - fill(k)) * capacity[k]
         local change, pass
         for i = #passes, 1, -1 do
-            if change or starts[i] + passes[i].length * perMetre[i] <= taken then break end
-            local L = passes[i].length
-            if i < #passes and starts[i + 1] <= upTo and not refused[Changes.key(k, i, true)] then
+            if change or starts[i] + (passes[i].maize or passes[i].length) * perMetre[i] <= taken then break end
+            local L, never = passes[i].maize or passes[i].length, opts.never and opts.never[i]
+            if never then
+                -- (on to the one before)
+            elseif i < #passes and starts[i + 1] <= upTo and not refused[Changes.key(k, i, true)] then
                 change, pass = { from = k, to = k + 1 }, i
                 taken = starts[i + 1]
             else

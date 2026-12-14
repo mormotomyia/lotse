@@ -43,6 +43,7 @@ local RouteCourse = require("drive.RouteCourse")
 local Crews = require("team.Crews")
 local Pattern = require("team.Pattern")
 local Rows = require("team.Rows")
+local Headland = require("team.Headland")
 local CropField = require("world.CropField")
 local AD = require("network.ADNetwork")
 
@@ -863,6 +864,19 @@ function Lab.runMany(challenge, opts)
                 crews[#crews + 1], crewOf[crew.name] = crew, crew
             end
         end
+        if challenge.field.roundsCut then
+            -- (nothing is cut yet: the mod says how wide the headland is; the challenge stays as it is)
+            assert(#crews == 1 and not challenge.field.beds, "the headland is cut by one chopper (several: later)")
+            local makeRigs, why = {}, nil
+            for _, spec in ipairs(challenge.vehicles) do
+                if spec.beside then makeRigs[#makeRigs + 1] = function(p) return makeVehicle("rig", p, spec.trailer, spec.tractor) end end
+            end
+            local like = {}
+            for k, val in pairs(challenge) do like[k] = val end
+            like.field, why = Headland.field(challenge.field, function(p) return Vehicles.chopper(p, { headerWidth = crews[1].spec.headerWidth }) end, makeRigs)
+            assert(like.field, "the headland: " .. tostring(why))
+            challenge = like
+        end
         if challenge.field.beds then pool = { makeRigs = {}, fills = {}, how = {}, unloaders = {} } end
         for _, spec in ipairs(challenge.vehicles) do
             if spec.beside then
@@ -892,9 +906,15 @@ function Lab.runMany(challenge, opts)
         local toCut = 0
         for _, crew in ipairs(crews) do
             crew.field = assert(beds[crew.bed], "no bed for " .. crew.name)
-            for _, p in ipairs(Rows.passes(crew.field)) do toCut = toCut + p.length * p.width end
+            for _, p in ipairs(Rows.passes(crew.field)) do toCut = toCut + (p.maize or p.length) * p.width end
         end
-        crop = CropField.new(challenge.field, toCut)
+        local stands = challenge.field
+        if stands.outer then
+            -- (its headland stands too)
+            stands = setmetatable({ headland = 0 }, { __index = challenge.field })
+            if not stands.rows then toCut = nil end
+        end
+        crop = CropField.new(stands, toCut)
         if pool then pool.shared = RowTeam.newPool(pool.makeRigs, { fill = pool.fills, rigs = pool.how }) end
         for _, crew in ipairs(crews) do
             local h = crew.spec
@@ -1402,12 +1422,12 @@ function Lab.runMany(challenge, opts)
         for c, crew in ipairs(crews) do
             local own = {}
             for i, p in ipairs(crew.team.rows.passes) do
-                own[i] = { x = p.x, z = p.z, yaw = p.yaw, length = p.length, width = p.width }
+                own[i] = { x = p.x, z = p.z, yaw = p.yaw, length = p.maize or p.length, width = p.width, round = p.round }
                 passes[#passes + 1] = own[i]
             end
             beds[c] = { chopper = crew.name, passes = own }
         end
-        field = { rows = #passes, passes = passes, beds = beds, block = Rows.block(F), open = crop.open, length = F.length, width = F.width,
+        field = { rows = #passes, passes = passes, beds = beds, block = Rows.block(F), outer = F.outer, rounds = F.rounds, open = crop.open, length = F.length, width = F.width,
                   headland = F.headland, strip = F.strip, gate = F.gate,
                   at = F.at, road = F.gate and F.gate.road, silo = road and road.siloAt,
                   harvested = crop:share(), drivenDown = nDriven * CropField.CELL ^ 2, outside = outside }

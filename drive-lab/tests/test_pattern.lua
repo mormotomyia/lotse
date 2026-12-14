@@ -6,7 +6,7 @@ local Pattern = require("team.Pattern")
 local function cut(block, passes, width)
     local seen, once, twice = {}, 0, 0
     for _, p in ipairs(passes) do
-        for a = 0.25, p.length, 0.5 do
+        for a = 0.25, p.maize or p.length, 0.5 do
             for b = 0.25 - width / 2, width / 2, 0.5 do
                 local x, z = Pattern.at(p, a, b)
                 if x > block.x0 and x < block.x1 and z > block.z0 and z < block.z1 then
@@ -87,5 +87,63 @@ function TestPattern:testTheFieldIsSplitIntoBeds()
             area = area + bw * bl
         end
         lu.assertAlmostEquals(area, w * l, 1e-6)
+    end
+end
+
+--- the passes over a field with nothing cut, the gate in the middle of a side (or at `at` m along it)
+local WHOLE = { x0 = -120, x1 = 0, z0 = 0, z1 = 130 }
+local function headland(yaw, rounds, pattern, at)
+    local gates = { [90] = { x = 4, z = at or 65 }, [0] = { x = at or -60, z = 134 }, [-90] = { x = -124, z = at or 65 },
+                    [180] = { x = at or -60, z = -4 } }
+    local gate = gates[yaw]
+    gate.yaw = math.rad(yaw)
+    return Pattern.headland(WHOLE, 7.5, { rounds = rounds, gate = gate, radius = 9, front = 4, pattern = pattern }), gate
+end
+
+-- Scenario: The headland first: from the gate round to the gate, then further in
+function TestPattern:testTheHeadlandGoesFromTheGateRoundToTheGate()
+    for yaw, sides in pairs({ [90] = { 0, -90, 180, 90, 0 }, [0] = { -90, 180, 90, 0, -90 }, [-90] = { 180, 90, 0, -90, 180 },
+                              [180] = { 90, 0, -90, 180, 90 } }) do
+        local passes, gate = headland(yaw, 3)
+        lu.assertEquals(yaws(passes, 5), sides)
+        for i = 1, 5 do
+            lu.assertEquals(passes[i].round, 1)
+            lu.assertTrue(passes[i].opens)
+            -- the grass is on its left, nothing but that
+            local x, z = Pattern.at(passes[i], 20, 4)
+            lu.assertFalse(x > WHOLE.x0 and x < WHOLE.x1 and z > WHOLE.z0 and z < WHOLE.z1)
+        end
+        -- the first one begins at the gate, the last one ends there and leads on to the next corner
+        local along, aside = Pattern.along(passes[1], gate.x, gate.z)
+        lu.assertTrue(math.abs(along) < 4 and math.abs(aside - 7.75) < 1e-6, along .. " " .. aside)
+        along = Pattern.along(passes[5], gate.x, gate.z)
+        lu.assertTrue(math.abs(along - passes[5].maize) < 5)
+        lu.assertTrue(passes[5].length > passes[5].maize + 40)
+        local share, twice = cut(WHOLE, passes, 7.5)
+        lu.assertTrue(share > 0.999)
+        lu.assertTrue(twice < 100, twice)
+    end
+end
+
+function TestPattern:testAfterTheHeadlandTheSpiralOrTheBed()
+    for _, yaw in ipairs({ 90, 0, -90, 180 }) do
+        for _, rounds in ipairs({ 3, 4 }) do
+            for _, pattern in ipairs({ "spiral", "bed" }) do
+                local passes = headland(yaw, rounds, pattern)
+                local count, last = {}, 0
+                for i, p in ipairs(passes) do
+                    count[p.round] = (count[p.round] or 0) + 1
+                    lu.assertTrue(p.round >= last)
+                    last = p.round
+                    -- (through the maize as long as the room outside is too narrow to turn in)
+                    lu.assertEquals(p.through or false, i == 1 or passes[i - 1].round <= rounds and math.abs(math.cos(p.yaw - passes[i - 1].yaw)) < 0.1)
+                    if p.round > 1 then assertFreeOnTheLeft({ p }, 7.5) end
+                    if pattern == "bed" and p.round > rounds then lu.assertTrue(math.abs(math.sin(p.yaw)) < 0.1) end
+                end
+                lu.assertEquals(count[1], 5)
+                for n = 2, rounds do lu.assertEquals(count[n], 4, "round " .. n) end
+                lu.assertTrue(cut(WHOLE, passes, 7.5) > 0.999)
+            end
+        end
     end
 end
