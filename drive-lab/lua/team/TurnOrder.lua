@@ -19,11 +19,16 @@ TurnOrder.solve({ a, b[, c] }, opts) -> { need, slots } or nil
   need[p][i][q]: the moment of q that p's moment i needs
   opts: clear; unhurried = { [p] = true }: how soon p is through counts little (it only leaves)
   slots: steps until all in a hurry are at their last moment
+  looked: how many states were looked at
 ]]
+local Thinking = require("team.Thinking")
+
 local TurnOrder = {}
 TurnOrder.DEFAULTS = { clear = 0.4 }
 
-local sin, cos, max, min = math.sin, math.cos, math.max, math.min
+local sin, cos, max, min, huge = math.sin, math.cos, math.max, math.min, math.huge
+
+local UNITS, PAIR_UNITS = 5, 1  -- of work a state looked at is, of all or of two alone (team.Thinking)
 
 local function corners(b, grow)
     local fx, fz = sin(b.yaw), cos(b.yaw)
@@ -117,46 +122,151 @@ function TurnOrder.solve(lists, opts)
         return x.by > y.by
     end)
 
-    -- the quickest order, backwards: what it costs from each state (a moment of each) to the end
-    local cost, how, at = {}, {}, {}
-    for p = 1, n do at[p] = count[p] end
-    for k = total, 1, -1 do
-        local ok = true
+    -- the quickest order, from the end backwards: what it costs from a state (a moment of each) to the end. Only states
+    -- that may be on a quickest order are looked at (A*: from the first moments to a state it costs at least what it
+    -- costs any two of them alone). Whole numbers: FULL a step, 1 once all in a hurry are at their end.
+    local FULL = 1000
+    local cost, left, at = { [total] = 0 }, {}, {}
+    local function momentsOf(k)
+        local rest = k - 1
+        for p = 1, n do
+            at[p] = math.floor(rest / stride[p]) + 1
+            rest = rest - (at[p] - 1) * stride[p]
+        end
+    end
+    local function stepCost()
+        for p = 1, n do if at[p] < count[p] and not unhurried[p] then return FULL end end
+        return 1
+    end
+    local function fits()
+        for p = 1, n - 1 do
+            for q = p + 1, n do if not free(p, at[p], q, at[q]) then return false end end
+        end
+        return true
+    end
+    --- from the state `at`, may those of step st go on (several at once only if no pair on the way is forbidden: they are
+    --- not quite in step)
+    local function mayGo(st)
+        for p = 1, n do if st[p] and at[p] == count[p] then return false end end
         for p = 1, n - 1 do
             for q = p + 1, n do
-                if ok and not free(p, at[p], q, at[q]) then ok = false end
+                if st[p] and st[q] and not (free(p, at[p] + 1, q, at[q]) and free(p, at[p], q, at[q] + 1)) then return false end
             end
         end
-        local best, by = math.huge, 0
-        if ok then
-            if k == total then best = 0 end
-            local one = 0.001                   -- (what a step costs: little once all in a hurry are there)
-            for p = 1, n do if at[p] < count[p] and not unhurried[p] then one = 1 end end
-            for m, st in ipairs(steps) do
-                local may = true
-                for p = 1, n do if st[p] and at[p] == count[p] then may = false end end
-                if may and cost[k + st.by] + one < best then
-                    -- (several at once only if no pair on the way is forbidden: they are not quite in step)
-                    for p = 1, n - 1 do
-                        for q = p + 1, n do
-                            if may and st[p] and st[q] and not (free(p, at[p] + 1, q, at[q])
-                                    and free(p, at[p], q, at[q] + 1)) then may = false end
+        return true
+    end
+    --- what it costs two of them alone from their first moments to each state: all together it costs no less, and where two
+    --- alone do not get there, all do not either. nil: the two do not get to their ends
+    local function pairCosts(p, q)
+        local np, nq, d = count[p], count[q], {}
+        local function costAt(i, j) return (i < np and not unhurried[p] or j < nq and not unhurried[q]) and FULL or 1 end
+        for i = 1, np do
+            local row, last = {}, d[i - 1]
+            for j = 1, nq do
+                local best = huge
+                if free(p, i, q, j) then
+                    if i == 1 and j == 1 then best = 0 end
+                    if last and last[j] < huge then best = min(best, last[j] + costAt(i - 1, j)) end
+                    if j > 1 and row[j - 1] < huge then best = min(best, row[j - 1] + costAt(i, j - 1)) end
+                    if last and j > 1 and last[j - 1] < huge and last[j - 1] + costAt(i - 1, j - 1) < best
+                            and free(p, i, q, j - 1) and free(p, i - 1, q, j) then
+                        best = last[j - 1] + costAt(i - 1, j - 1)
+                    end
+                end
+                row[j] = best
+            end
+            d[i] = row
+            Thinking.spend(nq * PAIR_UNITS)
+        end
+        return d[np][nq] < huge and d or nil
+    end
+    local alone = {}
+    for p = 1, n - 1 do
+        for q = p + 1, n do
+            local d = pairCosts(p, q)
+            if not d then return nil end
+            alone[#alone + 1] = { p, q, d }
+        end
+    end
+    local function leastBefore()
+        local least = 0
+        for _, a in ipairs(alone) do least = max(least, a[3][at[a[1]]][at[a[2]]]) end
+        return least
+    end
+
+    -- the states to look at next, by what an order through them costs at least (a heap)
+    local heap, size = {}, 0
+    local function push(k, least)
+        size = size + 1
+        local i = size
+        while i > 1 do
+            local up = math.floor(i / 2)
+            if heap[up][1] <= least then break end
+            heap[i], i = heap[up], up
+        end
+        heap[i] = { least, k }
+    end
+    local function pop()
+        local top, last = heap[1], heap[size]
+        heap[size] = nil
+        size = size - 1
+        if size > 0 then
+            local i = 1
+            while true do
+                local c = 2 * i
+                if c > size then break end
+                if c < size and heap[c + 1][1] < heap[c][1] then c = c + 1 end
+                if heap[c][1] >= last[1] then break end
+                heap[i], i = heap[c], c
+            end
+            heap[i] = last
+        end
+        return top[2], top[1]
+    end
+
+    local looked, fitting = 0, {}
+    momentsOf(total)
+    if not fits() then return nil end
+    push(total, leastBefore())
+    while size > 0 do
+        -- (on until nothing is left that is as quick: of several quickest orders the same one is taken, whatever the heap does)
+        if cost[1] and left[1] and heap[1][1] > cost[1] then break end
+        local k = pop()
+        if not left[k] then
+            left[k] = true
+            looked = looked + 1
+            Thinking.spend(UNITS)
+            for _, st in ipairs(steps) do
+                momentsOf(k)
+                local inside = true
+                for p = 1, n do
+                    if st[p] then
+                        at[p] = at[p] - 1
+                        if at[p] < 1 then inside = false end
+                    end
+                end
+                local from = k - st.by
+                if inside and not left[from] then
+                    local ok = fitting[from]
+                    if ok == nil then
+                        ok = fits()
+                        fitting[from] = ok
+                    end
+                    if ok then
+                        local c = cost[k] + stepCost()
+                        if (not cost[from] or c < cost[from]) and mayGo(st) then
+                            local least = leastBefore()
+                            if least < huge then
+                                cost[from] = c
+                                push(from, c + least)
+                            end
                         end
                     end
-                    if may then best, by = cost[k + st.by] + one, m end
                 end
             end
         end
-        cost[k], how[k] = best, by
-        local p = n
-        while p >= 1 do
-            at[p] = at[p] - 1
-            if at[p] >= 1 then break end
-            at[p] = count[p]
-            p = p - 1
-        end
     end
-    if cost[1] == math.huge then return nil end
+    if not cost[1] then return nil end
 
     -- along that order: where the others are when one comes to a moment
     local when, now, k = {}, {}, 1
@@ -165,11 +275,16 @@ function TurnOrder.solve(lists, opts)
         for q = 1, n do when[p][1][q] = 1 end
     end
     while k < total do
-        local st = steps[how[k] ]
-        k = k + st.by
-        for p = 1, n do if st[p] then now[p] = now[p] + 1 end end
+        local next
+        momentsOf(k)
+        for _, st in ipairs(steps) do
+            local c = cost[k + st.by]
+            if c and c + stepCost() == cost[k] and mayGo(st) then next = st; break end
+        end
+        k = k + next.by
+        for p = 1, n do if next[p] then now[p] = now[p] + 1 end end
         for p = 1, n do
-            if st[p] then
+            if next[p] then
                 when[p][now[p] ] = {}
                 for q = 1, n do when[p][now[p] ][q] = now[q] end
             end
@@ -192,7 +307,7 @@ function TurnOrder.solve(lists, opts)
             end
         end
     end
-    return { need = need, slots = math.floor(cost[1]) }
+    return { need = need, slots = math.floor(cost[1] / FULL), looked = looked }
 end
 
 return TurnOrder

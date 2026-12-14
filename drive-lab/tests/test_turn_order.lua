@@ -81,3 +81,44 @@ function TestTurnOrder:testWhoOnlyLeavesLetsTheOthersGoFirst()
         lu.assertEquals(o.slots, 40)
     end
 end
+
+--- ways across each other at random: straight, then round a bend
+local function anyWay(n)
+    local x, z, yaw, out = math.random(-18, 18), math.random(-18, 18), math.random() * 2 * math.pi, {}
+    local bend, from = (math.random() - 0.5) * 0.3, math.random(n)
+    for i = 1, n do
+        out[i] = { boxes = { { x = x, z = z, yaw = yaw, front = 2, rear = 2, width = 2 } },
+                   way = { { x = x, z = z, yaw = yaw, front = 5, rear = 0, width = 3 } } }
+        if i > from then yaw = yaw + bend end
+        x, z = x + math.sin(yaw), z + math.cos(yaw)
+    end
+    return out
+end
+
+--- (features/no_stutter.feature) it only looks where the quickest order may be, and finds the very same one
+function TestTurnOrder:testTheSameOrderAsLookingAtEverything()
+    local everything = dofile(LAB .. "/tests/reference_turn_order.lua")
+    math.randomseed(14)
+    local found, none = 0, 0
+    for run = 1, 150 do
+        local lists = { anyWay(math.random(8, 24)), anyWay(math.random(8, 24)) }
+        if run % 2 == 0 then lists[3] = anyWay(math.random(8, 24)) end
+        local opts = run % 3 == 0 and { unhurried = { [#lists] = true } } or nil
+        local want, got = everything.solve(lists, opts), TurnOrder.solve(lists, opts)
+        lu.assertEquals(got == nil, want == nil, "run " .. run)
+        if want then
+            found = found + 1
+            lu.assertEquals(got.slots, want.slots, "run " .. run)
+            lu.assertEquals(got.need, want.need, "run " .. run)
+        else
+            none = none + 1
+        end
+    end
+    lu.assertTrue(found > 40 and none > 10, found .. " with an order, " .. none .. " without")
+end
+
+function TestTurnOrder:testItDoesNotLookAtEverything()
+    local o = TurnOrder.solve({ walk(0, 0, 0, 60), walk(50, 0, 0, 60), walk(100, 0, 0, 60) })
+    lu.assertEquals(o.slots, 60)
+    lu.assertTrue(o.looked < 61 ^ 3 / 100, o.looked .. " states looked at")
+end
