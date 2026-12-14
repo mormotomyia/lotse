@@ -14,7 +14,8 @@ FieldAccess.inFrame(g, at) -> the network seen from the field: at = { x, z, yaw 
   how it is turned (the field's logic has its first row along +z from (0, 0) on); ids, markers and flags stay
 FieldAccess.find(g (in the field's frame), q) -> access, or nil, why
   q = { edge = { x0, x1, z0, z1 } (the field's outer edge), gate = { x, z, yaw, width } (nil: anywhere along the edge), silo =
-  node id (the marker to unload at), radius = m (the tightest bend it can drive steadily: drive.RouteCourse), back = m (from
+  node id (the marker to unload at), ahead = m (a gate looked for is so far at least from the next corner, driving
+  with the field on the right: nothing is cut yet, team.Headland), radius = m (the tightest bend it can drive steadily: drive.RouteCourse), back = m (from
   the point of it that is on its way to its rear end) }
   access = { gate (with road = m of straight track beyond it: team.Round), out, back = { node (of the network: where it joins
   the road, or leaves it), points = { x, z } (from the end of the straight piece on, or to it), length, route (m from there to the
@@ -203,10 +204,12 @@ end
 local function gatesOf(q)
     if q.gate then return { q.gate } end
     local D, E, out = FieldAccess.DEFAULTS, q.edge, {}
-    for _, s in ipairs({ { "x", "z0", pi }, { "x", "z1", 0 }, { "z", "x0", -pi / 2 }, { "z", "x1", pi / 2 } }) do
+    -- (the last: which way one drives along that side with the field on the right)
+    for _, s in ipairs({ { "x", "z0", pi, 1 }, { "x", "z1", 0, -1 }, { "z", "x0", -pi / 2, -1 }, { "z", "x1", pi / 2, 1 } }) do
         local along, other = s[1], s[1] == "x" and "z" or "x"
         for at = E[along .. "0"] + D.corner, E[along .. "1"] - D.corner, D.everyGate do
-            out[#out + 1] = { [along] = at, [other] = E[s[2]], yaw = s[3] }
+            local ahead = s[4] > 0 and E[along .. "1"] - at or at - E[along .. "0"]
+            if ahead >= (q.ahead or 0) then out[#out + 1] = { [along] = at, [other] = E[s[2]], yaw = s[3] } end
         end
     end
     return out

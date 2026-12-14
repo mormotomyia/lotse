@@ -232,9 +232,46 @@ local function othersOf(field, j)
     return out
 end
 
+--- what of the headland's first round still stands when the chopper has cut `cut` m of row i: polygons
+function Rows:uncut(i, cut)
+    local out, pass, w = {}, self.passes[i], self.field.width / 2
+    if not pass.round or pass.round > 1 then return out end
+    for j = i, #self.passes do
+        local p = self.passes[j]
+        if p.round > 1 then break end
+        if p.maize then
+            for _, o in ipairs(p.others) do out[#out + 1] = polygon(o.x0, o.x1, o.z0, o.z1) end
+        else
+            local x0, z0 = Pattern.at(p, j == i and min(cut or 0, p.length - 1) or 0, -w)
+            local x1, z1 = Pattern.at(p, p.length, w)
+            out[#out + 1] = polygon(min(x0, x1), max(x0, x1), min(z0, z1), max(z0, z1))
+        end
+    end
+    return out
+end
+
+--- the block of maize that stands (with Rows:uncut) while the chopper is in row i: on the headland's first round they drive
+--- in what it has cut of its row already
+function Rows:standingIn(i, standing)
+    local pass = self.passes[i]
+    return pass.round == 1 and not pass.maize and self.passes[i + 1].standing or standing or pass.standing
+end
+
+--- along row i: where unloader k is at the pipe of the chopper standing there, `cut` m of it cut
+function Rows:atPipe(i, k, fill, cut)
+    if self.passes[i].round == 1 then return cut - self.headerFront - Behind.distance(self.vehicle, self.units[k].rig) end
+    return self:place(k, fill, cut - self.headerFront)
+end
+
+--- the same, the chopper standing `along` row i, as far as it drives up to it (team.Beside's place)
+function Rows:standsAtPipe(i, k, fill, along)
+    if self.passes[i].round == 1 then return self:atPipe(i, k, fill, along + self.headerFront) end
+    return self:place(k, fill, along - Beside.DEFAULTS.back)
+end
+
 --- the outer edge of what may be driven on
 function Rows.edge(field)
-    local b, out = field.whole or Rows.block(field), field.headland + field.strip
+    local b, out = field.whole or Rows.block(field), (field.headland or 0) + field.strip
     return { x0 = b.x0 - out, x1 = b.x1 + out, z0 = b.z0 - out, z1 = b.z1 + out }
 end
 
@@ -829,6 +866,7 @@ function Rows:setOff(lead, second, fill)
                          out + (gate.road or 0))
         for n, k in ipairs(row.crew) do
             local u = self.units[k]
+            u.waitsAtGate = gate.road ~= nil or nil
             -- (side by side only where the row is long enough to change lanes twice)
             row.slots[k], row.nextSlot = 1, -1
             if n == 1 and row.length < D.ontoGrass then
@@ -991,10 +1029,15 @@ function Rows:wayBack(k, i, along, standingNow, waits, others)
     if not waits then
         to.x, to.z = Pattern.at(row.pass, along, self:laneOf(i, k))
     end
-    local now = self.atRow and min(i, self.atRow()) or i        -- (the row the crew is in yet)
+    local now, cut = i, 0                           -- (the row the crew is in yet)
+    if self.atRow then now, cut = self.atRow() end
+    now = min(i, now)
+    local around = othersOf(self.field, 0)
+    for _, p in ipairs(self:uncut(now, cut)) do around[#around + 1] = p end
+    standingNow = self:standingIn(now, standingNow)
     local points, met, seconds, trace = Round.back(u.rig, { edge = Rows.edge(self.field), gate = self.field.gate, to = to,
             standing = standingNow, from = u.stands and not u.stands.road and u.stands.pose or nil,
-            onRoad = u.stands and u.stands.road and u.stands.pose or nil, place = k, others = others, around = othersOf(self.field, 0),
+            onRoad = u.stands and u.stands.road and u.stands.pose or nil, place = k, others = others, around = around,
             with = self.field.whole and self.D.with, against = self.field.whole and self.D.against, oneWay = self:oneWay(now), within = self:within(now) })
     if not points then return nil, met end
     return { points = points, seconds = seconds, trace = trace, row = i, along = along, waits = waits }

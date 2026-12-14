@@ -28,6 +28,7 @@ Trips.connect(network, field, at, silo, rig (a model)) -> { g (the network in th
   field), out, back (node ids of the track's ends), silo }, or nil, why
 Trips.new(pool (RowTeam.newPool's), q (what connect gave), { areas, maxCut, prepare })      prepare(k, course section, route,
                                  tick) -> { routeS, wide }: what the traffic needs of a way for rigs like k (Traffic:prepareRoad)
+                                 (pool.atSilo: empty unloaders that begin at the silo)
 trips:update(dt, fills)          each frame, before the crews decide
 trips:isOff(k)                   it is on its way off the field: its way by road comes yet
 trips:isBack(k)                  it is on its way back by road (or waits), the one nearest the field: it may be called
@@ -39,6 +40,7 @@ trips.log                        one entry a trip: { k, off, silo, empty, sets, 
                                  back, back at the gate), reckoned (s the way back was to take), rested (on the way) }
 trips.why                        there is no way by road: why
 ]]
+local AD = require("network.ADNetwork")
 local FieldAccess = require("network.FieldAccess")
 local Fleet = require("traffic.Fleet")
 local RouteCourse = require("drive.RouteCourse")
@@ -55,6 +57,7 @@ Trips.DEFAULTS = {
     acceleration = 1,           -- m/s^2 reckoned with, speeding up and braking
     unit = 2.5,                 -- units of team.Thinking one of traffic.Fleet's is, without a compiler
     distances = 10,             -- so many distances worked out are one
+    aheadOfGate = 60,           -- m from the gate to the next corner where the chopper begins with the headland
     pastGate = 1,               -- m beyond the gate its way by road is added
     gap = 6,                    -- m between two that rest one behind the other, and to who unloads
     beforeJunction = 25,        -- m one that rests keeps to the next junction
@@ -68,7 +71,7 @@ local function backOf(rig) return rig.hitchOffset + rig.trailerSpec.pivot + rig.
 function Trips.connect(network, field, at, silo, rig)
     local g = FieldAccess.inFrame(network, at)
     local access, why = FieldAccess.find(g, { edge = Rows.edge(field), gate = field.gate, silo = silo, radius = RouteCourse.minRadius(rig),
-                                              back = backOf(rig) })
+                                              back = backOf(rig), ahead = field.roundsCut == 0 and Trips.DEFAULTS.aheadOfGate or nil })
     if not access then return nil, why end
     g = FieldAccess.join(g, access)
     return { g = g, gate = access.gate, out = access.out.first, back = access.back.last, silo = silo, access = access }
@@ -90,7 +93,31 @@ function Trips.new(pool, q, opts)
         self.ways[k] = self.ways[key]
     end
     pool.trips = self
+    if next(pool.atSilo) then self:beginAtSilo(pool.atSilo) end
     return self
+end
+
+--- these empty ones stand at the silo before they set off, one behind the other on the way there
+function Trips:beginAtSilo(who)
+    local route = AD.route(self.g, self.q.out, self.q.silo)
+    local before = 0
+    for _, k in ipairs(who) do
+        local points, left = {}, before + 2             -- (back from the silo, so far)
+        for i = route and #route.nodes or 0, 1, -1 do
+            local n, l = self.g.byId[route.nodes[i] ], points[1]
+            local d = l and sqrt((n.x - l.x) ^ 2 + (n.z - l.z) ^ 2) or 0
+            local u = d > left and left / d or 1
+            table.insert(points, 1, l and { x = l.x + (n.x - l.x) * u, z = l.z + (n.z - l.z) * u } or { x = n.x, z = n.z })
+            left = left - d
+            if left <= 0 then break end
+        end
+        local rig = self.pool.models[k]
+        before = before + rig.tractorFront + backOf(rig) + self.D.gap
+        local list = self.pool.units[k].list
+        list[#list + 1] = { reverse = false, points = points }
+        self.pool.owner[k]:newWay(k)
+        self.trip[k] = { k = k, off = 0, silo = 0 }
+    end
 end
 
 ---------------------------------------------------------------------------------------------------------------------
@@ -311,7 +338,7 @@ function Trips:update(dt, fills)
             t.silo = t.silo or self.time
             if fills[k] <= 0 and abs(rig.speed) < 0.01 then
                 t.empty = t.empty or self.time
-                if self:setsOff(k) then
+                if ways.back and self:setsOff(k) then
                     t.sets, t.reckoned = self.time, ways.back.times[#ways.back.times]
                     self:goesOn(k, ways.back, t)
                     pool.state[k] = "road"

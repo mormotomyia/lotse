@@ -1,0 +1,79 @@
+Feature: The chopper cuts the headland itself (lesson 5: driving together)
+  In the game nothing is cut at the start. One chopper with its unloaders begins at the gate, cuts the headland from the
+  outside inwards and goes on with the field inside, round it and always tighter, or in a bed (field_pattern.feature).
+  Agreed with the user on 2026-12-14 (orders.feature). Several choppers on one headland come later.
+  A field says how much of it is cut already: all of its headland (as before), or nothing (roundsCut = 0).
+
+  The outermost round is narrow: 7.5 m that are cut and 4 m of grass. Nobody can turn round in it, and there is one way
+  only, round the field with the maize on the right. So:
+    - The chopper cuts up to the corner, backs straight up 9 m and goes round in a bend through the maize. (The corner it
+      turns in on the field inside, chopper_corner.feature, needs 15 m beside its row.) The headland's other rounds the same.
+    - The unloader behind it comes out onto the grass before the corner, so the chopper backs up past it.
+
+  Background:
+    Given a rectangular field with nothing cut, 4 m of grass round it and a gate to the road
+    And a chopper with a 7.5 m header and two unloaders, each a Fendt 1050 with a Cargos 750 (44500 litres)
+
+  Scenario: As wide as the rigs need to turn  [TestHeadland.testAsManyRoundsAsTheRigsNeed]
+    Then the headland is 3 rounds for a Fendt 1050 with a Cargos 750, and 4 with an Axion 960 or a Cargos 760
+    And that comes from driving the turn round the corner of the field inside in thought, no table says it
+
+  Scenario: The headland first: from the gate round to the gate, then further in  [TestPattern.testTheHeadlandGoesFromTheGateRoundToTheGate, TestPattern.testAfterTheHeadlandTheSpiralOrTheBed]
+    Then the first round begins at the gate and ends there, and what stood beside the gate is cut last
+    And the next round begins at the next corner, each one further in, then the spiral or the bed
+    And every square metre is cut
+
+  Scenario: In by the gate  [TestHeadland.testInByTheGate]
+    When they set off
+    Then the chopper drives in by the gate in a bend onto the outermost lane, and cuts from there on
+    And its unloaders come in behind it, and nobody leaves the field but through the gate
+
+  Scenario: A whole field from nothing cut  [TestHeadland.testAWholeField]
+    Given fields of 120 m by 130 m and 120 m by 200 m, the gate in a long or a short side
+    Then all of it is harvested into the wagons, none beside them
+    And nobody drove through standing maize, touched another, broke rule A or left the field except through the gate
+
+  Scenario: Other rigs  [TestHeadland.testOtherRigs]
+    Given an Axion 960 with a Cargos 760
+    Then the whole field is harvested just so, with one round of headland more
+
+  Scenario: The bed after the headland  [TestHeadland.testTheBedAfterTheHeadland]
+    Then the chopper cuts the rest up one long side and down the other, and nothing along the short ones
+
+  Scenario: Behind the chopper in the first round, beside it from the second one on  [TestHeadland.testBehindThenBeside]
+    Then in the first round the one at the pipe drives behind the chopper
+    And from the second round on it drives beside it, on the harvested side
+
+  Scenario: The corner with no room behind it  [TestHeadland.testTheCorner]
+    When the chopper has cut up to a corner of the headland
+    Then it backs up once, with the unloader standing still beside it, and goes round through the maize
+    And it does not stand for longer than a few seconds
+
+  Scenario: Full in the first round  [TestHeadland.testFullInTheFirstRound]
+    Given a field of 200 m by 300 m: the first round fills more than one wagon
+    When the first wagon is full
+    Then the chopper stops for a moment, well before a corner, and the empty one drives past the full one to the pipe
+    And the full one follows them round and leaves by the gate, and nobody reversed but the chopper at the corners
+
+  Scenario: More than the wagons hold before anybody gets off the field  [TestHeadland.testTooMuchForTheWagonsThere]
+    Given one unloader, and a first round of more than its wagon holds
+    Then it says so before anybody sets off: nobody can turn round in there
+
+  Scenario: One unloader, and three  [TestHeadland.testOneUnloaderAndThree]
+    Given a field of 120 m by 130 m
+    Then with one unloader the chopper waits while that one unloads, and with three the third one comes when it is needed
+
+  Scenario: A field by a road  [TestHeadland.testByARoad]
+    Given a field beside a road, its silo a marker of the network
+    Then the chopper and its first unloader set off at the gate, and the second one comes by road from the silo
+    And the whole field is harvested just so
+
+  @wanted
+  Scenario: One unloader on a big field  [wanted]
+    Given one unloader, and a first round of more than its wagon holds
+    Then the chopper makes it room to turn round before it is full
+
+  @wanted
+  Scenario: Some of the headland cut already  [wanted]
+    Given a field where the player has cut the first round himself
+    Then the chopper begins with the second one

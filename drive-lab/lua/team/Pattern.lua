@@ -134,16 +134,23 @@ function Pattern.headland(block, width, q)
     local corner = first.length
     first.x, first.z = Pattern.at(first, starts)
     first.length, first.entry = first.length - starts, true
-    local function rest(a, b)
-        local x0, z0 = Pattern.at(first, a - starts, -w / 2)
-        local x1, z1 = Pattern.at(first, b - starts, w / 2)
-        return { x0 = min(x0, x1), x1 = max(x0, x1), z0 = min(z0, z1), z1 = max(z0, z1) }
+    -- (its edge there is round: in three pieces, the one by the grass the shortest)
+    local function rest(a)
+        local pieces, reach = {}, math.sqrt((q.radius + w / 2) ^ 2 + q.front ^ 2)
+        for n = 0, 2 do
+            local from, to = w / 2 - (n + 1) * w / 3, w / 2 - n * w / 3
+            local b = enters + q.radius - math.sqrt(reach ^ 2 - (q.radius - from) ^ 2) + 0.3
+            local x0, z0 = Pattern.at(first, a - starts, from)
+            local x1, z1 = Pattern.at(first, b - starts, to)
+            pieces[n + 1] = { x0 = min(x0, x1), x1 = max(x0, x1), z0 = min(z0, z1), z1 = max(z0, z1) }
+        end
+        return pieces
     end
     -- (the pass before it goes on to the outer edge, across where it began)
     out[4].length = out[4].length + w
-    for i = 2, 4 do out[i].others = { rest(0, ends) } end
+    for i = 1, 4 do out[i].others = rest(0) end
     local inner = shrunk(block, w)
-    out[5] = { x = 0, z = 0, yaw = first.yaw, width = w, side = "left", standing = inner, others = { rest(w, ends) },
+    out[5] = { x = 0, z = 0, yaw = first.yaw, width = w, side = "left", standing = inner, others = rest(w),
                length = corner - 2 * w, maize = ends - w, works = works - w }
     out[5].x, out[5].z = Pattern.at(first, w - starts)
     for _, p in ipairs(out) do p.round, p.opens = 1, true end

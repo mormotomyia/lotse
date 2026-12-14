@@ -1408,7 +1408,8 @@ function drawField(r) {
     ctx.fillStyle = fill;
     ctx.fillRect(Math.min(X(x0), X(x1)), Math.min(Y(z0), Y(z1)), Math.abs(X(x1) - X(x0)), Math.abs(Y(z1) - Y(z0)));
   };
-  const b = f.block, hl = f.headland, s = f.strip, far = f.open ? b.x0 - 20 : b.x0 - hl, more = f.open ? 0 : s;
+  //--- (nothing cut at the start: its headland stands too)
+  const b = f.outer || f.block, hl = f.outer ? 0 : f.headland, s = f.strip, far = f.open ? b.x0 - 20 : b.x0 - hl, more = f.open ? 0 : s;
   rect(far - more, b.x1 + hl + s, b.z0 - hl - s, b.z1 + hl + s, '#cfe0b4');        // the strip of grass
   rect(far, b.x1 + hl, b.z0 - hl, b.z1 + hl, '#e9dcbf');                            // harvested ground
   if (f.road) drawRoads(r);

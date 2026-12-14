@@ -42,6 +42,7 @@ Alone.DEFAULTS = {
     rowsAhead = 3,                  -- that many rows on it may wait for them
     fullAt = 0.97,                  -- the one at the pipe drives off about then
     lastsPast = 45, leavesBefore = 40,
+    roomBehind = 45,                -- m that are cut of the headland's first row behind the crew where it comes onto the lane
     lastPlace = 45,                 -- m before the end of a row: later than that the turn is not worked out again
     comesIn = 14,                   -- m behind its place at the pipe it comes onto the lane, if nobody is there
     behindFrom = 20,                -- m into the row it comes onto the lane behind them
@@ -84,9 +85,14 @@ local function places(crew, k, i, cut)
     local out = {}
     local own = crew.models[k]
     if not crew.lead then
-        local last = crew.rows:place(k, crew.fills[k], cut - crew.rows.headerFront) - D.comesIn
+        local last = crew.rows:atPipe(i, k, crew.fills[k], cut) - D.comesIn
         for _, back in ipairs({ 0, 15, 40 }) do out[#out + 1] = { row = i, along = last - back } end
         if last > D.behindFrom then out[#out + 1] = { row = i, along = D.behindFrom } end
+        return out
+    end
+    if rows[i].pass.round == 1 then
+        -- (the headland's first round: one lane, up from behind; nobody gets past a full one that goes round behind them)
+        if next(crew.goRound) == nil and cut > D.behindFrom + D.roomBehind then out[1] = { row = i, along = D.behindFrom } end
         return out
     end
     local lead = crew.models[crew.second or crew.lead]
@@ -290,7 +296,7 @@ local function isStale(crew, i, cut)
     local r = crew.rows.rows[i]
     if not crew.lead then
         -- (beyond the place at the pipe of the standing chopper: it cannot back up to it)
-        return r.enters[k] > crew.rows:place(k, crew.fills[k], cut - crew.rows.headerFront) + 3
+        return r.enters[k] > crew.rows:atPipe(i, k, crew.fills[k], cut) + 3
     end
     return false
 end
@@ -304,7 +310,7 @@ function Alone.update(crew, i, cut, intoRow, dt)
         local here = crew:alongRow(k, i)
         if u.spot and here > c.along + 1 then u.spot = nil end
         if not crew.lead then
-            local place = crew.rows:place(k, crew.fills[k], cut - crew.rows.headerFront)
+            local place = crew.rows:atPipe(i, k, crew.fills[k], cut)
             -- (the chopper stands close to the end of the row: the way of one alone ends before that)
             if crew.rows:reachesTo(i, k, place + D.beyond, crew.rigDrivers[k]:isFinished()) then
                 crew:newWay(k)
@@ -406,7 +412,7 @@ function Alone.speed(crew, i, along)
             most = c.waits and crew.rows.units[k].spot and max(most, after) or min(most, after)
         elseif not last then
             -- to the standing chopper: to its place at the pipe, not past it
-            most = min(R.followSpeed, upTo(crew.rows:place(k, crew.fills[k], along - Beside.DEFAULTS.back) - crew:alongRow(k, i)))
+            most = min(R.followSpeed, upTo(crew.rows:standsAtPipe(i, k, crew.fills[k], along) - crew:alongRow(k, i)))
         end
     end
     return most
