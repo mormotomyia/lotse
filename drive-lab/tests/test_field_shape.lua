@@ -101,17 +101,59 @@ end
 function TestFieldShape:testNothingStands()
     local s = FieldShape.look(rect, crop(function() return true end))
     lu.assertNil(s)
-    local _, why, code = FieldShape.headland(rect, s, 22.5)
+    local _, why, code = FieldShape.headland(rect, s, 4)
     lu.assertEquals({ why, code }, { "nothing stands on the field any more", "nothingStands" })
 end
 
 function TestFieldShape:testTheHeadlandStillStands()
     local s = FieldShape.look(rect, crop(function() return false end))
-    local cut, why, code = FieldShape.headland(rect, s, 22.5)
+    local cut, why, code = FieldShape.headland(rect, s, 0)
     lu.assertNil(cut)
-    lu.assertEquals({ why, code }, { "the headland has to be cut first: 23 m round the field, 0 m are", "headlandStands" })
+    lu.assertEquals({ why, code }, { "the headland has to be cut first: 22 m round the field, 0 m are", "headlandStands" })
     s = FieldShape.look(rect, crop(block(-37.5, 37.5, -77.5, 70)))
-    lu.assertTrue(FieldShape.headland(rect, s, 22) >= 22)
+    lu.assertTrue(FieldShape.headland(rect, s, 0) >= 22)
+    -- beside a way it may drive on a narrower one is enough
+    s = FieldShape.look(rect, crop(block(-41, 41, -81, 81)))
+    lu.assertNil((FieldShape.headland(rect, s, 0)))
+    lu.assertAlmostEquals(FieldShape.headland(rect, s, 4), 19, 0.5)
+end
+
+function TestFieldShape:testWhatMayBeDrivenOnBeyondTheEdge()
+    local asked = 0
+    local function strip(tree)
+        return FieldShape.strip(rect, function(x, z, yaw, long, deep)
+            asked = asked + 1
+            local u, v = FieldShape.seenFrom({ x = rect.x, z = rect.z, yaw = rect.yaw }, x, z)
+            local outside = math.max(math.abs(u) - 60, math.abs(v) - 100)
+            lu.assertTrue(outside > 0 and outside < 4)
+            if not tree then return true end
+            local du, dv = FieldShape.seenFrom({ x = x, z = z, yaw = yaw }, tree.x, tree.z)
+            return math.abs(dv) > long / 2 or math.abs(du) > deep / 2
+        end)
+    end
+    lu.assertEquals(strip(), 4)
+    lu.assertTrue(asked < 600, asked)
+    -- a tree beyond a long side, one beyond a short one
+    local x, z = FieldShape.onMap({ x = rect.x, z = rect.z, yaw = rect.yaw }, 62.5, 30)
+    lu.assertEquals(strip({ x = x, z = z }), 2)
+    x, z = FieldShape.onMap({ x = rect.x, z = rect.z, yaw = rect.yaw }, -20, -100.5)
+    lu.assertEquals(strip({ x = x, z = z }), 0)
+end
+
+function TestFieldShape:testAllOfItTogether()
+    local points = onMap({ { -60, -100 }, { 60, -100 }, { 60, 100 }, { -60, 100 } }, rect.x, rect.z, rect.yaw)
+    local map = { points = points, stands = crop(block(-37.5, 37.5, -77.5, 77.5)), isFree = function() return true end, width = 7.5, litres = 12,
+                  from = points[1] }
+    local f = assert(FieldShape.of(map))
+    lu.assertAlmostEquals(f.headland, 22.5, 0.5)
+    lu.assertEquals({ f.strip, f.width, f.litresPerSquareMetre }, { 4, 7.5, 12 })
+    lu.assertAlmostEquals(math.min(f.across, f.length), 75, 1)
+    -- told that more rounds are cut
+    map.roundsCut = 4
+    lu.assertAlmostEquals(assert(FieldShape.of(map)).headland, 30, 1e-6)
+    map.roundsCut, map.stands = nil, crop(function() return false end)
+    local _, why, code = FieldShape.of(map)
+    lu.assertEquals({ why, code }, { "the headland has to be cut first: 18 m round the field, 0 m are", "headlandStands" })
 end
 
 function TestFieldShape:testALittleEachFrame()

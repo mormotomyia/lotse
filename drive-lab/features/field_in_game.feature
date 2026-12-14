@@ -16,6 +16,15 @@ Feature: A field of the map, as the crews need it
     Then the block that still stands is found by looking from each side inwards, at less than 2000 places
     And a narrow strip left standing by itself does not count
 
+  Scenario: What may be driven on beyond its edge  [TestFieldShape.testWhatMayBeDrivenOnBeyondTheEdge]
+    Given a tree 2.5 m beyond the edge of the field
+    Then 2 m beyond the edge may be driven on all round, and nowhere more than 4 m
+
+  Scenario: All of it together  [TestFieldShape.testAllOfItTogether, TestFieldWork.testAFieldOfTheMap]
+    Given the field's polygon, and what stands where, on the map
+    Then a crew harvests it as any field of the lab
+    And the player may say himself how many rounds of the headland are cut
+
   Scenario: The looking is spread over many frames  [TestFieldShape.testALittleEachFrame]
     Then no frame looks at more than 150 places
 
