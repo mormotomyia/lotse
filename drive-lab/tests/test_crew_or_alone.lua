@@ -87,6 +87,19 @@ end
 
 TestCrewOrAlone = {}
 
+function TestCrewOrAlone:testInAWideBedItIsNotThereBeforeThem()
+    F.assertAllInTheWagons(F.drive("bed", 120, 200, "near", { rows = 8, unloaders = 3 }, 1500))
+end
+
+function TestCrewOrAlone:testItDoesNotTurnWithAFullWagon()
+    -- one unloader only, full within the first metres of the third row
+    local r, events = watched("full in the turn", F.drive, "bed", 45, 296, "near", { rows = 4, unloaders = 1 }, 1500)
+    F.assertAllInTheWagons(r)
+    local rows = {}
+    for _, e in ipairs(events) do if e.what == "empty" then rows[#rows + 1] = e.row end end
+    lu.assertEquals(rows[1], 2)
+end
+
 function TestCrewOrAlone:testItJoinsInARow()
     local n = 0
     for name, run in pairs({ near = near, far = far }) do

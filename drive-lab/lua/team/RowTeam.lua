@@ -22,7 +22,8 @@ the full one's way leads it out to the side, the pipe still over it, and the nex
 its wagon is the nearer one to the pipe, that fills it (the game chooses so itself: notes/pipe-reach.md). At a row's end
 the next one is the one at the pipe from there on. Either way the full one is in the order of the turn after that row as
 it drives off. Full before that (or with nobody behind it): it leaves at once, the chopper stands until the next one is
-at the pipe.
+at the pipe. With nobody behind it that is before the end of the row already if it would not last until the crew is well
+into the next one (RowTeam:canTurn): at the very beginning of a row nobody gets to a chopper without a wagon.
 
 The full one unloads in the yard and comes back, if what stands does not go into the wagon at the pipe
 (features/silo_trips.feature). On its way it is alone (team.Alone): it goes where the crew will be, not where it is: beside the lane
@@ -82,6 +83,9 @@ RowTeam.DEFAULTS = {
     comesIn = 14,               -- m behind its place at the pipe it comes onto the lane, if nobody is at the pipe
     turnRoom = 34,              -- m round a corner where the crew turns (the head end of a bed: more)
     holdAt = 25,                -- m before the end of a row the chopper waits for that place
+    lastsFor = 8,               -- m of the next row the wagon at the pipe has to hold too, with nobody behind it: another one
+                                -- can get behind the chopper there; ...
+    lastsOut = 22,              -- ... several crews: the chopper is out of the end of the field (team.Ends), the others can use it
     looksAhead = 45,            -- m ahead on its way one looks for such a place
     gateRoom = 20,              -- m round the gate where only one drives at a time
     meetApart = 4.6,            -- m between the middles of two that pass each other, at least
@@ -891,8 +895,16 @@ function RowTeam:toEnd()
 end
 function RowTeam:isSure()
     local k, r = self.lead, self.rows.rows[self.row]
-    return self.beside and k ~= nil and self.planned[self.row] and not self.outdated and not r.change and self.fills[k] + math.max(0, r.length - self.cut) * r.pass.width * self.litres
+    return self.beside and k ~= nil and self:canTurn() and self.planned[self.row] and not self.outdated and not r.change and self.fills[k] + math.max(0, r.length - self.cut) * r.pass.width * self.litres
             / self.models[k].trailerSpec.load.capacity < 0.99
+end
+--- may the crew go into the turn after its row: somebody is behind the one at the pipe, or that one lasts until they are out of
+--- the turn again and well into the next row
+function RowTeam:canTurn()
+    local D, k, r, n = RowTeam.DEFAULTS, self.lead, self.rows.rows[self.row], self.rows.rows[self.row + 1]
+    if not k or self.second or not n or not self.field.gate then return true end
+    local m2 = math.max(0, r.length - self.cut) * r.pass.width + math.min(self.ends and D.lastsOut or D.lastsFor, n.length) * n.pass.width
+    return self.fills[k] + m2 * self.litres / self.models[k].trailerSpec.load.capacity < Beside.DEFAULTS.fullFill
 end
 function RowTeam:isWithThem(k)
     if k == self.lead then return self.state[k] == "crew" end
@@ -1089,9 +1101,10 @@ function RowTeam:planRow(i, cut)
     end
 end
 
---- is the one at the pipe full where no change is planned, or will be before it comes out of the next turn
+--- is the one at the pipe full where no change is planned, or will be before they are out of the next turn (RowTeam:canTurn: the
+--- chopper stops where it waits for the end of the field as well, nobody turns or comes through there)
 function RowTeam:isFullNow(i, cut)
-    local r, lead = self.rows.rows[i], self.lead
+    local D, r, lead = RowTeam.DEFAULTS, self.rows.rows[i], self.lead
     if self.halts then return true end
     -- (a change is planned: within the row that sees to a full one itself; at its end: unless it is full before that)
     if r.change and r.change.from == lead and (r.change.at or self.fills[lead] < Beside.DEFAULTS.fullFill) then return false end
@@ -1101,6 +1114,7 @@ function RowTeam:isFullNow(i, cut)
     local perMetre = r.pass.width * self.litres / self.rigs[lead].trailerSpec.load.capacity
     return self.fills[lead] >= Beside.DEFAULTS.fullFill
             or r.bendFrom ~= nil and here > r.bendFrom - 12 and self.fills[lead] + (r.length - cut) * perMetre > 0.999
+            or self:toEnd() < D.holdAt + 3 and cut > D.lastsOut and not self:canTurn()
 end
 
 --- what RowTeam:think began is done

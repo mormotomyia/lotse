@@ -67,6 +67,7 @@ Traffic.DEFAULTS = {
     maxLevel = 1,
     earlier = 15,           -- m one of a team stops before its line, to stand straight and not in a bend
     pairMemory = 1,         -- s a merge decision is kept without being seen again
+    joins = 30,             -- m past a merge the first one's wagon may still swing back towards the other one (off the road network)
 }
 
 local huge, sqrt, max, min, abs, floor = math.huge, math.sqrt, math.max, math.min, math.abs, math.floor
@@ -705,12 +706,17 @@ end
 
 --- the stop line a keeps for o although o is already in its corridor: o went first at their merge and is not past
 --- the merge point with all of its body yet (its trailer may still slide in from the side), or nil
+--- (off the road network it moves on with the first one's wagon then: in a bend behind the merge, a gate, that cuts the corner
+--- and comes into a's way nearer than it was)
 function Traffic:keptStopLine(a, o)
     local p = self.pairs[a.id < o.id and a.id * 65536 + o.id or o.id * 65536 + a.id]
     if p and p.first == o.id and p.second == a.id and self.time - p.seen <= self.params.pairMemory
-            and p.runFirst == o.run and p.runSecond == a.run and o.s - o.back < p.sFirst then
-        p.seen = self.time
-        return p.sSecond
+            and p.runFirst == o.run and p.runSecond == a.run then
+        local past = o.s - o.back - p.sFirst
+        if past < (o.net and 0 or self.params.joins) then
+            p.seen = self.time
+            return p.sSecond + max(0, past)
+        end
     end
     return nil
 end

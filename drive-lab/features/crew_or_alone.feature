@@ -45,6 +45,21 @@ Feature: An unloader belongs to a crew, or it is on its way alone (lesson 5: dri
     Then the chopper stands, and the next one comes to the pipe and belongs to the crew from then on
     And that holds close to the end of a row too, where one that is on its way alone stops otherwise
 
+  # (2026-12-14, 900x300-4-near of tools/sweep_several.lua: the chopper turned with a full wagon and stood at the very beginning
+  # of the next row without one. Nobody could get behind it there, and it kept the end of the field from all the others.)
+  Scenario: They turn only with a wagon that lasts  [TestCrewOrAlone.testItDoesNotTurnWithAFullWagon, TestEnds.testWithAFullWagonItDoesNotAskForTheEnd, TestAlone.testItComesToTheStandingChopperInstead]
+    Given nobody is behind the one at the pipe
+    And that one would be full before the crew is out of the next turn and clear of the end of the field
+    Then the full one drives off before the turn, and the chopper waits there for the next one
+    And it does not ask for the end of the field until then, others turn or drive through there
+    And one that was to join them in the next row comes to the standing chopper instead
+
+  # (2026-12-14, one chopper, a bed of 120 m by 200 m, three unloaders: the first turns go 80 m across and take 35 s, not 20.
+  # The empty one was in the crew's lane before them, stood there for them to come by, and they stood behind it.)
+  Scenario: Where the next row is far away the turn takes longer  [TestAlone.testTheTurnToARowFarAwayTakesLonger, TestCrewOrAlone.testInAWideBedItIsNotThereBeforeThem]
+    Given the next row is on the other side of a wide bed
+    Then the empty one reckons with a longer turn, and comes into the crew's lane behind them, not ahead of them
+
   # (2026-12-14, fields 6, 29 and 36 of tools/sweep_several.lua: three standstills)
   Scenario: The one at the pipe turns already  [TestAlone.testItDoesNotJoinOnceTheFirstOneIsInItsBend]
     Given the one at the pipe is in its bend at the end of the row already

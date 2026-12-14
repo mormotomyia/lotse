@@ -38,7 +38,7 @@ local Alone = {}
 Alone.DEFAULTS = {
     after = 8,                      -- s after the crew has come into the next row it is there at the earliest
     inTime = 5, beforeTurn = 20,    -- s it is there before them; ... where it has to get past the place they turn at
-    turnTakes = 22,                 -- s from the end of a row to the beginning of the next one, about
+    turnTakes = 22, turnsWithin = 50,   -- s from the end of a row to the beginning of the next one, about, if that is so near (m)
     rowsAhead = 3,                  -- that many rows on it may wait for them
     fullAt = 0.97,                  -- the one at the pipe drives off about then
     lastPlace = 45,                 -- m before the end of a row: later than that the turn is not worked out again
@@ -69,9 +69,15 @@ function Alone.lastPlaceIn(crew, r)
     return crew.ends and r.length - crew.rows.D.stopsBefore - Alone.DEFAULTS.straightens - 2 or huge
 end
 
+--- s from the end of row r (Rows.rows[i]) to the beginning of the next one, about; v: the chopper's speed
+function Alone.turnTakes(r, v)
+    local D = Alone.DEFAULTS
+    return D.turnTakes + max(0, abs(r.uNext or 0) - D.turnsWithin) / v
+end
+
 --- where it can join, in order: { row, along, waits (beside the lane), full (the one at the pipe will be full there), starts (s
---- from now the row begins), next (a later row), most (it may wait that far on; mostLate: if it is not there before they
---- come into the row), latest (s after the row has begun) }
+--- from now the row begins), turns (s the turn into it takes), next (a later row), most (it may wait that far
+--- on; mostLate: if it is not there before they come into the row), latest (s after the row has begun) }
 local function places(crew, k, i, cut)
     local D, rows, v = Alone.DEFAULTS, crew.rows.rows, crew.chopperWay.speed
     local out = {}
@@ -88,7 +94,7 @@ local function places(crew, k, i, cut)
     local gap, up = behind(lead, own, 0), crew.followSpeed or require("team.RowTeam").DEFAULTS.followSpeed
     local capacity = crew.models[crew.lead].trailerSpec.load.capacity
     local litres = (D.fullAt - crew.fills[crew.lead]) * capacity
-    local starts = -cut / v
+    local starts, turns = -cut / v, 0
     for j = i, min(i + D.rowsAhead, #rows) do
         local r = rows[j]
         local perMetre = r.pass.width * crew.litres
@@ -107,7 +113,7 @@ local function places(crew, k, i, cut)
                     local on = along + share * (most - along)
                     -- (this row: worked out from how long it takes, inTime)
                     if n == 1 or j > i and on > out[#out].along + 10 then
-                        out[#out + 1] = { row = j, along = on, waits = true, starts = starts, most = most, next = j > i,
+                        out[#out + 1] = { row = j, along = on, waits = true, starts = starts, turns = turns, most = most, next = j > i,
                                           mostLate = last - over - gap }
                     end
                 end
@@ -129,15 +135,16 @@ local function places(crew, k, i, cut)
         end
         litres = litres - (r.length - from) * perMetre
         if litres <= 0 then break end
-        starts = starts + r.length / v + D.turnTakes
+        turns = Alone.turnTakes(r, v)
+        starts = starts + r.length / v + turns
     end
     return out
 end
 
 --- would it be where the crew turns into row j, on its way there (trace), when they do or shortly before
-local function meetsTurn(crew, j, starts, trace)
+local function meetsTurn(crew, j, starts, turns, trace)
     local D, c = Alone.DEFAULTS, crew:turnPlace(j - 1)
-    local from = max(0, starts - D.turnTakes - D.beforeTurn)
+    local from = max(0, starts - turns - D.beforeTurn)
     for n = math.floor(from / Round.DEFAULTS.checkEvery) + 1, #trace do
         local p = trace[n]
         if (p.x - c.x) ^ 2 + (p.z - c.z) ^ 2 < c.r ^ 2 or (p.tx - c.x) ^ 2 + (p.tz - c.z) ^ 2 < (c.r + 5) ^ 2 then return true end
@@ -151,10 +158,10 @@ local function inTime(crew, p, seconds, trace, byRoad)
     local D, v = Alone.DEFAULTS, crew.chopperWay.speed
     if p.waits then
         local early = p.starts + p.along / v - D.inTime - seconds
-        if p.next and crew.ends then return min(early, p.starts - D.turnTakes - D.beforeTurn - seconds) >= 0 end
+        if p.next and crew.ends then return min(early, p.starts - p.turns - D.beforeTurn - seconds) >= 0 end
         if p.next then
             return early >= 0 and (p.along <= p.mostLate or seconds + D.inTime <= p.starts)
-                    and not meetsTurn(crew, p.row, p.starts - byRoad, trace)
+                    and not meetsTurn(crew, p.row, p.starts - byRoad, p.turns, trace)
         end
         if early >= 0 then return true end
         local on = p.along - early / (1 / v - 1 / require("team.RowTeam").DEFAULTS.followSpeed) + 2
@@ -270,7 +277,9 @@ local function isStale(crew, i, cut)
     local c = crew.called
     local k = c.k
     if c.row < i then return true end
-    if c.row > i or crew.turning then return false end
+    -- (nobody is at the pipe: the chopper stands here, they do not come into the next row before it is there)
+    if crew.turning then return false end
+    if c.row > i then return not crew.lead end
     local r = crew.rows.rows[i]
     if not crew.lead then
         -- (beyond the place at the pipe of the standing chopper: it cannot back up to it)

@@ -27,6 +27,18 @@ function TestAlone:testItDoesNotJoinOnceTheFirstOneIsInItsBend()
     lu.assertNil(c.joined)
 end
 
+function TestAlone:testItComesToTheStandingChopperInstead()
+    -- it was to join them in the next row; the one at the pipe was full before the end of this one
+    local c = crew(370)
+    c.called.row, c.called.again, c.time = 2, 1, 0
+    c.rigDrivers = { [2] = { isFinished = function() return true end } }
+    Alone.update(c, 1, 370, true, 0.05)
+    lu.assertFalse(c.called.stale, "somebody is at the pipe: they will come by")
+    c.lead = nil
+    Alone.update(c, 1, 370, true, 0.05)
+    lu.assertTrue(c.called.stale)
+end
+
 function TestAlone:testWhoWaitsForItsCrewHoldsNobodyUp()
     local c = setmetatable({ called = { k = 2 }, lead = 1, state = { "crew", "coming", "leaving" }, pool = { speeds = { 0, 0, 0 } } },
             { __index = RowTeam })
@@ -35,6 +47,16 @@ function TestAlone:testWhoWaitsForItsCrewHoldsNobodyUp()
     lu.assertFalse(c:waitsOnPurpose(3))
     c.pool.speeds[2] = 3
     lu.assertFalse(c:waitsOnPurpose(2))
+end
+
+function TestAlone:testTheTurnToARowFarAwayTakesLonger()
+    -- (measured in the lab: 38 to 45 m away 19 to 22 s, 60 m 26 s, 83 m 34 s)
+    local v = 10 / 3.6
+    lu.assertEquals(Alone.turnTakes({ uNext = 38 }, v), Alone.DEFAULTS.turnTakes)
+    lu.assertAlmostEquals(Alone.turnTakes({ uNext = 60 }, v), 26, 1.5)
+    lu.assertAlmostEquals(Alone.turnTakes({ uNext = -83 }, v), 34, 1.5)
+    -- (round a corner, and after the last row)
+    lu.assertEquals(Alone.turnTakes({}, v), Alone.DEFAULTS.turnTakes)
 end
 
 function TestAlone:testItIsNotSentToTheVeryEndOfARow()

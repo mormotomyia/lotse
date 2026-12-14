@@ -8,14 +8,14 @@ Several crews on one field, a bed each (features/several_choppers.feature): who 
   An end is used by the crews that turn there, or by the others that drive through it (full ones on their way off,
   empty ones coming back, one that is further behind its crew), not by both at once. Whoever has asked longer goes first;
   while one kind is in there, more of it may follow, unless one of the other kind has waited longer.
-  A crew asks `asks` s before the end of its row, with a wagon at its pipe. It is let in only if whoever has the strip it goes into next has left it
+  A crew asks `asks` s before the end of its row, with a wagon at its pipe that lasts through the turn. It is let in only if whoever has the strip it goes into next has left it
   or is let in here too: so nobody in there waits for somebody who waits outside.
   Two neighbours use the strip between their beds in turn (a pass up, the other's pass down, ...) until `wide` m are cut.
   Where two crews' ways meet at the end of a strip (a zone) there is only one at a time: first the one that comes out.
 
 Ends.new(field (Rows.block, headland, strip), crews (by bed, from +x on)); a crew as team.RowTeam:
   row, turning, beside, over, chopper, rows.rows[i] = { pass, length }, isSure() (the wagon at its pipe holds the rest of the row),
-  toEnd() (m its chopper has to the end of its row),
+  canTurn() (that wagon lasts through the next turn, or the next one is there), toEnd() (m its chopper has to the end of its row),
   members() (the unloaders that turn with it: their numbers), others() (those that drive through on their own),
   restOfWay(k) (places { x, z, yaw } on the rest of unloader k's way), against(k, crew, n, inside) (do unloader k and the other crew's n come against each other on the rest of their ways),
   waitsFor(k) (nobody is at its pipe, k comes), comesTooEarly(k, end), isBehindThem(k) (in their row, behind the one at the pipe), isAheadOfThem(k) (full, in the crew's lane before it), box(k) (unloader k: { x, z, tx, tz }), ahead(k or "chopper", inside(x, z), far) (m on its way to the first place inside)
@@ -289,7 +289,7 @@ function Ends:update(dt)
         local asks, seen = {}, {}
         for _, crew in ipairs(self.crews) do
             if not crew.over and not crew.turning and endOf(crew, crew.row) == E.name and not E.crews[crew] then
-                if crew.beside and crew:toEnd() < D.asks * crew.chopperWay.speed then
+                if crew.beside and crew:canTurn() and crew:toEnd() < D.asks * crew.chopperWay.speed then
                     seen[crew] = true
                     asks[#asks + 1] = { crew = crew, key = crew, ready = self:ready(crew, E) }
                 end
