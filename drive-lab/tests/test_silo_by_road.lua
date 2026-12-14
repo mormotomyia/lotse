@@ -31,7 +31,7 @@ local runs = {}
 local function drive(across, length, more)
     more = more or {}
     local key = { across, length }
-    for _, k in ipairs({ "unload", "choppers", "unloaders", "place", "others" }) do key[#key + 1] = k .. tostring(more[k]) end
+    for _, k in ipairs({ "unload", "choppers", "unloaders", "place", "others", "roadSpeeds" }) do key[#key + 1] = k .. tostring(more[k]) end
     key = table.concat(key, " ")
     if runs[key] then return runs[key] end
     local n = more.choppers or 1
@@ -44,7 +44,7 @@ local function drive(across, length, more)
     end
     for i = 1, more.unloaders or 2 * n do
         vehicles[#vehicles + 1] = { name = string.char(64 + i), vehicle = "rig", tractor = "fendt1050", trailer = "cargos750",
-                                    beside = { of = "H" .. ((i - 1) % n + 1) } }
+                                    roadSpeed = more.roadSpeeds and more.roadSpeeds[i], beside = { of = "H" .. ((i - 1) % n + 1) } }
     end
     for _, v in ipairs(more.others or {}) do vehicles[#vehicles + 1] = v end
     runs[key] = Lab.runMany({ network = NETWORK, field = field, vehicles = vehicles, maxTime = more.maxTime or 2500 })
@@ -146,6 +146,30 @@ function TestSiloByRoad:testItComesInWithoutAStop()
         if s.t > t.off and s.t < t.silo - 10 then slowest = math.min(slowest, s.speed) end
     end
     lu.assertTrue(slowest > 1.5, "out: down to " .. slowest .. " m/s")
+end
+
+function TestSiloByRoad:testAsFastAsSetInAutoDrive()
+    local set = { 63 / 3.6, 25 / 3.6 }
+    local r = drive(120, 130, { place = FURTHER_OFF, roadSpeeds = set })
+    F.assertAllInTheWagons(r)
+    local whole = {}
+    for _, t in ipairs(r.trips) do
+        if t.there then
+            local fastest = 0
+            for _, s in ipairs(unloader(r, t.k).samples) do
+                if s.t > t.off and s.t < t.there then fastest = math.max(fastest, s.speed) end
+            end
+            lu.assertTrue(fastest < set[t.k] + 0.3, string.format("%d drives %.1f m/s", t.k, fastest))
+            lu.assertTrue(fastest > 0.85 * set[t.k], string.format("%d only drives %.1f m/s", t.k, fastest))
+            -- (reckoned with its own speed; has it to wait it takes longer)
+            local took = t.there - t.sets
+            lu.assertTrue(t.reckoned > 0.85 * took - 10 and t.reckoned < 1.15 * took, string.format("%d: %.0f s, reckoned %.0f", t.k, took, t.reckoned))
+            whole[t.k] = took
+        end
+    end
+    lu.assertNotNil(whole[1])
+    lu.assertNotNil(whole[2])
+    lu.assertTrue(whole[1] < whole[2])
 end
 
 --- does not come in time: the chopper waits, nothing is lost

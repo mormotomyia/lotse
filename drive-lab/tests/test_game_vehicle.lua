@@ -143,6 +143,17 @@ function TestGameVehicle:testATractorWithATrailer()
 end
 
 -- Scenario: Where it is, every frame
+function TestGameVehicle:testItsSpeedByRoadIsTheOneSetInAutoDrive()
+    local env = mod()
+    local v = tractor(env)
+    local most = env.Lotse.VehicleReader.new(v).model.maxSpeed
+    lu.assertAlmostEquals(env.Lotse.VehicleReader.new(v).model.roadSpeed, most, 1e-9, "without AutoDrive: as fast as it can")
+    v.ad = { stateModule = { getSpeedLimit = function() return 18 end } }
+    lu.assertAlmostEquals(env.Lotse.VehicleReader.new(v).model.roadSpeed, 5, 1e-9)
+    v.ad.stateModule.getSpeedLimit = function() return 255 end
+    lu.assertAlmostEquals(env.Lotse.VehicleReader.new(v).model.roadSpeed, most, 1e-9)
+end
+
 function TestGameVehicle:testWhereItIs()
     local env = mod()
     local yaw = 0.5

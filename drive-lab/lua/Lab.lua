@@ -875,7 +875,11 @@ function Lab.runMany(challenge, opts)
                     if #crew.first < 2 then crew.first[#crew.first + 1] = #pool.makeRigs + 1 end
                 end
                 local k = #crew.makeRigs + 1
-                crew.makeRigs[k] = function(p) return makeVehicle("rig", p, spec.trailer, spec.tractor) end
+                crew.makeRigs[k] = function(p)
+                    local v = makeVehicle("rig", p, spec.trailer, spec.tractor)
+                    v.roadSpeed = spec.roadSpeed
+                    return v
+                end
                 crew.fills[k] = spec.beside.fill or 0
                 crew.how[k] = { reverseSpeed = spec.reverseSpeed or 2,
                                 lateralAcceleration = spec.lateralAcceleration or RowTeam.DEFAULTS.lateralAcceleration }
@@ -965,7 +969,7 @@ function Lab.runMany(challenge, opts)
             course = Course.new(spec.sections, { roundCorners = spec.roundCorners })
         end
         local v = makeVehicle(kind, start or startPose(spec, course), spec.trailer, spec.tractor, params)
-        local driver = Driver.new(v, course, { speed = leader and o.team ~= false and Beside.DEFAULTS.catchUpSpeed
+        local driver = Driver.new(v, course, { speed = leader and o.team ~= false and max(Beside.DEFAULTS.catchUpSpeed, spec.roadSpeed or 0)
                                                        or spec.speed,
                                                reverseSpeed = spec.reverseSpeed or crew and 2 or nil,
                                                lateralAcceleration = spec.lateralAcceleration

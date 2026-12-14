@@ -27,6 +27,7 @@ Where the numbers come from (names as in the game's scripts):
   trailer axles        its wheels; steered ones: wheel.steering, spec_attachable.steeringAxle...; castering ones not
   load                 spec_fillUnit: where the game aims a chopper's pipe
   header               the attached cutter: its working width (getAIMarkers), its size
+  roadSpeed            AutoDrive's speed limit for the vehicle, without AutoDrive its top speed
 Steering: the game turns every steered wheel in proportion to rotatedTime, so between straight ahead and full lock they
 do not agree on one centre. Its own getSteeringRotTimeByCurvature takes the wheel that gets there first; the others lag
 behind, and the vehicle turns up to 30 % less than asked for (a Jaguar 990 on tracks). Here the wheels' side slip
@@ -293,6 +294,13 @@ local function chopperOf(vehicle, centre, params, hung)
     return params
 end
 
+--- m/s by road: the limit the player has set in AutoDrive (km/h; its top speed unless he has changed it)
+local function roadSpeedOf(vehicle, most)
+    local state = vehicle.ad ~= nil and vehicle.ad.stateModule or nil
+    if state == nil or state.getSpeedLimit == nil then return most end
+    return min(most, state:getSpeedLimit() / 3.6)
+end
+
 function Reader.new(vehicle)
     local why = refuses(vehicle)
     if why then return nil, why end
@@ -328,6 +336,7 @@ function Reader.new(vehicle)
     local origin = { x = 0, z = 0, yaw = 0 }
     self.model = chops and Vehicles.chopper(origin, params) or Vehicles.rig(origin, params)
     if not chops then self.model.hasTrailer = self.hasTrailer end
+    self.model.roadSpeed = roadSpeedOf(vehicle, self.model.maxSpeed)
     self.steers = steeringOf(vehicle, centre)
     self.state = { pose = {}, trailer = self.hasTrailer and {} or nil }
     self:update()

@@ -21,7 +21,8 @@ the field: on recorded tracks only, not on the map's roads, clear of the junctio
 there: the one nearest the field is called first. (Is there no such place on the way, they wait one behind the other at the
 gate: the last of them may stand on the road.)
 
-The ways by road are the same each time: worked out once for rigs of the same radius, a little each frame (team.Thinking).
+The ways by road are the same each time: worked out once for rigs of the same radius and speed, a little each frame
+(team.Thinking). rig.roadSpeed (m/s): as fast as it may drive by road (in the game: what is set in AutoDrive).
 
 Trips.connect(network, field, at, silo, rig (a model)) -> { g (the network in the field's frame, the track in it), gate (for the
   field), out, back (node ids of the track's ends), silo }, or nil, why
@@ -48,7 +49,7 @@ local Thinking = require("team.Thinking")
 local Trips = {}
 Trips.__index = Trips
 Trips.DEFAULTS = {
-    speed = 40 / 3.6,           -- m/s by road (agreed as the most they drive)
+    speed = 40 / 3.6,           -- m/s by road of a rig without a roadSpeed
     follow = 25 / 3.6,          -- m/s of one that works for nobody, off the road
     lateralAcceleration = 1,    -- m/s^2 in bends, as on the field
     acceleration = 1,           -- m/s^2 reckoned with, speeding up and braking
@@ -79,9 +80,10 @@ function Trips.new(pool, q, opts)
     self.fleet = Fleet.new(q.g, nil, { areas = self.areas, maxCut = opts and opts.maxCut })
     for k, rig in ipairs(pool.models) do
         local radius = RouteCourse.minRadius(rig)
-        local key = string.format("%.1f %.1f %.1f", radius, rig.minTurningRadius, backOf(rig))
+        local speed = rig.roadSpeed or self.D.speed
+        local key = string.format("%.1f %.1f %.1f %.1f", radius, rig.minTurningRadius, backOf(rig), speed)
         if not self.ways[key] then
-            local ways = {}
+            local ways = { speed = speed }
             self.ways[key] = ways
             ways.job = pool.thinking:start(function() self:plan(ways, k, rig, radius) end)
         end
@@ -95,12 +97,12 @@ end
 -- the ways by road
 
 --- s it takes to each point of a section, as the driver drives it: no faster than its bends allow, braked for in time
-local function times(sec, D)
+local function times(sec, D, speed)
     local pts, v2, T = sec.points, {}, { 0 }
     local n = #pts
     local last = 0              -- (it stops at its end)
     for i = n, 1, -1 do
-        local most = D.speed ^ 2
+        local most = speed ^ 2
         local k = abs(pts[i].curvature)
         if k > 1e-6 then most = min(most, D.lateralAcceleration / k) end
         last = min(most, last + 2 * D.acceleration * (i < n and pts[i + 1].s - pts[i].s or 0))
@@ -120,7 +122,7 @@ end
 
 --- m's way by road to a node, for rigs like k: { course (its one section), nodes, routeS (by node: m along it), wide, times }; or
 --- nil, why
-function Trips:leg(k, m, to)
+function Trips:leg(k, m, to, speed)
     local plan = coroutine.create(function() return self.fleet:wayTo(m, to) end)
     -- (it hands on with the units it took; in the end: the route, the corners, how often it was planned again, the course)
     local ok, route, built, _, course
@@ -141,7 +143,7 @@ function Trips:leg(k, m, to)
         count = count + n
         if count >= 20 * each then Thinking.spend(count / each); count = 0 end
     end)
-    return { course = sec, nodes = route.nodes, routeS = known.routeS, wide = known.wide, times = times(sec, self.D) }
+    return { course = sec, nodes = route.nodes, routeS = known.routeS, wide = known.wide, times = times(sec, self.D, speed) }
 end
 
 --- m along a way back where one may rest, the one nearest the field first
@@ -205,11 +207,11 @@ end
 function Trips:plan(ways, k, rig, radius)
     local m = { id = 0, at = self.q.out, radius = radius,
                 steerRadius = max(rig.minTurningRadius + 1, self.fleet.p.steerShare * radius) }
-    local out, why = self:leg(k, m, self.q.silo)
+    local out, why = self:leg(k, m, self.q.silo, ways.speed)
     if not out then self.why = "to the silo: " .. why; return end
     m.at, m.prev, m.route = self.q.silo, out.nodes[#out.nodes - 1], out.nodes
     local back
-    back, why = self:leg(k, m, self.q.back)
+    back, why = self:leg(k, m, self.q.back, ways.speed)
     if not back then self.why = "back from the silo: " .. why; return end
     back.rests = self:restsOn(back, rig)
     out.parts, back.parts = cutUp(out, {}), cutUp(back, back.rests)
@@ -358,7 +360,7 @@ function Trips:speedOf(k)
     local t = self.trip[k]
     if not t or not t.leg then return nil end
     local n = self.pool.drivers[k]:sectionIndex() - t.section + 1
-    return n >= 1 and n <= t.part and self.D.speed or nil
+    return n >= 1 and n <= t.part and self.ways[k].speed or nil
 end
 
 return Trips

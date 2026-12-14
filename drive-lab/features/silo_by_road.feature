@@ -73,8 +73,7 @@ Feature: The full unloader drives to the silo by road and comes back (lesson 5: 
     Then an empty one that comes in later takes its way as if that one were gone
 
   # (decided by the user, 2026-12-14; until then 40 km/h for everyone)
-  @wanted
-  Scenario: As fast as set in AutoDrive  [wanted]
+  Scenario: As fast as set in AutoDrive  [TestSiloByRoad.testAsFastAsSetInAutoDrive, TestGameVehicle.testItsSpeedByRoadIsTheOneSetInAutoDrive]
     Given each vehicle has its speed limit in AutoDrive (the vehicle's own top speed, unless the player has changed it)
     Then by road it drives no faster than that, and slower in bends by itself
     And how long the way takes is reckoned with that speed
