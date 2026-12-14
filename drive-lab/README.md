@@ -21,6 +21,7 @@ Every challenge the user gives must be solved, within that challenge's own limit
 | `lua/team/Pattern.lua` | In which order a chopper cuts a field: a spiral, a bed; the field split into beds. |
 | `lua/team/Rows.lua`, `RowTeam.lua`, `TurnOrder.lua` | Row by row over a field with one unloader or more: the ways with the turns, all speeds, who goes first where in a turn, and where an empty one waits for the crew. |
 | `lua/team/Crews.lua`, `Ends.lua`, `Behind.lua` | Several choppers, a bed each: one pool of unloaders, who may go where at the ends of the field, and the unloader behind its chopper at the first cut between two beds. |
+| `lua/team/Thinking.lua` | What takes long to work out (a row with its turn, a way back to the crew), a little each frame: one queue for all crews. |
 | `lua/team/Changes.lua`, `Round.lua` | Where the next unloader takes over from the full one; the ways off the field to the yard and back, clear of whoever else is on its way. |
 | `lua/world/CropField.lua` | The standing maize (simulation). |
 | `tools/sweep_several.lua` | How often several choppers on one field get stuck or break a rule: 60 different fields, `one <n> why` explains a standstill. |
