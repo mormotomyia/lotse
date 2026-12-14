@@ -57,6 +57,7 @@ local Course = require("drive.Course")
 local RowTeam = {}
 RowTeam.__index = RowTeam
 RowTeam.DEFAULTS = {
+    roundGap = 8,               -- m more a full one keeps behind the others on the headland's first round
     behindFull = 3.3,           -- m/s, the next one behind a full one that leaves by the gate after the headland's first round
     turnSpeed = 15 / 3.6,       -- m/s, the unloader on its way round ...
     followSpeed = 25 / 3.6,     -- m/s, the second one, closing up; a full one on its way off, an empty one back
@@ -190,7 +191,7 @@ function RowTeam.newCrew(field, makeChopper, makeRigs, opts)
     self.ending = {}                        -- (several crews: the bed is done, off the field from where its way ends)
     self.before = {}                        -- (full ones that drive on ahead of the others in their lane)
     self.followers = {}                     -- (full ones in the lane between two beds, behind the others: in which row)
-    self.goRound = {}                       -- (full ones behind the others on the first round of the headland, to its end)
+    self.goRound = {}                       -- (full ones behind the others on the first round of the headland, to its end: since which row)
     self.state, self.ways, self.zeroS, self.rigSpeeds = pool.state, pool.ways, pool.zeroS, pool.speeds
     self.row, self.beside, self.time, self.cut = 1, true, 0, 0
     local crew = opts.crew or { 1, pool.makeRigs[2] and 2 or nil }
@@ -546,7 +547,7 @@ function RowTeam:change()
     local change = self.rows.rows[self.row].change
     if change and change.follows then
         self.followers[self.lead] = self.row
-        self.goRound[self.lead] = self.rows.rows[self.row].pass.round == 1 or nil
+        self.goRound[self.lead] = self.rows.rows[self.row].pass.round == 1 and self.row or nil
     end
     self.before[self.lead] = change and not change.follows and not change.out or nil
     self.state[self.lead] = "leaving"
@@ -1348,6 +1349,14 @@ function RowTeam:update(fills, dt)
             speeds[k] = 0
         end
     end
+    for k, j in pairs(self.goRound) do
+        -- (well behind them: at a corner they stand out on the grass, beside its way, and then turn in front of it)
+        local last = next2 and rows[j].enters[next2] and next2 or lead
+        if last and rows[j].enters[last] and r.pass.opens and not r.pass.maize then
+            local ahead = self:alongRow(last, j) - self:alongRow(k, j) - D.roundGap
+            speeds[k] = math.min(speeds[k], Beside.stopWithin(ahead - behind(self.rigs[last], self.rigs[k], 0), self.rigs[k].deceleration, 1))
+        end
+    end
     if lead then
         -- (beside: team.Beside says)
         speeds[lead] = self.beside and math.huge or D.turnSpeed
@@ -1425,7 +1434,13 @@ function RowTeam:update(fills, dt)
     local from = self.turning and rows[i - 1]
     if from and from.pass.opens and not r.pass.opens then
         -- (a full one turns off by the gate in front of it)
-        for k in pairs(self.free) do if self.state[k] == "leaving" then speeds[lead] = math.min(speeds[lead], D.behindFull) end end
+        local E = Rows.edge(self.field)
+        for k in pairs(self.free) do
+            local v = self.rigs[k]
+            if self.state[k] == "leaving" and v.tx > E.x0 and v.tx < E.x1 and v.tz > E.z0 and v.tz < E.z1 then
+                speeds[lead] = math.min(speeds[lead], D.behindFull)
+            end
+        end
     end
     if from and from.pass.opens and not r.pass.opens and self:isCloseBehind(lead) then
         -- (it loaded close behind the chopper: that gets away from it first)

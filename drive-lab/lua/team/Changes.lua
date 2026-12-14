@@ -21,6 +21,7 @@ Changes.DEFAULTS = {
     full = 0.95,            -- the wagon is so full then (the rest: it is never quite as reckoned)
     enough = 0.995,         -- ... without a next change it may become so full
     fromStart = 80, toEnd = 35,
+    roundFirst = 35,        -- m more from the start of a pass that begins in a bend through the maize (team.Corner)
 }
 
 function Changes.key(from, pass, atEnd) return from .. " " .. pass .. (atEnd and " end" or "") end
@@ -52,7 +53,8 @@ function Changes.plan(passes, opts)
                 taken = starts[i + 1]
             else
                 local at = math.min(L - D.toEnd, (upTo - starts[i]) / perMetre[i])
-                local first = math.max(D.fromStart, (taken - starts[i]) / perMetre[i] + D.fromStart)
+                local fromStart = D.fromStart + (passes[i].through and D.roundFirst or 0)
+                local first = math.max(fromStart, (taken - starts[i]) / perMetre[i] + D.fromStart)
                 if i == (opts.first or 1) then first = math.max(first, (opts.ready or 0) + D.fromStart) end
                 if at >= first and not refused[Changes.key(k, i)] and not (opts.atEndOnly and opts.atEndOnly[i]) then
                     change, pass = { from = k, to = k + 1, at = at }, i

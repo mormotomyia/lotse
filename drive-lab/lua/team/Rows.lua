@@ -109,7 +109,7 @@ Rows.DEFAULTS = {
     short = 0.1, ontoLine = 8, -- ... it ends so far short of its line (the steering lags: it comes out beyond), and m until it is on it
     cutsOn = 0.2,           -- m the header goes on past the edge of the field before the chopper backs up, ...
     cutsOver = 0.65,        -- ... further in past the end of the maize: what the bend on the round before has left there
-    pastHeader = 0.65,      -- m more than half the header and half itself an unloader is beside a chopper that backs up (rule A: 0.5)
+    pastHeader = 0.6,      -- m more than half the header and half itself an unloader is beside a chopper that backs up (rule A: 0.5)
     toEdge = 0.4,           -- m of the grass that has to be left beside it
     toGrass = 35,           -- m an unloader takes to come out onto the grass before a corner of the first round, at least ...
     steeper = 5.5,          -- ... or so many times as far as it goes to the side
@@ -119,7 +119,7 @@ Rows.DEFAULTS = {
     entersAt = 1,           -- m: they come in so far beside the middle of the gate, to where the chopper drives on
     outerRadius = 15,       -- m
     tighterBends = { 1, 0.95, 0.9 },    -- times its bend round a corner through the maize, where there is no room for that
-    roomAhead = 5.6,        -- m from its front to the chopper's header, standing: rule A
+    roomAhead = 6.2,        -- m from its front to the chopper's header, standing or nearly: rule A
     stopsWithin = 0.3,      -- m past the end of its work the chopper stops
     cutsIn = 14,            -- m before the end of a row a full one's wagon may come over the others' lane
     behindIt = 7,           -- m from its front to a chopper's rear an unloader is out on the grass where it goes past it
@@ -670,8 +670,10 @@ function Rows:outerBend(i, k, line, radius, stands, ahead)
         while ahead and wide <= most and not isPast() do wide = wide + 0.25 end
         while wide <= most do
             local bend = Corner.rig(C.line - line, onto, r, C.from, wide)
-            if not stands or Corner.room(C, self.vehicle, u.rig, u.half + D.pastHeader - 0.05, bend, stands,
-                    row.workTo + D.stopsWithin - base) > D.roomAhead then return bend end
+            -- (beside no row it cuts: the chopper stands before its bend already as it comes past)
+            local at = row.pass.opens and C.from * (C.radius + D.settleLeast) or row.workTo + D.stopsWithin - base
+            if not stands or Corner.room(C, self.vehicle, u.rig, u.half + 0.55, bend, row.pass.opens and at - 20 or stands, at)
+                    > (row.pass.opens and 1000 or D.roomAhead) then return bend end
             wide = wide + 0.25
         end
     end
@@ -725,7 +727,7 @@ function Rows:roundThrough(i, k, first, atPipe, fill)
     if nextPass.opens then
         bend = Corner.rig(C.line - line, onto, radius, C.from)
     else
-        bend, why = self:outerBend(i, k, line, radius, first and atPipe and stands - base)
+        bend, why = self:outerBend(i, k, line, radius, first and (atPipe or pass.opens) and stands - base)
         if not bend then return nil, why end
     end
     local begins = base + bend.begins
