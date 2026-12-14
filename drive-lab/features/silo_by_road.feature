@@ -72,6 +72,13 @@ Feature: The full unloader drives to the silo by road and comes back (lesson 5: 
     Given a full one that leaves the field
     Then an empty one that comes in later takes its way as if that one were gone
 
+  # (decided by the user, 2026-12-14; until then 40 km/h for everyone)
+  @wanted
+  Scenario: As fast as set in AutoDrive  [wanted]
+    Given each vehicle has its speed limit in AutoDrive (the vehicle's own top speed, unless the player has changed it)
+    Then by road it drives no faster than that, and slower in bends by itself
+    And how long the way takes is reckoned with that speed
+
   @wanted
   Scenario: A silo one has to reverse to  [wanted]
     Given the marker is reached in reverse only
