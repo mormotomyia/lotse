@@ -124,11 +124,11 @@ Rows.DEFAULTS = {
     tighterBends = { 1, 0.95, 0.9 },    -- times its bend round a corner through the maize, where there is no room for that
     roomAhead = 6.2,        -- m from its front to the chopper's header, standing or nearly: rule A
     stopsWithin = 0.3,      -- m past the end of its work the chopper stops
-    cutsIn = 14,            -- m before the end of a row a full one's wagon may come over the others' lane
+    besideThem = 40,        -- m on from where a full one is out beside the others its wagon may cut in over their lane: it is ahead of them
     behindIt = 7,           -- m from its front to a chopper's rear an unloader is out on the grass where it goes past it
     pastFull = 12,          -- m from where a full one stands in their lane to where the next one changes to the other side before it
     toSide = 22,            -- m to change from one side of the lane to the other on the headland's first round
-    straightOn = 3,         -- m it drives straight on out there, at least
+    straightOn = 8,         -- m it drives straight on out there, at least
     ontoGrass = 75, slotShort = 2.5, -- m: is the first row shorter, the one at the pipe drives so far beside the chopper's way there
     twoLanes = 80,          -- m of the first row, at least, for them to drive beside each other there
     startBehind = 2,        -- m more than its place the one at the pipe sets off behind the chopper: rule A's gap, standing
@@ -1282,7 +1282,7 @@ function Rows:pullsOut(i, k, nextOne, begins, over, ahead)
     -- (off the field beside the lane the others go on in)
     local edge, half = left * (u.lateral + aside - u.half - D.laneGap), chopper.headerWidth / 2
     -- (round a corner through the maize it goes long before them: its wagon cuts in a little before the end of the row)
-    local to = self.rows[i + 1] and self.rows[i + 1].curve and L - D.cutsIn or L
+    local to = self.rows[i + 1] and self.rows[i + 1].curve and min(L, over + D.besideThem) or L
     local lane = area(row.pass, { { over - D.laneBack, -left * half }, { to, -left * half }, { to, edge }, { over - D.laneBack, edge } })
     -- (out of the strip between two beds only the way the next crew does not come from)
     local ok, why = self:leave(k, i, over, left * (u.lateral + aside), row.pass.standing, lane, ahead,
