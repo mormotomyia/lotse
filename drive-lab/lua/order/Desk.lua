@@ -1,0 +1,477 @@
+--[[
+drive-lab - order.Desk (the mod side: the decisions)
+Copyright (C) 2026 fs25-ai-perf contributors
+License: GNU General Public License v3.0 or later, see LICENSE.
+
+What the player sees and can press (features/orders.feature): the order he is making or that is at work (one at a time),
+the window of the rig he sits in, and the list of all his rigs. It decides everything; the game part
+(game/FS25_Lotse/scripts) reads the game into a `world`, shows what stands here and passes on what is pressed.
+
+Desk.new({ words (by kind, for order.Names), crews (whoever drives, below), saved (desk:saved()) })
+desk:look(world)           what there is now; before anything else, and again whenever it may have changed
+   world = { rigs = { { id, machine (what the game calls it, with what hangs on it), plain (the vehicle alone), known (its name in
+                        AutoDrive), kind, capacity (order.Kinds), x, z, trouble (a text: why it cannot be driven) } ... }
+                        all of the player's that drive themselves
+             sitsIn = id or nil
+             fields = { ... }, silos = { ... }          as order.Places takes them; fields: where the player may work }
+desk:window() -> the window, desk:list() -> the list (both below)
+desk:press(button) -> "enter", id / "rename", id / "rigs" for what only the game part can do, or nil
+desk:rename(id, name) -> true, or false: that is no name
+desk:chooseSilo(n)         the n-th of window().silo.names
+desk:update(dt) -> messages for the player: { text ... }
+desk:saved() -> what is kept with the savegame: plain data; desk:resume() once after loading, after the first look()
+
+A text is { key, argument ... }: a key of Desk.TEXTS and strings, numbers or texts for its {1}, {2} ...; Desk.say(get, text)
+puts it together, get(key) gives the words in the player's language.
+
+window() = { rig = { name (nil: he sits in none), machine, doing = text }, order = text, with = the names of those in it,
+             silo = { names, chosen, fixed (it cannot be changed now) } or nil, notes = { text ... } (why something is not possible),
+             buttons = { [button] = { text, on (can be pressed) } } }        one that is not there has no entry
+   first   what one does with the rig one sits in: make an order with it, put it in, take it out, pause it, let it go on
+   start   start, stop          replace   the next one takes the place of this paused one at once
+   rename, rigs (the list)
+list() = { rows = { { id, name, machine, order = text, doing = text, here (he sits in it) } ... } }
+
+CREWS: whoever drives. One table of calls, the only place where this part and the driving meet; `order` is an
+order.Order that also knows field (as order.Places has it), crop, fill (what is hauled) and silo:
+   crews.start(order) -> true, or false, why        its rigs go to work. Also after a savegame with a running order is loaded.
+                                                    why: a key of Desk.TEXTS, or words to be shown as they are
+   crews.stop(order)                                all let go: they stand, the player can have them
+   crews.pause(order, id) -> true, or false, why    it stops and the player can drive it
+   crews.replace(order, id)                         the next one takes its place: pressed, or after 30 s; once for each pause
+   crews.goOn(order, id, how)                       how: "asBefore" (it has kept its place), "next" (the next one in the queue)
+   crews.stateOf(order, id) -> what it does now: a key of Desk.STATES, or nil: just what its role says
+   crews.reaches(field, silo) -> false: nobody gets from this field to this silo; true, or nil: not known
+   crews.isDone(order) -> is the field done
+]]
+local Order, Names, Places = require("order.Order"), require("order.Names"), require("order.Places")
+
+local Desk = {}
+Desk.__index = Desk
+
+--- what a rig of a running order does, as the crews tell it
+Desk.STATES = { "toField", "waits", "works", "toSilo", "unloads", "comesBack" }
+
+--- every text the windows can show (game/FS25_Lotse/modDesc.xml has them in all languages, with "lotse_" before the key)
+Desk.TEXTS = {
+    -- the order: {1} the field, {2} what stands there
+    "orderChop", "orderThresh", "orderChopBare", "orderThreshBare", "noOrder", "noField", "here",
+    -- what a rig would do, what it does
+    "would", "inOrder", "free", "pausedFor", "replaced",
+    "doChop", "doThresh", "doHaul", "doTransfer", "doEdge", "doesChop", "doesThresh", "doesHaul", "doesTransfer", "doesEdge",
+    "toField", "waits", "works", "toSilo", "unloads", "comesBack",
+    -- why not
+    "noHarvesterChop", "noHarvesterThresh", "noUnloader", "noSilo", "nothingRipe", "notYours", "rigTrouble", "rigNoUse",
+    "noRoleHere", "noUse", "notLinked", "sitsInNone",
+    -- the buttons
+    "makeOrder", "putIn", "takeOut", "pause", "goOn", "replaceNow", "start", "stop", "rename", "rigs",
+    -- messages
+    "done",
+}
+
+--- the text in the player's language
+function Desk.say(get, text)
+    if type(text) ~= "table" then return tostring(text) end
+    return (get(text[1]):gsub("{(%d)}", function(n)
+        local argument = text[tonumber(n) + 1]
+        return argument ~= nil and Desk.say(get, argument) or ""
+    end))
+end
+
+function Desk.new(q)
+    local saved = q.saved or {}
+    local given = {}
+    for _, n in ipairs(saved.names or {}) do given[n.id] = n.name end
+    return setmetatable({ crews = q.crews, names = Names.new(q.words, given), world = { rigs = {}, fields = {}, silos = {} },
+                          rigs = {}, waiting = saved.order }, Desk)
+end
+
+---------------------------------------------------------------------------------------------------------------------
+-- what there is
+---------------------------------------------------------------------------------------------------------------------
+
+local function byId(list, id)
+    for _, x in ipairs(list) do if x.id == id then return x end end
+end
+
+--- the order of the savegame, once the world is known
+local function unpacked(saved, world)
+    local field = byId(world.fields, saved.field)
+    if not field then return nil end
+    local order = Order.new({ field = field, work = saved.work })
+    order.siloId = saved.silo
+    for _, id in ipairs(saved.rigs) do
+        local rig = byId(world.rigs, id)
+        if rig then order:add({ id = id, kind = rig.kind, capacity = rig.capacity }) end
+    end
+    -- (what stood there when it was made: its middle may be cut by now)
+    order.crop = saved.crop and { name = saved.crop.name, title = saved.crop.title, chopped = saved.crop.chopped,
+                                  threshed = saved.crop.threshed }
+    return order
+end
+
+--- the silos that take what this order hauls, and the one chosen: the player's, otherwise the nearest one
+function Desk:silosOf(order)
+    local reaches = self.crews.reaches and function(silo) return self.crews.reaches(order.field, silo) end
+    local silos = Places.silos(self.world.silos, order.field, order.fill, reaches)
+    for n, silo in ipairs(silos) do if silo.id == order.siloId then return silos, n end end
+    return silos, 1
+end
+
+function Desk:refresh()
+    local order, world = self.order, self.world
+    if not order then return end
+    for n = #order.rigs, 1, -1 do
+        local rig = byId(world.rigs, order.rigs[n].id)
+        if rig then order.rigs[n].kind, order.rigs[n].capacity = rig.kind, rig.capacity else order:remove(order.rigs[n].id) end
+    end
+    if order.state == "ready" then
+        local field = byId(world.fields, order.field.id)
+        order.mine = field ~= nil
+        if field then order.field, order.crop = field, field.crop end
+    end
+    order.fill = Places.yield(order.work, order.crop)
+    local silos, n = self:silosOf(order)
+    if order.state == "ready" or order.silo == nil then order.silo = silos[n] end
+end
+
+function Desk:look(world)
+    self.world = world
+    self.rigs = {}
+    for _, rig in ipairs(world.rigs) do self.rigs[rig.id] = rig end
+    if self.waiting then
+        local saved = self.waiting
+        self.waiting, self.order = nil, unpacked(saved, world)
+        self.wasRunning = self.order ~= nil and saved.running and saved.paused or nil
+    end
+    self:refresh()
+end
+
+--- the order was at work when the game was saved: it goes on. A paused rig stays paused, its time begins anew
+function Desk:resume()
+    local paused = self.wasRunning
+    self.wasRunning = nil
+    if not paused or not self.order then return end
+    self:start()
+    if self.order.state ~= "running" then return end
+    for _, id in ipairs(paused) do self:pause(id) end
+end
+
+function Desk:saved()
+    local out = { names = {} }
+    local ids = {}
+    for id in pairs(self.names.given) do ids[#ids + 1] = id end
+    table.sort(ids, function(a, b) return tostring(a) < tostring(b) end)
+    for _, id in ipairs(ids) do out.names[#out.names + 1] = { id = id, name = self.names.given[id] } end
+    if self.waiting then
+        out.order = self.waiting
+    elseif self.order then
+        local order = self.order
+        local crop = order.crop
+        out.order = { field = order.field.id, work = order.work, silo = order.siloId, running = order.state == "running",
+                      rigs = {}, paused = {}, crop = crop and { name = crop.name, title = crop.title, chopped = crop.chopped,
+                                                                threshed = crop.threshed } }
+        for _, rig in ipairs(order.rigs) do
+            out.order.rigs[#out.order.rigs + 1] = rig.id
+            if order:isPaused(rig.id) then out.order.paused[#out.order.paused + 1] = rig.id end
+        end
+    end
+    return out
+end
+
+---------------------------------------------------------------------------------------------------------------------
+-- the texts
+---------------------------------------------------------------------------------------------------------------------
+
+local ROLE = { haul = "Haul", transfer = "Transfer", edge = "Edge" }
+
+local function word(work, role)
+    if role == "harvest" then return work == "chop" and "Chop" or "Thresh" end
+    return ROLE[role]
+end
+
+local function titleOf(work, field, crop)
+    local key = work == "chop" and "orderChop" or "orderThresh"
+    if not Places.fits(work, crop) then return { key .. "Bare", field.name } end
+    return { key, field.name, crop.title or crop.name }
+end
+
+function Desk:nameOf(id)
+    local rig = self.rigs[id]
+    return self.names:of({ id = id, kind = rig.kind or "", known = rig.known, machine = rig.plain or rig.machine })
+end
+
+--- what a rig does in the order, or "free"
+function Desk:doing(id)
+    local order = self.order
+    local role = order and order:roleOf(id)
+    if not role then return { "free" } end
+    if order:isReplaced(id) then return { "replaced" } end
+    if order:isPaused(id) then
+        return { "pausedFor", math.ceil(order.D.replacedAfter - order.pauses[id].time) }
+    end
+    local state = order.state == "running" and self.crews.stateOf and self.crews.stateOf(order, id)
+    if state then return { state } end
+    return { "does" .. word(order.work, role) }
+end
+
+---------------------------------------------------------------------------------------------------------------------
+-- what can be pressed
+---------------------------------------------------------------------------------------------------------------------
+
+--- the order that would be made with this rig: { field, work, role }, or nil and why
+function Desk:offer(rig)
+    local field = Places.field(self.world.fields, rig.x, rig.z, rig.kind)
+    if not field then return nil, { "noField" } end
+    local work = Places.work(rig.kind, field.crop)
+    return { field = field, work = work, role = Order.new({ field = field, work = work }):wouldDo(rig) }
+end
+
+--- a harvester decides what is done, if there is none in the order that does it: the work it would have then
+local function workWith(order, rig)
+    for _, r in ipairs(order.rigs) do if order:roleOf(r.id) == "harvest" then return order.work end end
+    if rig.kind ~= "chopper" and rig.kind ~= "combine" then return order.work end
+    return Places.work(rig.kind, order.crop)
+end
+
+--- what the rig would do in the order, and the work the order would have with it
+function Desk:wouldDo(rig)
+    local order = self.order
+    local work = workWith(order, rig)
+    if work == order.work then return order:wouldDo(rig), work end
+    return Order.new({ field = order.field, work = work }):wouldDo(rig), work
+end
+
+--- why the order cannot start: texts, none: it can
+function Desk:obstacles()
+    local order, out = self.order, {}
+    local harvesters, unloaders = 0, 0
+    if not order.mine then out[#out + 1] = { "notYours", order.field.name } end
+    for _, r in ipairs(order.rigs) do
+        local role, rig = order:roleOf(r.id), self.rigs[r.id]
+        if role == "harvest" then harvesters = harvesters + 1 end
+        if role == "haul" then unloaders = unloaders + 1 end
+        if rig.trouble then
+            out[#out + 1] = { "rigTrouble", self:nameOf(r.id), rig.trouble }
+        elseif not role then
+            out[#out + 1] = { "rigNoUse", self:nameOf(r.id) }
+        end
+    end
+    if harvesters == 0 then table.insert(out, 1, { order.work == "chop" and "noHarvesterChop" or "noHarvesterThresh" }) end
+    -- (a chopper has no tank: without anybody to take the crop away it cannot work)
+    if order.work == "chop" and unloaders == 0 then out[#out + 1] = { "noUnloader" } end
+    if order.mine and not Places.fits(order.work, order.crop) then
+        out[#out + 1] = { "nothingRipe", order.field.name }
+    elseif not order.silo then
+        out[#out + 1] = { "noSilo" }
+    end
+    return out
+end
+
+--- why the crews refused: a key, or words as they are
+local function reason(why)
+    if why == nil then return { "notLinked" } end
+    for _, key in ipairs(Desk.TEXTS) do if key == why then return { why } end end
+    return why
+end
+
+function Desk:make(rig)
+    local offer = self:offer(rig)
+    if not offer or not offer.role then return end
+    self.order = Order.new({ field = offer.field, work = offer.work })
+    self.order:add({ id = rig.id, kind = rig.kind, capacity = rig.capacity })
+    self:refresh()
+end
+
+function Desk:putIn(rig)
+    local role, work = self:wouldDo(rig)
+    if not role then return end
+    self.order:setWork(work)
+    self.order:add({ id = rig.id, kind = rig.kind, capacity = rig.capacity })
+    self:refresh()
+end
+
+--- the last one out: there is no order any more
+function Desk:takeOut(id)
+    self.order:remove(id)
+    if #self.order.rigs == 0 then self.order = nil end
+end
+
+function Desk:start()
+    local order = self.order
+    if #self:obstacles() > 0 or not order:start() then return end
+    local ok, why = self.crews.start(order)
+    if not ok then
+        order:stop()
+        self.refused = reason(why)
+    end
+end
+
+function Desk:stop()
+    self.crews.stop(self.order)
+    self.order:stop()
+end
+
+function Desk:pause(id)
+    local order = self.order
+    if not order:pause(id) then return end
+    local ok, why = self.crews.pause(order, id)
+    if not ok then
+        order:goOn(id)
+        self.refused = reason(why)
+    end
+end
+
+function Desk:goOn(id)
+    local how = self.order:goOn(id)
+    if how then self.crews.goOn(self.order, id, how) end
+end
+
+function Desk:replaceNow(id)
+    self.order:replaceNow(id)
+    self:replaceDue(0)
+end
+
+function Desk:replaceDue(dt)
+    for _, id in ipairs(self.order:update(dt)) do self.crews.replace(self.order, id) end
+end
+
+--- the buttons and what each does: { [button] = { text, on, act } }
+function Desk:buttons()
+    local out, order = { rigs = { { "rigs" }, true, "rigs" } }, self.order
+    local rig = self.rigs[self.world.sitsIn]
+    if rig and rig.kind then out.rename = { { "rename" }, true, "rename" } end
+    if order and order.state == "running" then
+        out.start = { { "stop" }, true, self.stop }
+        if rig and order:isPaused(rig.id) then
+            out.first = { { "goOn" }, true, self.goOn }
+            if not order:isReplaced(rig.id) then out.replace = { { "replaceNow" }, true, self.replaceNow } end
+        elseif rig and order:roleOf(rig.id) == "haul" then
+            out.first = { { "pause" }, true, self.pause }
+        end
+        return out
+    end
+    local usable = rig ~= nil and rig.kind ~= nil and rig.trouble == nil
+    if order then
+        out.start = { { "start" }, #self:obstacles() == 0, self.start }
+        if rig and byId(order.rigs, rig.id) then
+            out.first = { { "takeOut" }, true, self.takeOut }
+        elseif rig then
+            out.first = { { "putIn" }, usable and self:wouldDo(rig) ~= nil, function(desk) desk:putIn(rig) end }
+        end
+    elseif rig then
+        local offer = usable and self:offer(rig)
+        out.first = { { "makeOrder" }, offer and offer.role ~= nil or false, function(desk) desk:make(rig) end }
+    end
+    return out
+end
+
+function Desk:press(button)
+    local b = self:buttons()[button]
+    if not b or not b[2] then return nil end
+    self.refused = nil
+    if type(b[3]) == "string" then return b[3], self.world.sitsIn end
+    b[3](self, self.world.sitsIn)
+    return nil
+end
+
+function Desk:rename(id, name)
+    local rig = self.rigs[id]
+    return rig ~= nil and self.names:set(rig, name)
+end
+
+function Desk:chooseSilo(n)
+    local order = self.order
+    if not order or order.state ~= "ready" then return end
+    local silo = self:silosOf(order)[n]
+    if silo then order.siloId, order.silo = silo.id, silo end
+end
+
+---------------------------------------------------------------------------------------------------------------------
+-- what is shown
+---------------------------------------------------------------------------------------------------------------------
+
+function Desk:window()
+    local order, rig = self.order, self.rigs[self.world.sitsIn]
+    local out = { rig = {}, notes = {}, buttons = {}, with = {} }
+    local function note(text) if text then out.notes[#out.notes + 1] = text end end
+    if not rig then
+        note({ "sitsInNone" })
+    else
+        out.rig.machine = rig.machine
+        out.rig.name = rig.kind and self:nameOf(rig.id) or rig.machine
+        if not rig.kind then out.rig.machine = "" end
+        if rig.trouble or not rig.kind then note(rig.trouble or { "noUse" }) end
+    end
+    local isIn = order and rig and byId(order.rigs, rig.id)
+    if isIn then
+        out.rig.doing = order.state == "ready" and { "inOrder", self:doing(rig.id) } or self:doing(rig.id)
+    elseif rig and rig.kind then
+        out.rig.doing = { "free" }
+    end
+    if order then
+        out.order = titleOf(order.work, order.field, order.crop)
+        for _, r in ipairs(order.rigs) do out.with[#out.with + 1] = self:nameOf(r.id) end
+        if rig and rig.kind and not isIn and not rig.trouble and order.state == "ready" then
+            local role, work = self:wouldDo(rig)
+            if role then out.rig.doing = { "would", { "do" .. word(work, role) } } else note({ "noRoleHere" }) end
+        end
+        local silos, chosen = self:silosOf(order)
+        if order.state == "running" and order.silo then silos, chosen = { order.silo }, 1 end
+        if #silos > 0 then
+            out.silo = { names = {}, chosen = chosen, fixed = order.state ~= "ready" or #silos == 1 }
+            for n, silo in ipairs(silos) do out.silo.names[n] = silo.name end
+        end
+        if order.state == "ready" then for _, text in ipairs(self:obstacles()) do note(text) end end
+    else
+        out.order = { "noOrder" }
+        if rig and rig.kind and not rig.trouble then
+            local offer, why = self:offer(rig)
+            if offer then
+                out.order = { "here", titleOf(offer.work, offer.field, offer.field.crop) }
+                if offer.role then out.rig.doing = { "would", { "do" .. word(offer.work, offer.role) } } else note({ "noRoleHere" }) end
+            else
+                note(why)
+            end
+        end
+    end
+    note(self.refused)
+    for name, b in pairs(self:buttons()) do out.buttons[name] = { text = b[1], on = b[2] } end
+    return out
+end
+
+--- "Unloader 2" before "Unloader 10"
+local function sortable(name) return (name:lower():gsub("%d+", function(n) return string.format("%08d", tonumber(n)) end)) end
+
+function Desk:list()
+    local order, rows = self.order, {}
+    for _, rig in ipairs(self.world.rigs) do
+        local isIn = order ~= nil and byId(order.rigs, rig.id) ~= nil
+        if isIn or (rig.kind and not rig.trouble) then
+            rows[#rows + 1] = { id = rig.id, name = self:nameOf(rig.id), machine = rig.machine, isIn = isIn,
+                                order = isIn and titleOf(order.work, order.field, order.crop) or nil,
+                                doing = self:doing(rig.id), here = rig.id == self.world.sitsIn }
+        end
+    end
+    table.sort(rows, function(a, b)
+        if a.isIn ~= b.isIn then return a.isIn end
+        local x, y = sortable(a.name), sortable(b.name)
+        if x ~= y then return x < y end
+        return tostring(a.id) < tostring(b.id)
+    end)
+    return { rows = rows }
+end
+
+--- time goes on: whoever has been paused for long enough is replaced; the field may be done
+function Desk:update(dt)
+    local order = self.order
+    if not order or order.state ~= "running" then return {} end
+    self:replaceDue(dt)
+    if self.crews.isDone and self.crews.isDone(order) then
+        self.order = nil
+        return { { "done", order.field.name } }
+    end
+    return {}
+end
+
+return Desk

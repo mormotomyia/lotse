@@ -1,7 +1,8 @@
 Feature: An order: a field, what is to be done there, and the vehicles for it
   Described by the user on 2026-12-14. This is how the player uses the Lotse: he makes an order, puts his rigs into it and
   starts it. The Lotse looks at each rig and finds its role, and does everything else by itself.
-  Not built yet. First version (agreed with the user, 2026-12-14): one order at a time, one harvester that goes round the
+  Built: putting an order together, the two windows, the savegame (game/FS25_Lotse); the order does not drive anything yet.
+  First version (agreed with the user, 2026-12-14): one order at a time, one harvester that goes round the
   field, always tighter (field_pattern.feature), as that works reliably today. After that: several harvesters in beds, and
   one harvester that cuts several narrow beds one after the other.
   The main way (the user, 2026-12-14): the player sits in a rig and puts that one into the order. The list of all rigs is
@@ -17,19 +18,55 @@ Feature: An order: a field, what is to be done there, and the vehicles for it
     And the tractor with the wagon takes the crop away
     And the player did not have to say so
 
-  @wanted
-  Scenario: The rig the player sits in  [wanted]
+  Scenario: The rig the player sits in  [TestDesk.testTheRigHeSitsIn]
     Given an order for field 12
     When the player has switched to a rig and opens the order there
     Then the Lotse shows which rig it is and what it would do in that order
     And with one press it belongs to the order
 
-  @wanted
-  Scenario: All rigs in a list, each with a name  [wanted]
+  Scenario: A new order  [TestDesk.testANewOrderForTheFieldAtTheRig, TestDesk.testTheWorkFollowsFromTheHarvester, TestDesk.testNoFieldWhereHeMayWork, TestPlaces.testTheFieldTheRigStandsOn, TestPlaces.testOtherwiseTheNearestOne]
+    Given there is no order yet
+    When the player opens the window in a rig
+    Then the Lotse suggests one for the field the rig stands on, otherwise for the nearest one with something for it to
+      harvest, only where the player may work
+    And what is done there follows from the harvester and the crop
+    And with one press the order is there and the rig in it
+    And when the last rig is taken out, there is no order any more
+
+  Scenario: All rigs in a list, each with a name  [TestDesk.testTheList, TestDesk.testANameFromAutoDrive]
     Given several rigs of the same kind
     When the player opens the list
     Then each rig has a name the player can change, and the list says which order it is in
     And a button beside it takes the player into that rig
+    And a name he has given it in AutoDrive is taken over
+
+  Scenario: What a rig is comes from what it can do  [TestKinds]
+    Then not from its make: a wagon that takes only chopped crop, one that takes grain too, one with a pipe
+    And a tractor alone is none
+
+  Scenario: The silo  [TestPlaces.testTheNearestSiloThatTakesIt, TestDesk.testTheSilo]
+    Then the order has the nearest silo that takes the crop and that one gets to, and the player can choose another one
+
+  Scenario: A rig that cannot be used says why  [TestDesk.testARigThatCannotBeUsed, TestDeskTexts.testEveryReasonOfTheReader]
+    Given the player sits in a rig the Lotse cannot drive
+    Then the window says why, in plain words
+
+  Scenario: It says why an order cannot start  [TestDesk.testWhyItCannotStart, TestDesk.testNothingToHarvestNoSiloNotHisField, TestDesk.testTheCrewsRefuse]
+    Then a missing harvester, a rig that cannot be driven and why, a field with nothing ripe, no silo
+    And for chopping also when nobody takes the crop away (a chopper has no tank)
+
+  Scenario: Pause, replace, go on in the window  [TestDesk.testPauseReplaceGoOn, TestDesk.testAfterAWhileItIsReplaced]
+    Given the player sits in an unloader of an order at work
+    Then he can pause it, and then have it replaced at once or let it go on
+
+  # (proposed: that a running order can be ended; there would be no way out otherwise)
+  Scenario: Started, stopped, done  [TestDesk.testStopAndDone]
+    Then a running order can be ended; it is as it was before it started
+    And when the field is done the player gets a message, and the rigs are free
+
+  Scenario: Order and names are kept with the savegame  [TestDesk.testKeptWithTheSavegame, TestDesk.testOfASavegameOnlyWhatIsStillThere]
+    Then both are there again when the game is loaded, without the rigs that are gone
+    And an order that was at work goes on, and who was paused still is
 
   Scenario: An order without a harvester cannot start  [TestOrder.testWithoutAHarvesterItCannotStart]
     Given an order "harvest" with two unloaders and no forage harvester or combine
