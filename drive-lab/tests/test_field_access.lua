@@ -121,6 +121,34 @@ function TestFieldAccess:testTheRigCanDriveTheTrack()
     end
 end
 
+--- turning onto the near lane its front stays out of the oncoming one's way: 3.3 m beside it, as on the map's roads, where
+--- what does not face it squarely (14 deg) has to keep half a metre more (traffic.Traffic)
+function TestFieldAccess:testItsFrontStaysOnItsLane()
+    local g, silo = besideARoad(45)
+    local a = assert(FieldAccess.find(g, query(silo)))
+    local j = FieldAccess.join(g, a)
+    local built = RouteCourse.build(j, assert(AD.findRoute(j, a.out.first, silo)).nodes, { minRadius = R })
+    local course = require("drive.Course").new(built.sections)
+    local G, v = a.gate, nil
+    local p = course.sections[1].points[1]
+    v = Vehicles.rig({ x = p.x, z = p.z, yaw = G.yaw }, { tractor = "fendt1050", trailer = "cargos750" })
+    local d = require("drive.Driver").new(v, course, { speed = 11, lateralAcceleration = 1, strictJoint = true })
+    local lane, worst = g.byId[a.out.node].z, -math.huge
+    for _ = 1, 600 do
+        v:step(0.05, d:update(0.05, { pose = v:pose(), trailer = v:trailerPose() }))
+        if v.x < a.gate.x - 60 then break end
+        for _, b in ipairs(v:outline()) do
+            local against = math.abs(math.sin(b.yaw - math.pi / 2)) < math.sin(math.rad(14))
+            local margin = against and 0 or 0.5
+            for _, side in ipairs({ 1, -1 }) do
+                worst = math.max(worst, b.z + math.cos(b.yaw) * b.front - math.sin(b.yaw) * side * b.width / 2 + margin)
+            end
+        end
+    end
+    lu.assertTrue(worst > lane, "it came onto the lane")
+    lu.assertTrue(worst < lane + 3.3 - 1.45, string.format("%.2f m beyond the middle of its lane", worst - lane))
+end
+
 --- one that waits for its crew stands off the road with all of it
 function TestFieldAccess:testRoomToWaitOffTheRoad()
     local g, silo = besideARoad(45)

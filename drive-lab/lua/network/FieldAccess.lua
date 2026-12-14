@@ -38,6 +38,8 @@ FieldAccess.DEFAULTS = {
     step = 4,                   -- m between the track's points
     clearOfRoad = 3.6,          -- m from the middle of a lane to the middle of one that waits, at least
     clearOfField = 2,           -- m the track keeps to the field's edge
+    gently = 40, angle = math.rad(22), -- m: the bend it comes onto the lane in at last, and leaves it in at first; so much of it:
+                                -- in a tighter one its front swings out into the lane beside that (3.3 m off on the map's roads)
     detour = 1.8,               -- times the straight line: longer ones are loops
     track = 1.3,                -- a metre of track counts as that many of road
     groups = 3,                 -- for so many gates the ways by road are looked at
@@ -86,8 +88,25 @@ local function toLanes(lanes, x, z)
     return sqrt(best)
 end
 
---- the bends from one pose to another: points `step` m apart, length; nil where that would be a loop, or over the field
-local function track(E, from, to, radius)
+--- a gentle bend onto a lane (way 1: ending there) or off it (-1), the field on its left (side 1) or right (-1): { x, z, yaw } as
+--- one drives, the lane's end of it included
+local function gentle(lane, way, side)
+    local D, out = FieldAccess.DEFAULTS, {}
+    for a = 0, 4 do
+        local turned = D.angle * a / 4
+        -- (so far from the lane's node along it, and beside it)
+        local on, aside = -way * D.gently * sin(turned), side * D.gently * (1 - cos(turned))
+        out[a + 1] = { x = lane.x + sin(lane.yaw) * on + cos(lane.yaw) * aside, z = lane.z + cos(lane.yaw) * on - sin(lane.yaw) * aside,
+                       yaw = lane.yaw - way * side * turned }
+    end
+    if way < 0 then return out end
+    local back = {}
+    for i = #out, 1, -1 do back[#back + 1] = out[i] end
+    return back
+end
+
+--- from one pose to another: points `step` m apart, length; nil where that would be a loop, or over the field
+local function bends(E, from, to, radius)
     local D = FieldAccess.DEFAULTS
     local path = Dubins.solve({ x = from.z, y = from.x, t = from.yaw }, { x = to.z, y = to.x, t = to.yaw }, radius)
     Thinking.spend(2)
@@ -102,6 +121,18 @@ local function track(E, from, to, radius)
                 and q.x < E.z1 + D.clearOfField then return nil end
     end
     return points, length
+end
+
+--- the track from the straight piece to a lane (way 1), or from a lane to it (-1)
+local function track(E, G, at, lane, way, radius)
+    local onLeft = (G.x - lane.x) * cos(lane.yaw) - (G.z - lane.z) * sin(lane.yaw) > 0
+    local bend = gentle(lane, way, onLeft and 1 or -1)
+    local points, length = bends(E, way > 0 and at or bend[#bend], way > 0 and bend[1] or at, radius)
+    if not points then return nil end
+    local all = {}
+    local function add(list, first, last) for i = first, last do all[#all + 1] = { x = list[i].x, z = list[i].z } end end
+    if way > 0 then add(points, 1, #points); add(bend, 2, #bend) else add(bend, 1, #bend - 1); add(points, 1, #points) end
+    return all, length + FieldAccess.DEFAULTS.gently * FieldAccess.DEFAULTS.angle
 end
 
 --- does one that waits at the end of the track in stand off the road with all of it
@@ -141,7 +172,7 @@ local function tracks(lanes, E, G, q, way)
         local there = { x = n.x, z = n.z, yaw = l.yaw }
         local d = (n.x - from.x) ^ 2 + (n.z - from.z) ^ 2
         if d < D.reach ^ 2 then
-            local points, length = track(E, way > 0 and from or there, way > 0 and there or from, q.radius * D.wider)
+            local points, length = track(E, G, from, there, way, q.radius * D.wider)
             if points and staysBeside(points, there) then
                 local on = way * ((n.x - G.x) * sin(l.yaw) + (n.z - G.z) * cos(l.yaw))
                 local cost = D.track * length - on
