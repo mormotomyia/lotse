@@ -89,9 +89,9 @@ RowTeam.DEFAULTS = {
     bendSpeed = 2,              -- m/s, the chopper in a bend through the maize
     lastsPast = 45,             -- m of the next row it has to hold where that begins in a bend through the maize: nobody gets past
                                 -- anybody there, or to a chopper in it ...
-    changesBefore = 85,         -- ... and m before the corner the chopper stops to change on the headland's first round, if it would
+    changesBefore = 48,         -- ... and m before the corner the chopper stops to change on the headland's first round, if it would
                                 -- not last `lastsRound` m of the next row: there the next one is on its own side of the lane again
-    lastsRound = 90, lastsTo = 0.98,
+    lastsRound = 60, lastsTo = 0.98,
     lastsFor = 8,               -- m of the next row the wagon at the pipe has to hold too, with nobody behind it: another one
                                 -- can get behind the chopper there; ...
     lastsOut = 22,              -- ... several crews: the chopper is out of the end of the field (team.Ends), the others can use it
@@ -1200,7 +1200,7 @@ end
 function RowTeam:changesEarly(i, cut)
     local D, r, n, k = RowTeam.DEFAULTS, self.rows.rows[i], self.rows.rows[i + 1], self.lead
     local left = r.maize - cut
-    if #self.rigs < 2 or not n or not n.pass.opens or n.pass.round ~= 1 or left > D.changesBefore or left < D.changesBefore - 12 then return false end
+    if #self.rigs < 2 or not n or not n.pass.opens or n.pass.round ~= 1 or left > D.changesBefore or left < D.changesBefore - 4 then return false end
     local m2 = math.max(0, r.maize - cut) * r.pass.width + math.min(D.lastsRound, n.maize) * n.pass.width
     return self.fills[k] + m2 * self.litres / self.models[k].trailerSpec.load.capacity > D.lastsTo
             and not (self.second and r.bendFrom and self:alongRow(self.second, i) > r.bendFrom - 3)

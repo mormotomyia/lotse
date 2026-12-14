@@ -341,7 +341,8 @@ function Alone.update(crew, i, cut, intoRow, dt)
     if c.row < i and not c.taken and not crew.turning and intoRow and Alone.follows(crew, i) and crew.rows.rows[c.row].enters[k] then
         -- (the headland's first round: there is one lane, on after them)
         local here = crew:alongRow(k, c.row)
-        if crew.rows:comesRound(k, c.row, i, here, crew.rigDrivers[k]:isFinished()) then c.row, c.along = i, r.enters[k] end
+        local arrived = crew.rigDrivers[k]:isFinished()
+        if crew.rows:comesRound(k, c.row, i, not arrived and here or 0, arrived) then c.row, c.along = i, r.enters[k] end
         crew:newWay(k)
     end
     c.stale = c.taken or isStale(crew, i, cut)

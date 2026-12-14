@@ -126,7 +126,8 @@ Rows.DEFAULTS = {
     stopsWithin = 0.3,      -- m past the end of its work the chopper stops
     cutsIn = 14,            -- m before the end of a row a full one's wagon may come over the others' lane
     behindIt = 7,           -- m from its front to a chopper's rear an unloader is out on the grass where it goes past it
-    pastFull = 32,          -- m from where a full one stands in their lane to where the next one changes to the other side before it
+    pastFull = 12,          -- m from where a full one stands in their lane to where the next one changes to the other side before it
+    toSide = 22,            -- m to change from one side of the lane to the other on the headland's first round
     straightOn = 3,         -- m it drives straight on out there, at least
     ontoGrass = 75, slotShort = 2.5, -- m: is the first row shorter, the one at the pipe drives so far beside the chopper's way there
     twoLanes = 80,          -- m of the first row, at least, for them to drive beside each other there
@@ -798,9 +799,9 @@ function Rows:roundThrough(i, k, first, atPipe, fill, here)
     for _, p in ipairs(Corner.points(bend, D.step)) do add(sec, Pattern.at(nextPass, p[1], p[2])) end
     local enters, rest = bend.ends, bend.length - (stands - begins)
     if shifts then
-        for m = 0, 1, 0.04 do add(sec, Pattern.at(nextPass, bend.ends + 30 * m, onto + (shifts - onto) * m * m * (3 - 2 * m))) end
-        local over = math.sqrt(30 * 30 + (shifts - onto) ^ 2)
-        enters, rest = bend.ends + 30, rest + over
+        for m = 0, 1, 0.04 do add(sec, Pattern.at(nextPass, bend.ends + D.toSide * m, onto + (shifts - onto) * m * m * (3 - 2 * m))) end
+        local over = math.sqrt(D.toSide ^ 2 + (shifts - onto) ^ 2)
+        enters, rest = bend.ends + D.toSide, rest + over
     end
     next.bends[k] = bend
     bend.stands = stands - base
@@ -887,8 +888,8 @@ function Rows:setOff(lead, second, fill)
             for _, p in ipairs(Corner.points(bend, D.step)) do add(sec, Pattern.at(row.pass, p[1], p[2])) end
             row.bends[k], ends = bend, bend.ends
             if n > 1 and row.length - bend.ends > D.twoLanes then
-                for m = 0, 1, 0.04 do add(sec, Pattern.at(row.pass, ends + 30 * m, lane * (1 - 2 * m * m * (3 - 2 * m)))) end
-                row.slots[k], ends = -1, ends + 30
+                for m = 0, 1, 0.04 do add(sec, Pattern.at(row.pass, ends + D.toSide * m, lane * (1 - 2 * m * m * (3 - 2 * m)))) end
+                row.slots[k], ends = -1, ends + D.toSide
             end
             self:enter(1, k, ends)
             self:runOut(1, k)
@@ -1143,8 +1144,8 @@ function Rows:takeBack(k, w)
         along = self:comeIn(k, row, sec, along + D.waitsOn, D.waitsBeside, D.waitsIn)
     elseif row.pass.round == 1 and self:laneOf(w.row, k) < 0 then
         local lane = self:laneOf(w.row, k)
-        for m = 0, 1, 0.04 do add(sec, Pattern.at(row.pass, along + 30 * m, -lane * (1 - 2 * m * m * (3 - 2 * m)))) end
-        along = along + 30
+        for m = 0, 1, 0.04 do add(sec, Pattern.at(row.pass, along + D.toSide * m, -lane * (1 - 2 * m * m * (3 - 2 * m)))) end
+        along = along + D.toSide
     end
     self:enter(w.row, k, along + 0.5)
     self:runTo(w.row, k)
