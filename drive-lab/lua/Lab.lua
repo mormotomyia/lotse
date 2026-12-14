@@ -38,6 +38,8 @@ local Junctions = require("traffic.Junctions")
 local Fleet = require("traffic.Fleet")
 local Beside = require("team.Beside")
 local RowTeam = require("team.RowTeam")
+local Trips = require("team.Trips")
+local RouteCourse = require("drive.RouteCourse")
 local Crews = require("team.Crews")
 local Pattern = require("team.Pattern")
 local Rows = require("team.Rows")
@@ -665,6 +667,64 @@ function Lab.network(path)
     return g
 end
 
+--- a field by a road: where the two meet (team.Trips.connect) for the rig of the challenge that needs most room; isOnRoad(x, z): is
+--- a place on a lane of the network, or near enough for a wagon in a bend (the lab's own look at it)
+function Lab.byRoad(g, challenge)
+    local field, rig, radius = challenge.field, nil, 0
+    for _, spec in ipairs(challenge.vehicles) do
+        if spec.beside then
+            local v = makeVehicle("rig", { x = 0, z = 0, yaw = 0 }, spec.trailer, spec.tractor)
+            local r = RouteCourse.minRadius(v)
+            if r > radius then rig, radius = v, r end
+        end
+    end
+    local road, why = Trips.connect(g, field, field.at or { x = 0, z = 0, yaw = 0 }, Lab.routeNode(g, field.silo), rig)
+    assert(road, "field and road: " .. tostring(why))
+    local silo = road.g.byId[road.silo]
+    road.siloAt = { name = tostring(field.silo), x = silo.x, z = silo.z }
+    local CELL, NEAR, cells = 20, 6, {}
+    local function cellOf(x, z) return math.floor(x / CELL) * 65536 + math.floor(z / CELL) end
+    for _, e in ipairs(AD.edges(road.g)) do
+        local a, b = road.g.byId[e.a], road.g.byId[e.b]
+        for i = math.floor((min(a.x, b.x) - NEAR) / CELL), math.floor((max(a.x, b.x) + NEAR) / CELL) do
+            for j = math.floor((min(a.z, b.z) - NEAR) / CELL), math.floor((max(a.z, b.z) + NEAR) / CELL) do
+                local key = i * 65536 + j
+                cells[key] = cells[key] or {}
+                table.insert(cells[key], { a, b })
+            end
+        end
+    end
+    function road.isOnRoad(x, z)
+        for _, l in ipairs(cells[cellOf(x, z)] or {}) do
+            local a, b = l[1], l[2]
+            local dx, dz = b.x - a.x, b.z - a.z
+            local u = max(0, min(1, ((x - a.x) * dx + (z - a.z) * dz) / max(1e-9, dx * dx + dz * dz)))
+            if (a.x + dx * u - x) ^ 2 + (a.z + dz * u - z) ^ 2 < NEAR ^ 2 then return true end
+        end
+        return false
+    end
+    return road
+end
+
+--- the lanes of the network where somebody drove, and 150 m round that: { { x, z, x, z, flags }, ... }
+function Lab.networkNear(road, all)
+    local x0, x1, z0, z1 = huge, -huge, huge, -huge
+    for _, rec in ipairs(all) do
+        for _, s in ipairs(rec.samples) do
+            x0, x1, z0, z1 = min(x0, s.x), max(x1, s.x), min(z0, s.z), max(z1, s.z)
+        end
+    end
+    local out = {}
+    local function r(v) return math.floor(v * 100 + 0.5) / 100 end
+    for _, e in ipairs(AD.edges(road.g)) do
+        local a, b = road.g.byId[e.a], road.g.byId[e.b]
+        if a.x > x0 - 150 and a.x < x1 + 150 and a.z > z0 - 150 and a.z < z1 + 150 then
+            out[#out + 1] = { r(a.x), r(a.z), r(b.x), r(b.z), a.flags }
+        end
+    end
+    return out
+end
+
 --- what stands in the beds but the crew's own when that is in its j-th pass: in its neighbours' that of their j-th pass at
 --- most (they go first in the strip between them: team.Ends), else each chopper's as it is in its row now, all of the rest
 function Lab.standsElsewhere(beds, crews, but, j)
@@ -715,6 +775,10 @@ team.Rows works out the ways, team.RowTeam who drives where and how fast; a thir
 beyond field.gate, where a wagon is empty after field.unload s (metrics.beside.loaded (l), trips); result.field = { rows, length, width,
 headland, strip, harvested (share), drivenDown (m^2 of standing maize under a vehicle), outside (m beyond the field) };
 the chopper's samples' row and cutTo (m along the row) while it harvests.
+By a road (features/silo_by_road.feature): challenge.network, field.silo = a marker of it, field.at = { x, z, yaw }: where on
+its map the field lies (its first row begins there, along yaw). No yard then: team.Trips finds the gate (field.gate, if one is
+given) and the ways by road. Everything in the run and its result is in the field's frame; result.field.at, .road (m of
+track beyond the gate), .silo (name, x, z), result.trips (team.Trips.log), result.network (the network's nodes near the ways: to draw it).
 opts.team = false: nobody gives them their speeds. Any vehicle's hold = { from, to } (s): it stands then. A chopper's headerWidth (m).
 Lab.runMany(challenge, opts): all vehicles in the same time steps. Each step: Traffic (the mod side) gets everyone's
 place and way and gives each driver its speed cap, each driver steers, each vehicle moves. The lab records every
@@ -760,9 +824,19 @@ function Lab.runMany(challenge, opts)
     local obstacles = Obstacles.new(challenge.obstacles or {})
     local traffic = o.traffic ~= false and Traffic.new(o.trafficParams) or nil
     local fullJudge = o.judge ~= "light"
-    local g
+    local g, road
     if challenge.network then
         g = Lab.network(challenge.network)
+        if challenge.field and challenge.field.silo then
+            road = Lab.byRoad(g, challenge)
+            g = road.g
+            -- (the challenge stays as it is)
+            local like = { field = {} }
+            for k, val in pairs(challenge) do if k ~= "field" then like[k] = val end end
+            for k, val in pairs(challenge.field) do like.field[k] = val end
+            like.field.gate = road.gate
+            challenge = like
+        end
         if traffic then
             traffic:setNetwork(g, AD.junctionAreas(g, { mode = challenge.junctionMode or "area" }))
         end
@@ -836,6 +910,11 @@ function Lab.runMany(challenge, opts)
             local teams = {}
             for c, crew in ipairs(crews) do teams[c] = crew.team end
             together = Crews.new(teams, challenge.field)
+        end
+        if road then
+            assert(traffic, "a field by a road needs the traffic")
+            road.trips = Trips.new(crews[1].team.pool, road, { areas = traffic.network.areas, maxCut = challenge.maxCut,
+                    prepare = function(k, sec, nodes, tick) return traffic:prepareRoad(crews[1].unloaders[k].index, sec, nodes, tick) end })
         end
     end
     local drivenDown, outside = {}, 0
@@ -929,11 +1008,11 @@ function Lab.runMany(challenge, opts)
         local leader
         for _, rec in ipairs(all) do if rec.name == crew.name then leader = rec end end
         crew.leader = leader
-        crew.team:start(leader.v, rigs, leader.driver, drivers, function(k, course, prepared)
+        crew.team:start(leader.v, rigs, leader.driver, drivers, function(k, course, prepared, byRoad)
             -- (an unloader's way has grown: where it is on it and what it has driven stay as they are)
             local rec = unloaders[k]
             rec.course, rec.finishedAt = course, nil
-            if traffic then traffic:reroute(rec.index, { prepared = prepared }) end
+            if traffic then traffic:wayGrew(rec.index, { prepared = prepared, road = byRoad }) end
         end, traffic and function(k, course, section, yield, every)
             return traffic:prepareWay(unloaders[k].index, course, nil, yield, every, section)
         end)
@@ -1102,7 +1181,10 @@ function Lab.runMany(challenge, opts)
                         end)
                     end
                     local cs = rec.shape.corners[k]
-                    for j = 1, 7, 2 do outside = max(outside, crop:outside(cs[j], cs[j + 1])) end
+                    for j = 1, 7, 2 do
+                        local off = crop:outside(cs[j], cs[j + 1])
+                        if off > outside and not (road and road.isOnRoad(cs[j], cs[j + 1])) then outside = off end
+                    end
                 end
             end
         end
@@ -1323,6 +1405,7 @@ function Lab.runMany(challenge, opts)
         end
         field = { rows = #passes, passes = passes, beds = beds, block = Rows.block(F), open = crop.open, length = F.length, width = F.width,
                   headland = F.headland, strip = F.strip, gate = F.gate,
+                  at = F.at, road = F.gate and F.gate.road, silo = road and road.siloAt,
                   harvested = crop:share(), drivenDown = nDriven * CropField.CELL ^ 2, outside = outside }
         if nDriven > 0 then
             for _, rec in ipairs(all) do
@@ -1335,6 +1418,7 @@ function Lab.runMany(challenge, opts)
         if outside > F.strip then
             table.insert(failures, string.format("%.1f m out of the field, %.1f m may be driven on", outside, F.strip))
         end
+        if road and road.trips.why then table.insert(failures, "the mod found no way by road: " .. road.trips.why) end
         for _, crew in ipairs(crews) do
             if crew.team.stuck then table.insert(failures, crew.name .. ": the mod found no way on: " .. crew.team.stuck) end
         end
@@ -1362,7 +1446,7 @@ function Lab.runMany(challenge, opts)
     end
     if stuck then table.insert(failures, string.format("stuck: no one moved for %.0f s (t=%.1f s)", o.stuckTime, t)) end
     return { finished = finished, passed = #failures == 0, failures = failures, time = t, vehicles = vehicles,
-             stuck = stuck, field = field, stands = stands, deadlocks = deadlocks, longStands = longStands,
+             stuck = stuck, field = field, trips = road and road.trips.log, network = road and Lab.networkNear(road, all), stands = stands, deadlocks = deadlocks, longStands = longStands,
              metrics = metrics }
 end
 

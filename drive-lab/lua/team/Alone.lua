@@ -152,15 +152,16 @@ local function meetsTurn(crew, j, starts, turns, trace)
     return false
 end
 
---- is unloader k in time for a place, as long as its way there takes; or where else along the row it would be
-local function inTime(crew, p, seconds, trace)
+--- is unloader k in time for a place, as long as its way there takes (byRoad: s of it before its trace begins); or where else
+--- along the row it would be
+local function inTime(crew, p, seconds, trace, byRoad)
     local D, v = Alone.DEFAULTS, crew.chopperWay.speed
     if p.waits then
         local early = p.starts + p.along / v - D.inTime - seconds
         if p.next and crew.ends then return min(early, p.starts - p.turns - D.beforeTurn - seconds) >= 0 end
         if p.next then
             return early >= 0 and (p.along <= p.mostLate or seconds + D.inTime <= p.starts)
-                    and not meetsTurn(crew, p.row, p.starts, p.turns, trace)
+                    and not meetsTurn(crew, p.row, p.starts - byRoad, p.turns, trace)
         end
         if early >= 0 then return true end
         local on = p.along - early / (1 / v - 1 / require("team.RowTeam").DEFAULTS.followSpeed) + 2
@@ -183,8 +184,10 @@ end
 --- -> true, the place, the way there; or "later"; or nil, why. L: RowTeam:looksFor
 local function find(crew, k, L)
     local i, cut = L.row, crew.cut
+    -- (it comes by road yet: so long until it is at the gate, team.Trips)
+    local byRoad = crew.pool.trips and crew.pool.trips:secondsToField(k) or 0
     -- (several crews: on lanes round the field and let in at its ends one after the other, team.Ends)
-    local rows, others = crew.rows, not crew.ends and crew:onTheirWays(i, cut, k, require("team.RowTeam").DEFAULTS.thinksFor) or {}
+    local rows, others = crew.rows, not crew.ends and crew:onTheirWays(i, cut, k, require("team.RowTeam").DEFAULTS.thinksFor + byRoad) or {}
     local standing, met = rows.rows[i].pass.standing, false
     for n, p in ipairs(places(crew, k, i, cut)) do
         -- (too late for it once is too late for it as long as the chopper is in this row: not worked out again)
@@ -196,7 +199,7 @@ local function find(crew, k, L)
             met = met or others_ == true
             if not w then break end
             -- (it sets off only now, the crew has driven on since)
-            local ok, on, early = inTime(crew, p, w.seconds + crew.time - L.time, w.trace)
+            local ok, on, early = inTime(crew, p, byRoad + w.seconds + crew.time - L.time, w.trace, byRoad)
             if early then break end
             if ok then return true, p, w end
             if not on then crew.tooLate[key] = true; break end
@@ -261,7 +264,7 @@ local function from(crew, k)
         -- on the road: in its lane before the gate, else not yet
         local aside = (v.x - G.x) * math.cos(G.yaw) - (v.z - G.z) * math.sin(G.yaw)
         if abs(aside - Round.DEFAULTS.roadLane) > 0.6 or math.cos(v.yaw - G.yaw) > -Alone.DEFAULTS.aligned
-                or on < 8 or on > Round.DEFAULTS.yard - 22 then return nil end
+                or on < 8 or on > Round.straightRoad(G) + 0.5 then return nil end
     end
     local d, course = crew.rigDrivers[k], crew.ways[k].course
     local last = #course.sections
@@ -369,7 +372,7 @@ function Alone.speed(crew, i, along)
     local R, c = require("team.RowTeam").DEFAULTS, crew.called
     local k = c.k
     local v, rows = crew.rigs[k], crew.rows.rows
-    local most = R.followSpeed
+    local most = crew.pool.trips and crew.pool.trips:speedOf(k) or R.followSpeed
     -- (it is looking for another way from here)
     if crew.looks[k] then return 0 end
     local function upTo(room) return Beside.stopWithin(room, v.deceleration, 1) end

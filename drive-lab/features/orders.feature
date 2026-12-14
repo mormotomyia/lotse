@@ -1,0 +1,129 @@
+Feature: An order: a field, what is to be done there, and the vehicles for it
+  Described by the user on 2026-12-14. This is how the player uses the Lotse: he makes an order, puts his rigs into it and
+  starts it. The Lotse looks at each rig and finds its role, and does everything else by itself.
+  Not built yet. First version (agreed with the user, 2026-12-14): one order at a time, one harvester that goes round the
+  field, always tighter (field_pattern.feature), as that works reliably today. After that: several harvesters in beds, and
+  one harvester that cuts several narrow beds one after the other.
+  The main way (the user, 2026-12-14): the player sits in a rig and puts that one into the order. The list of all rigs is
+  the second way; there each rig has a name, and a button that takes the player to it.
+
+  Background:
+    Given the player has a field with ripe maize
+
+  Scenario: A rig gets its role by what it is  [TestOrder.testARigGetsItsRoleByWhatItIs, TestOrder.testWhatDoesNotFitHasNoRole]
+    Given an order "harvest" for the field
+    When the player puts a forage harvester into it, and a tractor with a loader wagon
+    Then the forage harvester harvests
+    And the tractor with the wagon takes the crop away
+    And the player did not have to say so
+
+  @wanted
+  Scenario: The rig the player sits in  [wanted]
+    Given an order for field 12
+    When the player has switched to a rig and opens the order there
+    Then the Lotse shows which rig it is and what it would do in that order
+    And with one press it belongs to the order
+
+  @wanted
+  Scenario: All rigs in a list, each with a name  [wanted]
+    Given several rigs of the same kind
+    When the player opens the list
+    Then each rig has a name the player can change, and the list says which order it is in
+    And a button beside it takes the player into that rig
+
+  Scenario: An order without a harvester cannot start  [TestOrder.testWithoutAHarvesterItCannotStart]
+    Given an order "harvest" with two unloaders and no forage harvester or combine
+    Then it cannot be started, and it says that a harvester is missing
+
+  @wanted
+  Scenario: Started, it does everything by itself  [wanted]
+    Given an order "harvest" with a forage harvester and two unloaders
+    When the player starts it
+    Then the rigs drive to the field
+    And the headland is cut first, then the rest of the field
+    And the unloaders take the crop away until the field is empty
+
+  @wanted
+  Scenario: Roles beside the field  [wanted]
+    Given an order "harvest" with a combine, an auger wagon and a bigger auger wagon at the edge of the field
+    Then the first auger wagon takes the grain from the combine
+    And the bigger one stands at the edge of the field and takes it over from the first one
+
+  # Taking over (the user, 2026-12-14): a button that pauses a rig, not just steering. Easy, and it must not forget where it
+  # was, as Courseplay does when it is stopped. Decided for unloaders. A paused harvester is put off (what the other harvesters
+  # do meanwhile): its scenario below is only a proposal.
+  @wanted
+  Scenario: Steering alone does nothing, a button pauses the rig  [wanted]
+    Given the player sits in a rig that works for an order
+    When he steers without having paused it
+    Then it drives on by itself
+    When he presses pause
+    Then it stops, he can drive it, and it still belongs to the order
+
+  @wanted
+  Scenario: The harvester goes on where the crop begins  [wanted]
+    Given a paused harvester
+    When the player lets it go on
+    Then it goes on in the row it was in, from where the crop stands now
+    And that is the same place if nothing has changed, further on if the player has harvested himself, and it drives back
+      there if he has driven it away
+    And only this row and the turn after it are worked out again, not the whole field
+
+  # (the order knows it; that the next one then sets off in the field is not built yet)
+  Scenario: A paused unloader is replaced at once, or after 30 seconds  [TestOrder.testAPausedUnloaderIsReplacedAfterAWhile, TestOrder.testReplacedAtOnce, TestOrder.testLetGoOnInTimeItGoesOnWhereItWas]
+    Given the player pauses an unloader
+    Then he can choose "replace at once", and the next one takes its place
+    And if he chooses nothing, it is replaced after 30 seconds
+    And let go on before that, it goes on where it was
+
+  # What he mostly pauses for (the user, 2026-12-14): to drive a load to another silo, or to steer in the silo himself.
+  # Proposed, not decided: what it does once it is let go on.
+  @wanted
+  Scenario: The player has driven the load away himself  [wanted]
+    Given the player has paused a full unloader and driven it to another silo
+    When he lets it go on
+    Then empty, it drives back to the field and is the next in the queue
+    And still loaded, it drives to the silo of the order first
+
+  # The headland (agreed with the user, 2026-12-14): how wide it is comes from the rigs' turning, not from how many there are.
+  @wanted
+  Scenario: The headland is as wide as the rigs need to turn  [wanted]
+    Given a 7.5 m header
+    Then it is 3 rounds for a Fendt 1050 with a Cargos 750, and 4 with an Axion 960 or a Cargos 760
+
+  @wanted
+  Scenario: Several harvesters share the rounds of the headland  [wanted]
+    Given an order with as many harvesters as rounds, or fewer
+    Then the outer one drives ahead and the next one further in behind it, so that nobody is shut in
+    And is there one more harvester than rounds, it waits until there is room and begins with its bed
+
+  @wanted
+  Scenario: The first round has no free side  [wanted]
+    Then in the outermost round the unloader drives behind the harvester, from the second one on beside it
+
+  @wanted
+  Scenario: The field is done  [wanted]
+    When the last of the crop is cut
+    Then the harvester folds its header, drives off the field and stands at its edge, in nobody's way
+    And unloaders with something left in them unload at the silo, and all of them stay there beside the way in, empty
+    And the player gets a message, and the rigs are free for another order
+
+  # (places to park for each rig at the end: later, decided by the user, 2026-12-14)
+  # Later, not in the first version:
+  @wanted
+  Scenario: Done with one order, on to the next  [wanted]
+    Given two orders, and the same rigs are in both
+    When the first one is done
+    Then they drive to the field of the second one by themselves and begin there
+
+  # (decided by the user, 2026-12-14: later)
+  @wanted
+  Scenario: Another silo for one load  [wanted]
+    Given a full unloader on its way
+    When the player chooses another silo for it
+    Then it drives there by itself with this load, and to the silo of the order again with the next one
+
+  # OPEN (with the user):
+  # - the silo, for now: the Lotse enters the nearest one that takes the crop, the player can change it in the order
+  # - two auger wagons: which one stands at the edge, the bigger one or the one the player says
+  # - may rigs be added to a running order or taken out of it

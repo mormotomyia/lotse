@@ -35,14 +35,16 @@ end
 function Crews:assign(fills)
     local pool = self.pool
     for k, state in pairs(pool.state) do
-        if state ~= "yard" then
+        if state ~= "yard" and state ~= "road" then
             pool.called[k] = nil
-        elseif pool.owner[k] and (not pool.called[k] or pool.owner[k].over) then
+        elseif pool.owner[k] and (not pool.called[k] or pool.owner[k].over
+                or state == "road" and not pool.owner[k]:isNeeded(pool.owner[k].row, pool.owner[k].cut)) then
             pool.owner[k], pool.called[k] = nil, nil
         end
     end
     for k, state in ipairs(pool.state) do
-        if state == "yard" and not pool.owner[k] and fills[k] <= 0.001 and pool.drivers[k]:isFinished() then
+        if (state == "yard" and pool.drivers[k]:isFinished() or state == "road") and not pool.owner[k] and fills[k] <= 0.001
+                and (not pool.trips or pool.trips:isNext(k)) then
             local best, soonest
             for _, team in ipairs(self.teams) do
                 if team:needsOne() then
@@ -90,6 +92,7 @@ end
 function Crews:update(fills, dt)
     self.pool.thinking:run(dt)
     self:assign(fills)
+    if self.pool.trips then self.pool.trips:update(dt, fills) end
     self:changeJobs()
     self.ends:update(dt)
     for i, team in ipairs(self.teams) do self.speeds[i] = team:update(fills, dt) end

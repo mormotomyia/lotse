@@ -17,12 +17,15 @@ Every challenge the user gives must be solved, within that challenge's own limit
 | `lua/drive/Course.lua` | The drawn course. Sections, driven forwards or backwards, meet at cusps. It is resampled, with heading and curvature, and corners can be rounded. |
 | `lua/drive/Driver.lua` | Drives a course. Forwards, the reference point follows the course: the tractor's rear axle, or the chopper's front axle. Backwards with a trailer, the trailer's axle follows it, steered by the articulation. |
 | `lua/plan/Planner.lua` | Finds a drivable way from a start to a goal around obstacles, in one go (`Planner.plan`) or a small slice of work per frame (`Planner.start`, `job:step`). |
+| `lua/order/Order.lua`, `Names.lua` | What the player puts together: an order (a field, the work, the rigs in it and their roles, who is paused), a name for each rig. |
 | `lua/team/Beside.lua` | The unloader beside its chopper: its way beside the chopper's course, and how fast each of the two may drive so the pipe stays over the wagon. |
 | `lua/team/Pattern.lua` | In which order a chopper cuts a field: a spiral, a bed; the field split into beds. |
 | `lua/team/Rows.lua`, `RowTeam.lua`, `TurnOrder.lua` | Row by row over a field with one unloader or more: the ways with the turns, all speeds, who goes first where in a turn, and where an empty one waits for the crew. |
 | `lua/team/Crews.lua`, `Ends.lua`, `Behind.lua` | Several choppers, a bed each: one pool of unloaders, who may go where at the ends of the field, and the unloader behind its chopper at the first cut between two beds. |
 | `lua/team/Thinking.lua` | What takes long to work out (a row with its turn, a way back to the crew), a little each frame: one queue for all crews. |
 | `lua/team/Changes.lua`, `Round.lua` | Where the next unloader takes over from the full one; the ways off the field to the yard and back, clear of whoever else is on its way. |
+| `lua/network/FieldAccess.lua` | Where a field and the road network meet: the gate, the track to the road and in from it. |
+| `lua/team/Trips.lua` | The full ones by road to a silo of the network and back, where the empty ones rest (`features/silo_by_road.feature`). |
 | `lua/world/CropField.lua` | The standing maize (simulation). |
 | `tools/sweep_several.lua` | How often several choppers on one field get stuck or break a rule: 60 different fields, and six big ones (`big`); `one <n or name> why` explains a standstill. |
 | `tools/make_viewer.lua` | One HTML file with finished runs, to watch without the server. |
@@ -31,6 +34,10 @@ Every challenge the user gives must be solved, within that challenge's own limit
 | `tools/serve.ps1` | Local web server (Windows PowerShell, nothing to install). It serves `web/`, runs challenges and saves them. |
 | `web/index.html` | Draw a course, drive it, play it back, and see the swept path. |
 | `challenges/` | The user's saved challenges. `tests/test_challenges.lua` requires every one of them to pass. |
+
+In the game these files run as they are, in the mod `game/FS25_Lotse` (`features/game_link.feature`, main README). So a
+module under `drive`, `network`, `plan`, `team`, `traffic` (and what it requires) uses only what the game's Lua has:
+`tests/test_game_loader.lua` fails otherwise.
 
 Conventions:
 - yaw = atan2(dirX, dirZ); facing +z, the left is +x; yaw grows turning left.
