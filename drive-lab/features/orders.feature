@@ -1,7 +1,9 @@
 Feature: An order: a field, what is to be done there, and the vehicles for it
   Described by the user on 2026-12-14. This is how the player uses the Lotse: he makes an order, puts his rigs into it and
   starts it. The Lotse looks at each rig and finds its role, and does everything else by itself.
-  Not built yet. First version: one order at a time.
+  Not built yet. First version (agreed with the user, 2026-12-14): one order at a time, one harvester that goes round the
+  field, always tighter (field_pattern.feature), as that works reliably today. After that: several harvesters in beds, and
+  one harvester that cuts several narrow beds one after the other.
   The main way (the user, 2026-12-14): the player sits in a rig and puts that one into the order. The list of all rigs is
   the second way; there each rig has a name, and a button that takes the player to it.
 
@@ -73,6 +75,6 @@ Feature: An order: a field, what is to be done there, and the vehicles for it
     Then they drive to the field of the second one by themselves and begin there
 
   # OPEN (with the user):
-  # - who says which silo: the order, or the Lotse finds one that takes the crop
+  # - the silo, for now: the Lotse enters the nearest one that takes the crop, the player can change it in the order
   # - two auger wagons: which one stands at the edge, the bigger one or the one the player says
   # - may rigs be added to a running order or taken out of it
