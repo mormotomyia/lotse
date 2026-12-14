@@ -1093,7 +1093,11 @@ end
 function RowTeam:keepClear(speeds, along)
     if self.ends then return self:keepToEnds(speeds) end
     local D, rows = RowTeam.DEFAULTS, self.rows.rows
-    local z = self.turning and self.row - 1 or self.row
+    -- (round a bend through the maize the one at the pipe is in the turn until it is on its lane again)
+    local r, lead = rows[self.row], self.lead
+    local turning = self.turning or r.curve ~= nil and self.row > 1 and lead ~= nil and r.enters[lead] ~= nil
+            and self:alongRow(lead, self.row) < r.enters[lead]
+    local z = turning and self.row - 1 or self.row
     local circle, order, chopperSpeed = self:turnPlace(z), self.order[z], math.huge
     local toEnd = rows[self.row].maize - along
     local function wait(k, room)
@@ -1107,12 +1111,12 @@ function RowTeam:keepClear(speeds, along)
             -- (on its lane behind the crew it is in nobody's way)
             local onRow = self:isBehindThem(k)
             if inCircle(self.rigs[k], circle) then
-                if not onRow and not self.turning then
+                if not onRow and not turning then
                     -- it is there already: the crew waits before the end of the row
                     chopperSpeed = Beside.stopWithin(toEnd - D.holdAt, self.chopper.deceleration, D.reactionTime)
                 end
             -- (the chopper stands without a wagon at its pipe: they do not come there yet)
-            elseif self.turning or onRow or self.beside and self.chopper.speed > 0.1
+            elseif turning or onRow or self.beside and self.chopper.speed > 0.1
                     and toEnd < D.holdAt + self.chopperWay.speed * 14 then
                 local room = self:metresTo(k, circle, D.looksAhead)
                 if room then wait(k, room) end

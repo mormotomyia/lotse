@@ -95,6 +95,7 @@ Rows.DEFAULTS = {
     crosses = 6,            -- m past the row's end the full one may cross in front of the chopper
     settleOut = 18,         -- m it drives on out there before it turns off (pulled out at once, full)
     byTheGate = 200,        -- m of its way to the yard at most if it turns off by the gate there (past it: once more round the field)
+    crewsRoom = 8,          -- m beside the maize, for the crew and whoever passes it
     settleRound = 6,        -- m ... where it has to go round a corner of the headland
     runOut = 10,            -- m past the end of a row an unloader's way goes until the turn after it is planned
     laneBack = 60,          -- m back along that lane it keeps clear of it
@@ -911,6 +912,13 @@ function Rows:oneWay(i)
     return round and round <= 2 and self.D.oneWay or nil
 end
 
+--- how far from the edge of the field a lane round it may be at most in row i, clear of the crew beside its maize; nil: no limit
+function Rows:within(i)
+    local pass = self.passes[i]
+    if not pass or not pass.round or pass.round ~= 3 then return nil end
+    return pass.strip - self.D.crewsRoom
+end
+
 --- unloader k's way goes on off the field, to the yard
 --- most: m it may be at most (nil: any)
 function Rows:leave(k, i, along, aside, standingThen, lane, ahead, withOnly, most)
@@ -927,7 +935,7 @@ function Rows:leave(k, i, along, aside, standingThen, lane, ahead, withOnly, mos
                     standing = standingThen, around = { lane }, ahead = ahead, others = others,
                     with = self.field.whole and D.with, against = self.field.whole and D.against,
                     -- (bothWays: nobody comes into that strip any more, RowTeam:plan)
-                    withOnly = withOnly and self.field.whole and not self.bothWays and true or nil, oneWay = self:oneWay(i) }
+                    withOnly = withOnly and self.field.whole and not self.bothWays and true or nil, oneWay = self:oneWay(i), within = self:within(i) }
         -- (what stands there now: its way may lead past it before the neighbour has cut it)
         for _, p in ipairs(othersOf(self.field, 0)) do q.around[#q.around + 1] = p end
         local points, length, _, trace = Round.off(u.rig, q)
@@ -977,10 +985,11 @@ function Rows:wayBack(k, i, along, standingNow, waits, others)
     if not waits then
         to.x, to.z = Pattern.at(row.pass, along, self:laneOf(i, k))
     end
+    local now = self.atRow and min(i, self.atRow()) or i        -- (the row the crew is in yet)
     local points, met, seconds, trace = Round.back(u.rig, { edge = Rows.edge(self.field), gate = self.field.gate, to = to,
             standing = standingNow, from = u.stands and not u.stands.road and u.stands.pose or nil,
             onRoad = u.stands and u.stands.road and u.stands.pose or nil, place = k, others = others, around = othersOf(self.field, 0),
-            with = self.field.whole and self.D.with, against = self.field.whole and self.D.against, oneWay = self:oneWay(i) })
+            with = self.field.whole and self.D.with, against = self.field.whole and self.D.against, oneWay = self:oneWay(now), within = self:within(now) })
     if not points then return nil, met end
     return { points = points, seconds = seconds, trace = trace, row = i, along = along, waits = waits }
 end
@@ -1013,7 +1022,7 @@ function Rows:goesHomeFrom(k)
     local D, u = self.D, self.units[k]
     local points, _, _, trace = Round.off(u.rig, { edge = Rows.edge(self.field), gate = self.field.gate, from = u.stands.pose,
             place = k, standing = self.now and self.now() or nil, around = othersOf(self.field, 0),
-            with = self.field.whole and D.with, against = self.field.whole and D.against, oneWay = self.atRow and self:oneWay(self.atRow()) })
+            with = self.field.whole and D.with, against = self.field.whole and D.against, oneWay = self.atRow and self:oneWay(self.atRow()), within = self.atRow and self:within(self.atRow()) })
     if not points then return false end
     local sec = self:goesOnHere(u)
     for _, q in ipairs(points) do add(sec, q.x, q.z) end

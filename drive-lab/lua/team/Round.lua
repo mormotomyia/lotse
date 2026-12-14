@@ -54,6 +54,7 @@ road, one side for each direction, so that two can always pass each other.
   A gate beside such a place, or straight ahead of its line: squarely across the lanes between the two.
 One crew on its headland while only a round or two of it are cut (q.oneWay: lanes, m from the edge): no room for two to pass each
 other at a corner, so everybody drives round with the chopper, close to the edge: there its corners are wide enough.
+  q.within: no lane further in than that (m from the edge): there the crew is at work.
   withOnly: with the chopper, or out of a lane inside the field to a gate in the side that leads to.
   Are only the others in the way, it does not go round half the field to get clear of them (`detour`): nil, true.
 ]]
@@ -1028,7 +1029,11 @@ end
 --- the lanes (m from the edge) for a way with the chopper or against it
 local function lanes(q, against)
     if q.oneWay then return against and {} or q.oneWay end
-    return against and q.against or Round.DEFAULTS[against and "against" or "with"]
+    local all = against and q.against or Round.DEFAULTS[against and "against" or "with"]
+    if not q.within then return all end
+    local out = {}
+    for _, inset in ipairs(all) do if inset <= q.within then out[#out + 1] = inset end end
+    return out
 end
 
 --- adds the ways from a lane's end (from; nil: in through the gate) to a lane's beginning (to; nil: out through it), round
