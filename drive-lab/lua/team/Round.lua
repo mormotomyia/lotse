@@ -18,10 +18,12 @@ driven at all.
 In the game it runs in time slices, as plan.Planner's plans (a frame must not wait for it).
 
 q = { edge = { x0, x1, z0, z1 } (the outer edge of what may be driven on), gate = { x, z, yaw (out of the field: one of
-  the four directions), width }, standing = { x0, x1, z0, z1 } (the maize; nil: none is left), around = polygons (more
+  the four directions), width, road (m of straight road beyond it, from there on it is the network's: network.FieldAccess;
+  nil: the yard) }, standing = { x0, x1, z0, z1 } (the maize; nil: none is left), around = polygons (more
   to keep off), withOnly = true (only the choppers' way round: the next crew comes from the other side), place (which
   place in the yard is its own: 1), with, against (several crews: the lanes round the field, below; nil: one crew alone, any way), others = { { trace, at (s: where on it the other one is
-  when this one sets off; < 0: so long before it sets off) } } (who else is on a way then: never close to each other) }
+  when this one sets off; < 0: so long before it sets off), drivesOn = true (it does not stay at the end of its trace) } } (who else
+  is on a way then: never close to each other) }
 Round.off(rig (a model of it; it stays as it is), q + { from = { x, z, yaw } (along one side, the maize on its right),
   ahead = true (it may not turn back before the end of its lane) }) -> points { x, z } from `from` to the yard, length, s it takes, trace (where
   it is every `checkEvery` s: { x, z, tx, tz }); or nil where there is no such way
@@ -35,6 +37,8 @@ Round.startOff(rig, q, { clock (s; only for a budget of time) }), Round.startBac
   job:abandon()                        done, without a result
   job.units, job.lastUnits             the units it took so far, and in its last step
   (the request belongs to the job until it is done: do not change it, nor the others' traces, meanwhile)
+With gate.road the ways off the field end on the right lane of that road, gate.road m beyond the gate, those back begin beside
+that place on the other lane (Round.yard, Round.waits): what comes beyond is the network's (team.Trips).
 Where several rounds are cut the lanes by the edge are far out: it may turn off its own lane straight onto the next
 side's, and off a lane by the edge straight onto the one it goes to.
 A lane inside the field, between two blocks of maize (standing, around), is left at its end and entered at its beginning,
@@ -142,18 +146,26 @@ local function onRoad(G, on, inwards)
     return { x = G.x + s * on + c * aside, z = G.z + c * on - s * aside, yaw = inwards and G.yaw + pi or G.yaw }
 end
 
---- where an unloader unloads: the end of its way off the field, the place-th beside the first one
+--- where an unloader unloads: the end of its way off the field, the place-th beside the first one; where a road of the
+--- network begins beyond the gate (gate.road): the end of the straight piece before that
 function Round.yard(gate, place)
+    if gate.road then return onRoad(gate, gate.road) end
     local p = onRoad(gate, Round.DEFAULTS.yard)
     local aside = Round.DEFAULTS.bays * ((place or 1) - 1)
     p.x, p.z = p.x - cos(gate.yaw) * aside, p.z + sin(gate.yaw) * aside
     return p
 end
 
+--- where an empty one that comes by road waits before the gate (gate.road): there its way onto the field begins
+function Round.waits(gate) return onRoad(gate, gate.road, true) end
+
+--- m beyond the gate up to which the road is straight
+function Round.straightRoad(gate) return gate.road or Round.DEFAULTS.yard - 22 end
+
 --- adds the poses from the road to its place there: aside first, then straight in between those who stand there
 local function intoYard(poses, gate, place)
     local p = Round.yard(gate, place)
-    if (place or 1) > 1 then
+    if (place or 1) > 1 and not gate.road then
         local back = Round.DEFAULTS.straightIn
         poses[#poses + 1] = onRoad(gate, Round.DEFAULTS.road)
         poses[#poses + 1] = { x = p.x - sin(gate.yaw) * back, z = p.z - cos(gate.yaw) * back, yaw = p.yaw }
@@ -165,6 +177,7 @@ end
 --- the poses from its place there back in through the gate: straight on first, clear of who stands beside it or comes in there;
 --- in the yard everyone drives round the same way: in behind those who stand there, out in front of them
 local function wayIn(gate, place, radius, straight, at)
+    at = at or gate.road and Round.waits(gate)
     if at then return { at, onRoad(gate, straight, true) } end
     local D, p = Round.DEFAULTS, Round.yard(gate, place)
     local s, c = sin(gate.yaw), cos(gate.yaw)
@@ -193,7 +206,7 @@ local function prepared(others, tick)
             most = max(most, (a.x - b.x) ^ 2 + (a.z - b.z) ^ 2, (a.tx - b.tx) ^ 2 + (a.tz - b.tz) ^ 2)
             if k % 64 == 0 then tick(64 * UNITS.point) end
         end
-        all[i] = { trace = trace, at = o.at, moves = max(0.01, sqrt(most)) }
+        all[i] = { trace = trace, at = o.at, drivesOn = o.drivesOn, moves = max(0.01, sqrt(most)) }
     end
     return all
 end
@@ -209,6 +222,7 @@ local function meets(others, t, x, z, tx, tz)
         local n = #trace
         -- (at its end it stays there)
         local k, last = max(1, min(n, floor(from / every) + 1)), min(n, floor(to / every) + 1)
+        if o.drivesOn and from / every > n then last = 0 end
         while k <= last do
             local p = trace[k]
             local px, pz, ptx, ptz = p.x, p.z, p.tx, p.tz
