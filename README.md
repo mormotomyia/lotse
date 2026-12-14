@@ -51,6 +51,7 @@ This puts `dist/FS25_Lotse.zip` together and checks it; it installs nothing.
 | Path | What |
 |---|---|
 | `game/build.lua` | Wraps every module of `drive-lab/lua` for the mod's loader. The modules are never copied or changed by hand. |
+| `game/convert/` | Makes what waits for the next frame do so without coroutines (below). |
 | `game/FS25_Lotse/scripts/Loader.lua` | `require` and what else the game's Lua does not have. |
 | `.../VehicleReader.lua` | A vehicle of the game as a `sim.Vehicles` rig or chopper: sizes, axles, hitch, where it is. |
 | `.../Controls.lua` | Curvature and speed from `drive.Driver` to steering wheel and pedals. |
@@ -62,8 +63,19 @@ The checks are the tests `drive-lab/tests/test_game_*.lua`; those that need the 
 `luajit game/check/lab_in_game_lua.lua` runs all of the lab's tests with the modules as the mod has them.
 
 What the game's Lua is (read from its program file, build of 2026-11-23): Luau, interpreted. It has no `require`, `io`,
-`os`, `jit`, `ffi`, and **no `coroutine`**. The lab's planners share their work among frames with coroutines; in the
-game each plan runs in one go until that is solved.
+`os`, `jit`, `ffi`, and **no `coroutine`**. The lab's planners share their work among frames with coroutines and keep
+doing so; the build converts them (`game/convert/convert.lua` says how):
+
+- `waits.lua` finds, over all modules at once, which functions may be under way when the work waits: about 100 of 900.
+  Only these are written anew, every token on its own line, so an error in the game names the line of the lab's file.
+- What the converter does not know stops the build with module and line: `...` in a function that waits, waiting inside
+  `pcall`, `table.sort` or a loop's iterator, assigning to a loop's own variable, `t[f()] = x` with an `f` that waits.
+- Code of the mod's own that waits, or hands a function on that does, has to go through the converter too. If work
+  waits through something that was not converted, that is an error at once ("was not converted").
+- `luajit game/check/steps.lua` shows what it costs: 1.04 to 1.26 times the steps for the shared work, nothing for the rest
+  of a frame (2026-12-14). `luajit game/check/luau_times.lua <luau.exe>` times whole fields in Luau itself.
+
+With `LOTSE_LUAU=<luau.exe>` (or one in `build/luau*/bin`) `test_game_luau.lua` checks the result in the official Luau.
 
 Only assumed, as the game's scripts leave it out or the engine does it: `Game.REBUILT` in `game/check/game.lua`, how the
 tyres turn these angles into a curve, and how hard the vehicle accelerates and brakes.
