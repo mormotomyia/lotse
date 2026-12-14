@@ -6,8 +6,9 @@ License: GNU General Public License v3.0 or later, see LICENSE.
 Runs the modules of drive-lab/lua in the game unchanged. drive-lab/tests/test_game_loader.lua describes it.
 
 The game runs Luau (its own program file says so), not Lua 5.1 and not LuaJIT. It has no `require` and no `package`,
-no `io` and `os`, and no `coroutine` either. game/build.lua wraps every module into one line before and one line after
-its source, so line numbers in the game's log are those of drive-lab/lua:
+no `io` and `os`, and no `coroutine` either (Courseplay's pathfinder works around that too). game/build.lua wraps
+every module into one line before and one line after its source, so line numbers in the game's log are those of
+drive-lab/lua:
   Lotse.module("drive.Course", function(require, coroutine) <the file as it is>
   end)
 Lotse.require(name) runs a module the first time it is asked for, as `require` does.
