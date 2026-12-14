@@ -52,7 +52,8 @@ Feature: An order: a field, what is to be done there, and the vehicles for it
     And the bigger one stands at the edge of the field and takes it over from the first one
 
   # Taking over (the user, 2026-12-14): a button that pauses a rig, not just steering. Easy, and it must not forget where it
-  # was, as Courseplay does when it is stopped. How the going on works below is proposed, not decided yet.
+  # was, as Courseplay does when it is stopped. Decided for unloaders. A paused harvester is put off (what the other harvesters
+  # do meanwhile): its scenario below is only a proposal.
   @wanted
   Scenario: Steering alone does nothing, a button pauses the rig  [wanted]
     Given the player sits in a rig that works for an order
@@ -71,12 +72,20 @@ Feature: An order: a field, what is to be done there, and the vehicles for it
     And only this row and the turn after it are worked out again, not the whole field
 
   @wanted
-  Scenario: A short pause of an unloader calls nobody  [wanted]
-    Given the player pauses the unloader at the pipe
-    Then the harvester waits, and no other unloader sets off at once
-    When the pause gets long, or the player drives it away
-    Then the next one takes its place
-    And let go on, the paused one is the next in the queue, it does not stand in the way
+  Scenario: A paused unloader is replaced at once, or after 30 seconds  [wanted]
+    Given the player pauses an unloader
+    Then he can choose "replace at once", and the next one takes its place
+    And if he chooses nothing, it is replaced after 30 seconds
+    And let go on before that, it goes on where it was
+
+  # What he mostly pauses for (the user, 2026-12-14): to drive a load to another silo, or to steer in the silo himself.
+  # Proposed, not decided: what it does once it is let go on.
+  @wanted
+  Scenario: The player has driven the load away himself  [wanted]
+    Given the player has paused a full unloader and driven it to another silo
+    When he lets it go on
+    Then empty, it drives back to the field and is the next in the queue
+    And still loaded, it drives to the silo of the order first
 
   # The headland (agreed with the user, 2026-12-14): how wide it is comes from the rigs' turning, not from how many there are.
   @wanted
