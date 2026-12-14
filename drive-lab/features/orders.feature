@@ -2,6 +2,8 @@ Feature: An order: a field, what is to be done there, and the vehicles for it
   Described by the user on 2026-12-14. This is how the player uses the Lotse: he makes an order, puts his rigs into it and
   starts it. The Lotse looks at each rig and finds its role, and does everything else by itself.
   Not built yet. First version: one order at a time.
+  The main way (the user, 2026-12-14): the player sits in a rig and puts that one into the order. The list of all rigs is
+  the second way; there each rig has a name, and a button that takes the player to it.
 
   Background:
     Given the player has a field with ripe maize
@@ -13,6 +15,20 @@ Feature: An order: a field, what is to be done there, and the vehicles for it
     Then the forage harvester harvests
     And the tractor with the wagon takes the crop away
     And the player did not have to say so
+
+  @wanted
+  Scenario: The rig the player sits in  [wanted]
+    Given an order for field 12
+    When the player has switched to a rig and opens the order there
+    Then the Lotse shows which rig it is and what it would do in that order
+    And with one press it belongs to the order
+
+  @wanted
+  Scenario: All rigs in a list, each with a name  [wanted]
+    Given several rigs of the same kind
+    When the player opens the list
+    Then each rig has a name the player can change, and the list says which order it is in
+    And a button beside it takes the player into that rig
 
   @wanted
   Scenario: An order without a harvester cannot start  [wanted]
@@ -33,6 +49,22 @@ Feature: An order: a field, what is to be done there, and the vehicles for it
     Then the first auger wagon takes the grain from the combine
     And the bigger one stands at the edge of the field and takes it over from the first one
 
+  # The headland (agreed with the user, 2026-12-14): how wide it is comes from the rigs' turning, not from how many there are.
+  @wanted
+  Scenario: The headland is as wide as the rigs need to turn  [wanted]
+    Given a 7.5 m header
+    Then it is 3 rounds for a Fendt 1050 with a Cargos 750, and 4 with an Axion 960 or a Cargos 760
+
+  @wanted
+  Scenario: Several harvesters share the rounds of the headland  [wanted]
+    Given an order with as many harvesters as rounds, or fewer
+    Then the outer one drives ahead and the next one further in behind it, so that nobody is shut in
+    And is there one more harvester than rounds, it waits until there is room and begins with its bed
+
+  @wanted
+  Scenario: The first round has no free side  [wanted]
+    Then in the outermost round the unloader drives behind the harvester, from the second one on beside it
+
   # Later, not in the first version:
   @wanted
   Scenario: Done with one order, on to the next  [wanted]
@@ -42,6 +74,5 @@ Feature: An order: a field, what is to be done there, and the vehicles for it
 
   # OPEN (with the user):
   # - who says which silo: the order, or the Lotse finds one that takes the crop
-  # - is the headland cut differently depending on how many choppers there are
   # - two auger wagons: which one stands at the edge, the bigger one or the one the player says
   # - may rigs be added to a running order or taken out of it
