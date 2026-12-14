@@ -267,7 +267,9 @@ local function isStale(crew, i, cut)
     local c = crew.called
     local k = c.k
     if c.row < i then return true end
-    if c.row > i or crew.turning then return false end
+    -- (nobody is at the pipe: the chopper stands here, they do not come into the next row before it is there)
+    if crew.turning then return false end
+    if c.row > i then return not crew.lead end
     local r = crew.rows.rows[i]
     if not crew.lead then
         -- (beyond the place at the pipe of the standing chopper: it cannot back up to it)

@@ -27,6 +27,18 @@ function TestAlone:testItDoesNotJoinOnceTheFirstOneIsInItsBend()
     lu.assertNil(c.joined)
 end
 
+function TestAlone:testItComesToTheStandingChopperInstead()
+    -- it was to join them in the next row; the one at the pipe was full before the end of this one
+    local c = crew(370)
+    c.called.row, c.called.again, c.time = 2, 1, 0
+    c.rigDrivers = { [2] = { isFinished = function() return true end } }
+    Alone.update(c, 1, 370, true, 0.05)
+    lu.assertFalse(c.called.stale, "somebody is at the pipe: they will come by")
+    c.lead = nil
+    Alone.update(c, 1, 370, true, 0.05)
+    lu.assertTrue(c.called.stale)
+end
+
 function TestAlone:testWhoWaitsForItsCrewHoldsNobodyUp()
     local c = setmetatable({ called = { k = 2 }, lead = 1, state = { "crew", "coming", "leaving" }, pool = { speeds = { 0, 0, 0 } } },
             { __index = RowTeam })

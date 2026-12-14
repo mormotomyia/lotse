@@ -25,6 +25,7 @@ local function crew(bed, i, toEnd)
     function c:isAheadOfThem() return false end
     c.rest, c.sure = {}, true
     function c:isSure() return self.sure end
+    function c:canTurn() return not self.full end
     function c:isBehindThem() return false end
     function c:comesTooEarly() return false end
     function c:waitsFor(k) return self.waited == k end
@@ -60,6 +61,21 @@ function TestEnds:testCrewsOrTheOthers()
     ends:update(0.1)
     lu.assertTrue(ends:holds(a))
     a.others_ = {}
+    ends:update(0.1)
+    lu.assertFalse(ends:holds(a))
+end
+
+function TestEnds:testWithAFullWagonItDoesNotAskForTheEnd()
+    -- its wagon will not last through the turn and nobody is behind it: the end is free for whoever drives through
+    local a = crew(1, 2, 30)
+    a.full = true
+    a.others_, a.boxes[7], a.room = { 7 }, { x = 20, z = 60, tx = 20, tz = 68 }, 30
+    local ends = Ends.new(FIELD, { a })
+    ends:update(0.1)
+    lu.assertTrue(ends:holds(a))
+    lu.assertEquals(ends:room(a, 7), math.huge)
+    -- the next one is there
+    a.full, a.others_ = false, {}
     ends:update(0.1)
     lu.assertFalse(ends:holds(a))
 end
