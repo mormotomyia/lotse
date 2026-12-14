@@ -90,7 +90,8 @@ function Work:step()
     for k, u in ipairs(self.unloaders) do
         local t = work.trips and work.trips.trip[k]
         u.reads.can = self.q.can == nil and t ~= nil and work.trips.ways[k].out ~= nil and not t.sets
-                and work.trips:place(k) == work.trips.ways[k].out and (u.driver:isFinished() or select(2, work.trips:place(k)) > work.trips.ways[k].out.course.length - 8) or false
+                and (u.driver:isFinished() or not self.q.onlyAtTheMarker and work.trips:place(k) == work.trips.ways[k].out
+                     and select(2, work.trips:place(k)) > work.trips.ways[k].out.course.length - 8) or false
     end
     work:update(dt)
     -- the machines

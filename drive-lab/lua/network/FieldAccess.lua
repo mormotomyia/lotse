@@ -21,6 +21,8 @@ FieldAccess.find(g (in the field's frame), q) -> access, or nil, why
   silo, or from it) } }
 FieldAccess.join(g, access) -> a copy of the network with the track in it; access.out.first, access.back.last: the ids of its
   ends at the straight piece
+FieldAccess.near(g, ways = { { from, to (ids) }, ... }, within) -> what of the network lies within so many m of these ways by road (the
+  way AutoDrive would take): a whole map's junctions take long to work out, and only those on the ways count; nil: there is no way
 What takes long hands on by team.Thinking.
 ]]
 local AD = require("network.ADNetwork")
@@ -51,6 +53,7 @@ function FieldAccess.inFrame(g, at)
     local s, c = sin(at.yaw or 0), cos(at.yaw or 0)
     local out = { nodes = {}, byId = {}, markers = g.markers, mapName = g.mapName, version = g.version }
     for i, n in ipairs(g.nodes) do
+        if i % 64 == 0 then Thinking.spend(16) end
         local dx, dz = n.x - at.x, n.z - at.z
         local m = { id = n.id, x = dx * c - dz * s, y = n.y, z = dx * s + dz * c, out = n.out, incoming = n.incoming, flags = n.flags }
         out.nodes[i], out.byId[n.id] = m, m
@@ -260,6 +263,7 @@ function FieldAccess.join(g, access)
     local last = 0
     for i, n in ipairs(g.nodes) do
         J.nodes[i], J.byId[n.id], last = n, n, max(last, n.id)
+        if i % 256 == 0 then Thinking.spend(16) end
     end
     --- (a node of the network gets a link more: a copy of it, the network given stays as it is)
     local function own(id)
@@ -295,6 +299,54 @@ function FieldAccess.join(g, access)
     end
     access.back.last = prev.id
     return J
+end
+
+function FieldAccess.near(g, ways, within)
+    local cells = {}
+    local function cellOf(x, z) return math.floor(x / within) * 65536 + math.floor(z / within) end
+    for _, w in ipairs(ways) do
+        local job, before = AD.routeJob(g, w[1], w[2]), 0
+        while not job:run(25) do
+            Thinking.spend((job.expanded - before) * 2)
+            before = job.expanded
+        end
+        if not job.result then return nil end
+        for _, id in ipairs(job.result.nodes) do
+            local n = g.byId[id]
+            local key = cellOf(n.x, n.z)
+            cells[key] = cells[key] or {}
+            table.insert(cells[key], n)
+        end
+    end
+    local N = { nodes = {}, byId = {}, markers = g.markers, mapName = g.mapName, version = g.version }
+    for i, n in ipairs(g.nodes) do
+        if i % 64 == 0 then Thinking.spend(16) end
+        local is = false
+        for dx = -within, within, within do
+            for dz = -within, within, within do
+                for _, m in ipairs(not is and cells[cellOf(n.x + dx, n.z + dz)] or {}) do
+                    if (m.x - n.x) ^ 2 + (m.z - n.z) ^ 2 < within ^ 2 then is = true break end
+                end
+            end
+        end
+        if is then N.nodes[#N.nodes + 1], N.byId[n.id] = n, n end
+    end
+    -- (links to what is left out go; the network given stays as it is)
+    for i, n in ipairs(N.nodes) do
+        if i % 64 == 0 then Thinking.spend(16) end
+        local whole = true
+        for _, list in ipairs({ n.out, n.incoming }) do
+            for _, id in ipairs(list) do if not N.byId[id] then whole = false end end
+        end
+        if not whole then
+            local m = { id = n.id, x = n.x, y = n.y, z = n.z, flags = n.flags, out = {}, incoming = {} }
+            for _, key in ipairs({ "out", "incoming" }) do
+                for _, id in ipairs(n[key]) do if N.byId[id] then table.insert(m[key], id) end end
+            end
+            N.nodes[i], N.byId[n.id] = m, m
+        end
+    end
+    return N
 end
 
 return FieldAccess

@@ -40,6 +40,7 @@ local AD = require("network.ADNetwork")
 local Beside = require("team.Beside")
 local Course = require("drive.Course")
 local Driver = require("drive.Driver")
+local FieldAccess = require("network.FieldAccess")
 local FieldShape = require("work.FieldShape")
 local Pattern = require("team.Pattern")
 local Rows = require("team.Rows")
@@ -62,6 +63,7 @@ FieldWork.DEFAULTS = {
     wall = 6,                   -- m thick: what lies beyond the edge of the field, for a planner
     back = 60,                  -- m: from further off it does not find back to its way by itself
     learns = 400,               -- m^2 harvested until it is known how much really stands
+    beside = 150,               -- m beside the ways by road: so much of the network it knows
     nobody = 90,                -- s without anybody getting on: something is wrong
 }
 
@@ -70,7 +72,7 @@ local sin, cos, abs, min, max, huge, sqrt = math.sin, math.cos, math.abs, math.m
 function FieldWork.new(q)
     local self = setmetatable({ D = setmetatable(q.opts or {}, { __index = FieldWork.DEFAULTS }), q = q, chopper = q.chopper,
                                 unloaders = q.unloaders, rigs = { q.chopper }, others = {}, phase = "preparing", time = 0, stood = 0,
-                                thinking = Thinking.new(q.thinking or { perSecond = 36000, most = 900 }) }, FieldWork)
+                                thinking = Thinking.new(q.thinking or { perSecond = 24000, most = 600 }) }, FieldWork)
     for _, u in ipairs(q.unloaders) do self.rigs[#self.rigs + 1] = u end
     for _, r in ipairs(self.rigs) do r.wants, r.command, r.reads = { header = "up" }, nil, r.reads or {} end
     if #q.unloaders == 0 then self:fail("a chopper needs an unloader")
@@ -121,9 +123,14 @@ function FieldWork:prepare()
         road, why = Trips.connect(q.network, field, field.at, q.silo, widest)
         if not road then return nil, "the field and the road: " .. tostring(why) end
         field.gate = road.gate
+        -- (the rest of the map is not needed, and working its junctions out takes long)
+        road.g = assert(FieldAccess.near(road.g, { { road.out, road.silo }, { road.silo, road.back } }, D.beside))
     end
     self.traffic = Traffic.new()
     if road then self.traffic:setNetwork(road.g, AD.junctionAreas(road.g, { mode = "area" })) end
+    -- (a frame of its own: team.Rows works out the rigs' limits in one go, 5.4 ms without the compiler; once Rows hands on there
+    -- as plan.Planner can, this is not needed: notes/crews-in-game.md)
+    Thinking.spend(Thinking.share() or 0)
     local team
     team, why = RowTeam.prepare(field, self.chopper.make, makeRigs,
             { fill = fills, chopper = { speed = self.chopper.speed or D.chopperSpeed, reverseSpeed = D.reverseSpeed }, rigs = how })
@@ -368,9 +375,12 @@ function FieldWork:unload(u, dt)
     local t = trips and trips.trip[k]
     u.wants.unload = nil
     if not t or t.sets then u.unloading:reset() return nil end
-    local leg, s = trips:place(k)
-    if leg ~= trips.ways[k].out then return nil end
-    local left = u.driver:isFinished() and 0 or leg.course.length - s
+    local left = 0
+    if not u.driver:isFinished() then
+        local leg, s = trips:place(k)
+        if leg ~= trips.ways[k].out then return nil end
+        left = leg.course.length - s
+    end
     local out = u.unloading:update(dt, { fill = u.reads.fill or 0, can = u.reads.can, speed = abs(u.vehicle.speed), left = left })
     u.wants.unload, u.trouble = out.unload, out.why
     return out.stands and 0 or nil

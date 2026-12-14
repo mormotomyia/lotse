@@ -139,6 +139,87 @@ function TestFieldWork:testAFieldOfTheMap()
     lu.assertTrue(w.crop:share() > 0.99, w.crop:share())
 end
 
+--- by road to the user's silo: a field 45 m off a road of his network
+local network
+local function byTheRoad(more)
+    local AD = require("network.ADNetwork")
+    if not network then
+        local f = assert(io.open(LAB .. "/networks/savegame3-snapshot.xml", "rb"))
+        network = AD.parse(f:read("*a"))
+        f:close()
+    end
+    local q = { across = 60, length = 90, network = network, silo = AD.markerByName(network, "Silage-1").id, fills = { 0.75, 0.1 },
+                place = { x = 1000 - (7.5 - 60) / 2, z = -1263 - 45 - 90 - 26.5, yaw = 0 } }
+    for k, v in pairs(more or {}) do q[k] = v end
+    return Work.new(q)
+end
+
+function TestFieldWork:testToTheSiloAndBack()
+    local w = byTheRoad()
+    local said, emptied, at = {}, 0, nil
+    w:run(1500, function()
+        local a = w.unloaders[1]
+        said[w.work:does("A")] = true
+        if a.wants.unload and not at then
+            at = a.vehicle
+            lu.assertAlmostEquals(at.speed, 0, 0.06)
+        end
+        if a.reads.fill == 0 and emptied == 0 then emptied = w.t end
+        return w.work.phase == "done"
+    end)
+    lu.assertEquals(w.work.phase, "done", w:explain())
+    assertClean(w)
+    lu.assertTrue(w.crop:share() > 0.995)
+    lu.assertTrue(emptied > 0, w:explain())
+    for _, does in ipairs({ "pipe", "leaving", "toSilo", "unloads", "road" }) do lu.assertTrue(said[does] or false, does) end
+end
+
+function TestFieldWork:testTheTriggerIsRightAtTheMarker()
+    local w = byTheRoad({ onlyAtTheMarker = true })
+    local a = w.unloaders[1]
+    w:run(900, function() return a.wants.unload end)
+    lu.assertTrue(a.wants.unload, w:explain())
+    lu.assertTrue(a.driver:isFinished())
+    w:run(60, function() return w.work:does("A") == "road" end)
+    lu.assertEquals(w.work:does("A"), "road", w:explain())
+end
+
+--- nothing takes the crop at the silo: it says so, and the rest goes on
+function TestFieldWork:testTheSiloTakesNothing()
+    local w = byTheRoad({ can = false })
+    w:run(900, function() return w.unloaders[1].trouble ~= nil end)
+    lu.assertEquals(w.unloaders[1].trouble, "nothing takes the crop where it stands", w:explain())
+    lu.assertEquals(w.unloaders[1].vehicle.speed, 0)
+    lu.assertEquals(w.work:does("A"), "yard")
+end
+
+--- the network and the first rows are worked out a little each frame (features/no_stutter.feature): the steps of Lua's machine
+--- counted as in test_no_stutter.lua, 200000 are about a millisecond without the compiler
+function TestFieldWork:testNothingTakesLong()
+    -- (once 5.4 ms: the rigs' limits in team.Rows, worked out in one go; else 5 at most)
+    local EVERY, MOST = 500, 5 * 200000
+    local over = 0
+    jit.off()
+    jit.flush()
+    local w = byTheRoad({ dt = 1 / 60 })
+    local steps, most, at, phase = 0, 0, 0, nil
+    local update = w.work.update
+    w.work.update = function(work, dt)
+        steps = 0
+        debug.sethook(function() steps = steps + EVERY end, "", EVERY)
+        update(work, dt)
+        debug.sethook()
+        if steps > most then most, at, phase = steps, work.time, work.phase end
+        if steps > MOST then over = over + 1 end
+    end
+    local ok, why = pcall(function() w:run(240, function() return w.work.phase == "work" and w.crop:share() > 0.01 end) end)
+    jit.on()
+    debug.sethook()
+    assert(ok, why)
+    lu.assertEquals(w.work.phase, "work", w:explain())
+    lu.assertTrue(over <= 3 and most <= 1.15 * MOST, string.format("%d steps at %.1f s, %s", most, at, tostring(phase)))
+end
+
 -- what is not started, and why
 function TestFieldWork:testWhatItDoesNotStart()
     local function why(q)

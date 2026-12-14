@@ -27,6 +27,19 @@ Feature: A chopper and its unloaders on a real field, from where they stand to t
     Given the game's files say 10 l per m^2, and 16 come off the field
     Then after some rows it reckons with what really came
 
+  Scenario: By road to the silo and back  [TestFieldWork.testToTheSiloAndBack, TestFieldWork.testTheTriggerIsRightAtTheMarker, TestUnloading]
+    Given the player's AutoDrive network and the marker of his silo
+    When a wagon is full
+    Then it drives there by road, unloads where the trigger takes its load, before the marker or at it, and comes back
+
+  Scenario: The silo takes nothing  [TestFieldWork.testTheSiloTakesNothing]
+    Given it is full, or the marker is not where one unloads
+    Then the unloader stands there and says so
+
+  Scenario: Starting makes no stutter  [TestFieldWork.testNothingTakesLong, TestFieldAccess.testOnlyWhatLiesNearTheWays]
+    Given the player's network has 10000 waypoints
+    Then no frame takes more than 5 ms while everything is worked out, and only the junctions near the ways to the silo are
+
   Scenario: A full wagon and no silo  [TestFieldWork.testFullWithoutASilo]
     Then the chopper stands, and it says why
 

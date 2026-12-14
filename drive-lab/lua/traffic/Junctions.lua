@@ -60,6 +60,7 @@ The time check for a counted one o, in their conflict box (on my path a0..a1, on
 ]]
 
 local AD = require("network.ADNetwork")
+local Thinking = require("team.Thinking")
 
 local Junctions = {}
 
@@ -397,12 +398,14 @@ function Junctions.prepare(areas)
         local laneDone = {}
         for _, p in ipairs(area.paths) do
             local poly, trace = p.poly, p.trace
+            Thinking.spend(poly and #poly or 0)
             if poly then
                 -- (the paths of one approach share its lane before the area: once)
                 local lane = not laneDone[p.approach]
                 laneDone[p.approach] = true
                 for i = 1, #poly do
                     local q = poly[i]
+                    if i % 64 == 0 then Thinking.spend(10) end
                     if lane or q[3] >= 0 then
                         local a, b = poly[i > 1 and i - 1 or i], poly[i < #poly and i + 1 or i]
                         put(q[1], q[2], b[1] - a[1], b[2] - a[2], p.approach)
