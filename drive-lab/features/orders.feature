@@ -10,8 +10,7 @@ Feature: An order: a field, what is to be done there, and the vehicles for it
   Background:
     Given the player has a field with ripe maize
 
-  @wanted
-  Scenario: A rig gets its role by what it is  [wanted]
+  Scenario: A rig gets its role by what it is  [TestOrder.testARigGetsItsRoleByWhatItIs, TestOrder.testWhatDoesNotFitHasNoRole]
     Given an order "harvest" for the field
     When the player puts a forage harvester into it, and a tractor with a loader wagon
     Then the forage harvester harvests
@@ -32,8 +31,7 @@ Feature: An order: a field, what is to be done there, and the vehicles for it
     Then each rig has a name the player can change, and the list says which order it is in
     And a button beside it takes the player into that rig
 
-  @wanted
-  Scenario: An order without a harvester cannot start  [wanted]
+  Scenario: An order without a harvester cannot start  [TestOrder.testWithoutAHarvesterItCannotStart]
     Given an order "harvest" with two unloaders and no forage harvester or combine
     Then it cannot be started, and it says that a harvester is missing
 
@@ -71,8 +69,8 @@ Feature: An order: a field, what is to be done there, and the vehicles for it
       there if he has driven it away
     And only this row and the turn after it are worked out again, not the whole field
 
-  @wanted
-  Scenario: A paused unloader is replaced at once, or after 30 seconds  [wanted]
+  # (the order knows it; that the next one then sets off in the field is not built yet)
+  Scenario: A paused unloader is replaced at once, or after 30 seconds  [TestOrder.testAPausedUnloaderIsReplacedAfterAWhile, TestOrder.testReplacedAtOnce, TestOrder.testLetGoOnInTimeItGoesOnWhereItWas]
     Given the player pauses an unloader
     Then he can choose "replace at once", and the next one takes its place
     And if he chooses nothing, it is replaced after 30 seconds
@@ -103,6 +101,14 @@ Feature: An order: a field, what is to be done there, and the vehicles for it
   Scenario: The first round has no free side  [wanted]
     Then in the outermost round the unloader drives behind the harvester, from the second one on beside it
 
+  @wanted
+  Scenario: The field is done  [wanted]
+    When the last of the crop is cut
+    Then the harvester folds its header, drives off the field and stands at its edge, in nobody's way
+    And unloaders with something left in them unload at the silo, and all of them stay there beside the way in, empty
+    And the player gets a message, and the rigs are free for another order
+
+  # (places to park for each rig at the end: later, decided by the user, 2026-12-14)
   # Later, not in the first version:
   @wanted
   Scenario: Done with one order, on to the next  [wanted]
