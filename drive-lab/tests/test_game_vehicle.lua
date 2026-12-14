@@ -179,6 +179,58 @@ function TestGameVehicle:testWhereItIs()
     lu.assertIs(reader:update(), state)                         -- (no garbage every frame)
 end
 
+-- Scenario: As seen from a field
+function TestGameVehicle:testAsSeenFromAField()
+    local env = mod()
+    local v, t = tractor(env, 100, 50, 0.5), trailer(env)
+    attach(v, t)
+    Scene.place(t.rootNode, 90, 40, 0.2)
+    local reader = assert(env.Lotse.VehicleReader.new(v))
+    local map = { x = reader.state.pose.x, z = reader.state.pose.z, tx = reader.state.trailer.x, tz = reader.state.trailer.z }
+    local at = { x = 30, z = -20, yaw = 2.8 }
+    reader:seenFrom(at)
+    local state, m = reader.state, reader.model
+    -- from the field's own x and z back onto the map
+    local function onMap(x, z)
+        local s, c = math.sin(at.yaw), math.cos(at.yaw)
+        return at.x + x * c + z * s, at.z - x * s + z * c
+    end
+    local x, z = onMap(state.pose.x, state.pose.z)
+    lu.assertAlmostEquals(x, map.x, 1e-9)
+    lu.assertAlmostEquals(z, map.z, 1e-9)
+    x, z = onMap(m.tx, m.tz)
+    lu.assertAlmostEquals(x, map.tx, 1e-9)
+    lu.assertAlmostEquals(z, map.tz, 1e-9)
+    lu.assertAlmostEquals(state.pose.yaw, 0.5 - 2.8, 1e-9)
+    lu.assertAlmostEquals(m.yaw, 0.5 - 2.8, 1e-9)
+    lu.assertAlmostEquals(m.trailerYaw, 0.2 - 2.8, 1e-9)
+    reader:seenFrom({ x = 0, z = 0, yaw = -3 })
+    lu.assertAlmostEquals(reader.state.pose.yaw, 3.5 - 2 * math.pi, 1e-9)
+    reader:seenFrom(nil)
+    lu.assertAlmostEquals(reader.state.pose.x, map.x, 1e-9)
+end
+
+-- Scenario: A planner plans with the real vehicle's numbers
+function TestGameVehicle:testAnotherOneLikeIt()
+    local env = mod()
+    local v, t = tractor(env, 100, 50, 0.5), trailer(env)
+    attach(v, t)
+    local reader = assert(env.Lotse.VehicleReader.new(v))
+    local like = reader:make({ x = 1, z = 2, yaw = 0.3 })
+    lu.assertEquals({ like.x, like.z, like.yaw }, { 1, 2, 0.3 })
+    local function same(a, b)
+        for _, k in ipairs({ "wheelbase", "minTurningRadius", "hitchOffset", "maxArticulation", "tractorFront", "tractorRear",
+                             "tractorWidth", "drawbarLength", "trailerRear", "trailerWidth" }) do
+            lu.assertAlmostEquals(a[k], b[k], 1e-9, k)
+        end
+    end
+    same(like, reader.model)
+    lu.assertNotEquals(reader.model.x, 1)
+    -- what a planner makes of it (it is given the tractor and the trailer)
+    same(env.Lotse.require("sim.Vehicles").rig({ x = 0, z = 0, yaw = 0 }, { tractor = reader.model.tractor, trailer = reader.model.trailer }),
+         reader.model)
+end
+
 function TestGameVehicle:testATractorAlone()
     local env = mod()
     local reader = assert(env.Lotse.VehicleReader.new(tractor(env)))

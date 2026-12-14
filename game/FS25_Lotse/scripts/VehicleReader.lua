@@ -11,6 +11,8 @@ of real vehicles: test_game_code.lua.
   reader.model                                              what Vehicles.rig / Vehicles.chopper give
   reader.hasTrailer
   reader:update() -> { pose = {x, z, yaw, speed}, trailer = {x, z, yaw} or nil }      (the same tables every frame)
+  reader:seenFrom(at)                                       from now on as seen from a place { x, z, yaw } on the map
+  reader:make(pose) -> another one like model, there
   reader:isSame() -> is the trailer still the one it was read with
   reader:steeringFor(curvature) -> the rotatedTime that makes it drive that curvature (1/m, > 0 left)
   reader:curvatureAt(rotatedTime)
@@ -333,14 +335,35 @@ function Reader.new(vehicle)
         self.hitchZ = params.trailer.hitchZ
         params.trailer.hitchZ = nil
     end
-    local origin = { x = 0, z = 0, yaw = 0 }
-    self.model = chops and Vehicles.chopper(origin, params) or Vehicles.rig(origin, params)
-    if not chops then self.model.hasTrailer = self.hasTrailer end
-    self.model.roadSpeed = roadSpeedOf(vehicle, self.model.maxSpeed)
+    -- (the planners make vehicles of their own from these: its numbers in place of a tractor's name)
+    if not chops then
+        params.tractor = {}
+        for k, v in pairs(params) do
+            if k ~= "trailer" and k ~= "tractor" then params.tractor[k] = v end
+        end
+    end
+    params.roadSpeed = roadSpeedOf(vehicle, params.maxSpeed)
+    self.params, self.chops = params, chops
+    self.model = self:make({ x = 0, z = 0, yaw = 0 })
     self.steers = steeringOf(vehicle, centre)
     self.state = { pose = {}, trailer = self.hasTrailer and {} or nil }
     self:update()
     return self
+end
+
+--- one more of it, at a pose: what the modules drive in thought
+function Reader:make(pose)
+    local Vehicles = Lotse.require("sim.Vehicles")
+    if self.chops then return Vehicles.chopper(pose, self.params) end
+    local rig = Vehicles.rig(pose, self.params)
+    rig.hasTrailer, rig.roadSpeed = self.hasTrailer, self.params.roadSpeed
+    return rig
+end
+
+--- where it is, is said from now on as seen from `at` = { x, z, yaw }, a place on the map (a field: its own frame); nil: on the map
+function Reader:seenFrom(at)
+    self.frame = at and { x = at.x, z = at.z, yaw = at.yaw, sin = math.sin(at.yaw), cos = math.cos(at.yaw) } or nil
+    self:update()
 end
 
 --- is what hangs on it still the same trailer
@@ -357,11 +380,21 @@ function Reader:curvatureAt(rotatedTime)
     return across(self.steers.times, self.steers.curvatures, rotatedTime)
 end
 
+--- a place and heading on the map, seen from a frame (Reader:seenFrom)
+local function seen(frame, x, z, yaw)
+    if frame == nil then return x, z, yaw end
+    local dx, dz = x - frame.x, z - frame.z
+    yaw = yaw - frame.yaw
+    if yaw > math.pi then yaw = yaw - 2 * math.pi elseif yaw <= -math.pi then yaw = yaw + 2 * math.pi end
+    return dx * frame.cos - dz * frame.sin, dx * frame.sin + dz * frame.cos, yaw
+end
+
 function Reader:update()
     local vehicle, model, pose = self.vehicle, self.model, self.state.pose
     local x, _, z = getWorldTranslation(self.centre)
     local dirX, _, dirZ = localDirectionToWorld(self.body, 0, 0, 1)
-    pose.x, pose.z, pose.yaw = x, z, atan2(dirX, dirZ)
+    pose.x, pose.z, pose.yaw = seen(self.frame, x, z, atan2(dirX, dirZ))
+    x, z = pose.x, pose.z
     pose.speed = vehicle.lastSpeedReal * vehicle.movingDirection * 1000           -- (the game: m/ms)
     model.x, model.z, model.yaw, model.speed = x, z, pose.yaw, pose.speed
     model.steering = atan(model.wheelbase * self:curvatureAt(vehicle.rotatedTime))
@@ -369,8 +402,8 @@ function Reader:update()
         local trailer = self.state.trailer
         local tx, _, tz = localToWorld(self.trailerBody, 0, 0, self.hitchZ - model.drawbarLength)
         local tDirX, _, tDirZ = localDirectionToWorld(self.trailerBody, 0, 0, 1)
-        trailer.x, trailer.z, trailer.yaw = tx, tz, atan2(tDirX, tDirZ)
-        model.tx, model.tz, model.trailerYaw = tx, tz, trailer.yaw
+        trailer.x, trailer.z, trailer.yaw = seen(self.frame, tx, tz, atan2(tDirX, tDirZ))
+        model.tx, model.tz, model.trailerYaw = trailer.x, trailer.z, trailer.yaw
         model.axleAngle = self.trailerObject.spec_attachable.steeringAxleAngle
     elseif model.trailerSpec ~= nil then
         model.tx, model.tz, model.trailerYaw = x, z, pose.yaw

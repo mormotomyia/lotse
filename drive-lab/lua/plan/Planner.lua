@@ -62,7 +62,7 @@ What keeps it cheap (the results are the same without it, bit for bit):
   (its way does not depend on the trailer, whose following is most of the work): if it touches something, that is all
   smoothing drives only what comes after the pieces it replaces: what lies before is the same as before
 
-Planner.plan({ vehicle = "rig" | "chopper", tractor, trailer (the rig's: names or data, sim.Vehicles),
+Planner.plan({ vehicle = "rig" | "chopper", tractor, trailer (the rig's: names or data, sim.Vehicles), chopper (its data, optional),
                start = {x, z, yaw}, goal = {x, z, yaw}, waypoints = { {x, z} }, obstacles = { polygon, ... }, gap = 1,
                maxExpansions }, tick (optional))
   -> { sections, length, expansions } or { reason }
@@ -399,7 +399,7 @@ end
 --- the plan's vehicle, steering set at once (no lag: planning); put from state to state (place)
 local function makeVehicle(kind, t)
     local pose = { x = 0, z = 0, yaw = 0 }
-    local v = kind == "chopper" and Vehicles.chopper(pose)
+    local v = kind == "chopper" and Vehicles.chopper(pose, t.chopper)
             or Vehicles.rig(pose, { trailer = t.trailer, tractor = t.tractor })
     v.steeringRate, v.acceleration, v.deceleration, v.maxReverseSpeed = 1e9, 1e9, 1e9, 1e9
     v.maxSteering = math.pi / 2 - 0.01

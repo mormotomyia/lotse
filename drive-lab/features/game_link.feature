@@ -65,6 +65,14 @@ Feature: The link to the game: the lab's decisions drive a real vehicle
   Scenario: Where it is, every frame  [TestGameVehicle.testWhereItIs, TestGameVehicle.testAnotherTrailerIsNoticed]
     Then place, heading and speed of the vehicle and of its trailer are read every frame, without making garbage
 
+  Scenario: As seen from a field  [TestGameVehicle.testAsSeenFromAField]
+    Given a field that lies somewhere on the map, turned as the land lies
+    Then each vehicle's place and heading are read as seen from there, as the modules need them
+
+  Scenario: A planner plans with the real vehicle's numbers  [TestGameVehicle.testAnotherOneLikeIt, TestPlanner.testAVehicleByItsNumbers]
+    Given a tractor and a trailer the lab has no name for
+    Then every way is planned with what was read from them
+
   Scenario: A vehicle it cannot drive is left alone, and it says why  [TestGameVehicle.testWhatItCannotDrive, TestGameVehicle.testAPartThatSwingsWithoutWheelsIsNoDrawbar]
     Given a vehicle that bends in the middle, or with its seat turned round, or with two trailers, or with a trailer
       on a turntable, or a harvester with a trailer

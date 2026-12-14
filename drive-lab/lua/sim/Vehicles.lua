@@ -120,7 +120,7 @@ Vehicles.RIG = {
     acceleration = 1.5,         -- m/s^2
     deceleration = 3.0,         -- m/s^2
     hitchOffset = 1.5,          -- m behind the rear axle
-    tractor = "simple",         -- Vehicles.TRACTORS
+    tractor = "simple",         -- Vehicles.TRACTORS, or a table like one of them (a real vehicle's numbers)
     trailer = "simple",         -- Vehicles.TRAILERS
     maxArticulation = math.rad(60),
     tractorFront = 4, tractorRear = 2, tractorWidth = 3,         -- m round the rear axle's middle
@@ -235,7 +235,8 @@ function Vehicles.rig(pose, params)
     local defaults = {}
     for k, v in pairs(Vehicles.RIG) do defaults[k] = v end
     local tractor = (params and params.tractor) or Vehicles.RIG.tractor
-    for k, v in pairs(assert(Vehicles.TRACTORS[tractor], "no tractor " .. tostring(tractor))) do defaults[k] = v end
+    local data = type(tractor) == "table" and tractor or assert(Vehicles.TRACTORS[tractor], "no tractor " .. tostring(tractor))
+    for k, v in pairs(data) do defaults[k] = v end
     local own = {}
     for k, v in pairs(params or {}) do own[k] = v end
     own.trailer = own.trailer or Vehicles.RIG.trailer     -- (nil from a caller: the default)
