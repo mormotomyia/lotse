@@ -181,6 +181,8 @@ local function inTime(crew, p, seconds, trace, byRoad)
         if most >= D.behindFrom and most < p.along then return false, most end
         return false, nil, true
     end
+    -- (onto the lane of the row they are in ahead of the one at the pipe: that could not get past it)
+    if p.full and (seconds - p.starts) * v < min(p.full, p.along + p.gap) then return false, nil, true end
     -- (not there before them: it would stand in the way of everybody; a little later, then)
     if p.next and seconds < p.starts + D.after then return false, nil, true end
     return p.full or seconds - p.starts <= p.latest

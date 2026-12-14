@@ -1356,7 +1356,7 @@ function RowTeam:update(fills, dt)
     for k, j in pairs(self.goRound) do
         -- (well behind them: at a corner they stand out on the grass, beside its way, and then turn in front of it)
         local last = next2 and rows[j].enters[next2] and next2 or lead
-        if last and rows[j].enters[last] and r.pass.opens and not r.pass.maize then
+        if last and rows[j].enters[last] and r.pass.opens then
             local ahead = self:alongRow(last, j) - self:alongRow(k, j) - D.roundGap
             speeds[k] = math.min(speeds[k], Beside.stopWithin(ahead - behind(self.rigs[last], self.rigs[k], 0), self.rigs[k].deceleration, 1))
         end

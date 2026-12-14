@@ -9,7 +9,7 @@ Once, before they set off: Beside.way works out the unloader's way, the chopper'
 (the mod drives the chopper, its whole course is known), led in and out straight. Where the chopper's bend leaves the
 unloader on the inside less than the radius it can drive, there is no such way: it says where.
   -> way = { sections (drive.Course), lateral, side, chopS, rigS (the chopper's course and the unloader's way, m, point
-     by point) }, or nil, { s, radius, needed }
+     by point), round = true (it goes round a corner with the chopper: team.Rows) }, or nil, { s, radius, needed }
 
 Each frame: Beside:update(state) -> the most the chopper and the unloader may drive now (m/s). Constant work: both are
 projected onto their ways near where they were (drive.Driver steers each one along its own way as ever).
@@ -150,11 +150,16 @@ function Beside:update(fill)
     local behind = place - qr.s
     local vc, vr = max(0, chopper.speed), abs(rig.speed)
 
+    local x, z = rig:loadPoint(fill)
+    local reached = Beside.reaches(chopper, chopper, x, z, D.reachMargin, D.angleMargin)
+    if not reached and self.way.round then
+        -- (in a bend its wagon is not straight behind it: on until the pipe reaches it)
+        local ahead = (x - chopper.x) * sin(chopper.yaw) + (z - chopper.z) * cos(chopper.yaw) + chopper.pipe.behind
+        behind = max(behind, -ahead - D.back)
+    end
     local closing = behind > 0 and min(D.gain * behind, sqrt(2 * D.braking * behind)) or D.gain * behind
     local rigSpeed = max(0, min(D.catchUpSpeed, vc * ratio + closing))
 
-    local x, z = rig:loadPoint(fill)
-    local reached = Beside.reaches(chopper, chopper, x, z, D.reachMargin, D.angleMargin)
     local chopperSpeed = 0
     if reached then
         local room = self.maxBack - D.back - behind / ratio + vr * vr / (2 * rig.deceleration) / ratio

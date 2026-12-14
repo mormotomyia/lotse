@@ -118,13 +118,15 @@ Rows.DEFAULTS = {
     inReach = 0.8,          -- m of the pipe's reach kept in hand while the chopper backs up
     wider = 1.05,           -- times the rig's tightest bend: round such a corner
     fallsOver = 24,         -- m of the chopper's before the end of the row it falls back over
-    entersAt = 1,           -- m: they come in so far beside the middle of the gate, to where the chopper drives on
+    entersAt = 0,           -- m: they come in so far beside the middle of the gate, to where the chopper drives on
     outerRadius = 15,       -- m
     tighterBends = { 1, 0.95, 0.9 },    -- times its bend round a corner through the maize, where there is no room for that
     roomAhead = 6.2,        -- m from its front to the chopper's header, standing or nearly: rule A
     stopsWithin = 0.3,      -- m past the end of its work the chopper stops
     cutsIn = 14,            -- m before the end of a row a full one's wagon may come over the others' lane
     behindIt = 7,           -- m from its front to a chopper's rear an unloader is out on the grass where it goes past it
+    straightOn = 3,         -- m it drives straight on out there, at least
+    ontoGrass = 75, slotShort = 2.5, -- m: is the first row shorter, the one at the pipe drives so far beside the chopper's way there
     twoLanes = 80,          -- m of the first row, at least, for them to drive beside each other there
     startBehind = 2,        -- m more than its place the one at the pipe sets off behind the chopper: rule A's gap, standing
     startGap = 24,          -- m from one to the next that set off by the gate
@@ -632,7 +634,7 @@ function Rows:wayBeside(i, k)
     local first = bend.ends - s
     for along = bend.ends + 0.5, row.length + 34, 0.5 do put(along, bend.lane) end
     return { sections = { { reverse = false, points = points } }, lateral = lateral, side = row.side, chopS = chopS, rigS = rigS,
-             first = first }
+             first = first, round = true }
 end
 
 --- where the one at the pipe is (along row i) when the chopper is about to go into the next one, its wagon so full
@@ -739,7 +741,7 @@ function Rows:roundThrough(i, k, first, atPipe, fill)
     local from = begins
     if math.abs(line - lane) > 0.01 then
         -- (out beside the chopper's way before it stands there)
-        local to = min(stands, begins) - 0.5
+        local to = min(stands, begins) - D.straightOn
         if not nextPass.opens then
             -- (the chopper stands before its bend already: past it only out there)
             to = min(to, base - D.throughRadius - self.vehicle.bodyRear - u.rig.tractorFront - D.behindIt)
@@ -829,6 +831,10 @@ function Rows:setOff(lead, second, fill)
             local u = self.units[k]
             -- (side by side only where the row is long enough to change lanes twice)
             row.slots[k], row.nextSlot = 1, -1
+            if n == 1 and row.length < D.ontoGrass then
+                -- (the next corner is so near: some of the way out onto the grass at once)
+                row.slots[k] = D.slotShort / self:laneOf(1, k)
+            end
             local lane = self:laneOf(1, k)
             local bend, ends = Corner.rig(line, lane, u.radius * D.wider, C.from), nil
             local sec = newSection(u.list)
