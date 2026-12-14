@@ -1,0 +1,319 @@
+--[[
+A vehicle of the game as the lab's modules need it (features/game_link.feature): the mod's VehicleReader and Controls
+with vehicles made by hand, their fields named as in the game's scripts. That those names are the game's, and the same
+with the files of real vehicles: test_game_code.lua.
+]]
+local lu = require("luaunit")
+
+local GAME = LAB .. "/../game"
+package.path = GAME .. "/check/?.lua;" .. package.path
+local Build = dofile(GAME .. "/build.lua")
+local Scene = require("scene")
+
+--- the mod's scripts with the engine's node functions, the lab's own modules, and a record of what the engine is told
+local function mod()
+    local env = setmetatable({}, { __index = _G })
+    Scene.install(env)
+    env.Drivable = { CRUISECONTROL_STATE_OFF = 0, CRUISECONTROL_STATE_ACTIVE = 1 }
+    env.told = {}
+    env.WheelsUtil = { updateWheelsPhysics = function(_, _, speed, pedal, handbrake, stopAndGo)
+        env.told = { speed = speed, pedal = pedal, handbrake = handbrake, stopAndGo = stopAndGo }
+    end }
+    for _, name in ipairs({ "Loader", "VehicleReader", "Controls" }) do
+        local fn = assert(loadstring(Build.read(GAME .. "/FS25_Lotse/scripts/" .. name .. ".lua"), "@" .. name))
+        setfenv(fn, env)()
+    end
+    env.Lotse.require = require
+    return env
+end
+
+local function node(env, parent, x, z, turned)
+    local id = env.createTransformGroup("")
+    env.setTranslation(id, x, 0, z)
+    env.setRotation(id, 0, turned or 0, 0)
+    if parent then env.link(parent, id) end
+    return id
+end
+
+local function wheel(env, body, x, z, more)
+    local w = { node = body, repr = node(env, body, x, z), steering = { steeringAxleScale = 0, steeringAxleRotMax = 0 },
+                physics = { positionX = x, positionY = 0, positionZ = z, radius = 0.7, width = 0.6, rotSpeed = 0 } }
+    for k, v in pairs(more or {}) do
+        if k == "scale" then w.steering.steeringAxleScale = v
+        elseif k == "axleMax" then w.steering.steeringAxleRotMax = v
+        else w.physics[k] = v end
+    end
+    return w
+end
+
+-- what turns its front wheels: both alike, at full lock (0.8 s) as on a circle of 6 m
+local LOCK = math.atan(3 / 6)
+local FRONT = { rotSpeed = LOCK / 0.8, rotSpeedNeg = LOCK / 0.8, rotMax = LOCK, rotMin = -LOCK }
+
+--- a tractor: rear axle 1 m behind the root node, front axle 2 m ahead of it, hitch 1.8 m behind the root node
+local function tractor(env, x, z, yaw)
+    local root = node(env, nil, x or 0, z or 0, yaw)
+    local centre = node(env, root, 0, -1)
+    local v = {
+        rootNode = root, components = { { node = root } }, size = { width = 2.5, length = 5, lengthOffset = 0.5 },
+        spec_wheels = { steeringCenterNode = centre }, spec_drivable = {}, spec_motorized = {},
+        spec_aiDrivable = { agentInfo = { maxBrakeAcceleration = 5 } },
+        maxTurningRadius = 6, maxRotTime = 0.8, minRotTime = -0.8, rotatedTime = 0, lastSpeedReal = 0, movingDirection = 0,
+        finishedFirstUpdate = true, implements = {},
+        joints = { { jointTransform = node(env, root, 0, -1.8), lowerRotLimit = { 0.4, math.rad(50), 0.8 } },
+                   { jointTransform = node(env, root, 0, 2.6), lowerRotLimit = { 0, 0, 0 } } },
+    }
+    local wheels = { wheel(env, root, 0.8, 2, FRONT), wheel(env, root, -0.8, 2, FRONT),
+                     wheel(env, root, 0.9, -1), wheel(env, root, -0.9, -1) }
+    function v:getWheels() return wheels end
+    function v:getReverserDirection() return 1 end
+    function v:getAttachedImplements() return self.implements end
+    function v:getAttacherJointByJointDescIndex(i) return self.joints[i] end
+    function v:getAISteeringSpeed() return 0.001 end
+    function v:getSpeedLimit() return math.huge, false end
+    function v:getCruiseControlState() return self.cruise or 0 end
+    function v:setCruiseControlState(state) self.cruise = state end
+    function v:brake(pedal) self.braked = pedal end
+    local motor = { getMaximumForwardSpeed = function() return 14 end, getMaximumBackwardSpeed = function() return 9 end,
+                    getAccelerationLimit = function() return 2 end,
+                    setSpeedLimit = function(m, limit) m.limit = limit end }
+    v.motor = motor
+    function v:getMotor() return motor end
+    return v
+end
+
+--- a trailer: hitch 4 m ahead of its root node, axles 2 m and 4 m behind it
+local function trailer(env, axles)
+    local root = node(env, nil, 0, 0)
+    local t = { rootNode = root, components = { { node = root } }, size = { width = 2.6, length = 9, lengthOffset = -0.5 },
+                spec_attachable = { steeringAxleAngleScaleStart = 10, steeringAxleAngleScaleEnd = 30,
+                                    steeringAxleAngleScaleSpeedDependent = true, steeringAxleAngleSpeed = math.rad(60) * 0.001,
+                                    steeringAxleAngle = 0.1 } }
+    local wheels = {}
+    for _, a in ipairs(axles or { { -2 }, { -4, { scale = -0.7, axleMax = math.rad(15) } } }) do
+        wheels[#wheels + 1] = wheel(env, root, 1, a[1], a[2])
+        wheels[#wheels + 1] = wheel(env, root, -1, a[1], a[2])
+    end
+    t.input = { node = node(env, root, 0, 4), rootNode = root }
+    function t:getWheels() return wheels end
+    function t:getActiveInputAttacherJoint() return self.input end
+    function t:getAttacherVehicle() return self.vehicle end
+    function t:getSteeringAxleBaseVehicle() return self.vehicle end
+    return t
+end
+
+local function attach(vehicle, object, joint)
+    object.vehicle = vehicle
+    vehicle.implements[#vehicle.implements + 1] = { object = object, jointDescIndex = joint or 1 }
+end
+
+TestGameVehicle = {}
+
+-- Scenario: A tractor with its trailer, described from the game
+function TestGameVehicle:testATractorWithATrailer()
+    local env = mod()
+    local v, t = tractor(env), trailer(env)
+    attach(v, t)
+    local reader = assert(env.Lotse.VehicleReader.new(v))
+    local m = reader.model
+    lu.assertEquals(m.kind, "rig")
+    lu.assertTrue(reader.hasTrailer)
+    lu.assertAlmostEquals(m.wheelbase, 3, 1e-9)
+    lu.assertAlmostEquals(m.minTurningRadius, 6, 1e-9)
+    lu.assertAlmostEquals(m.steeringRate, math.atan(3 / 6) / 0.8, 1e-9)
+    lu.assertAlmostEquals(m.hitchOffset, 0.8, 1e-9)
+    lu.assertAlmostEquals(m.maxArticulation, math.rad(50), 1e-9)
+    lu.assertEquals(m.maxSpeed, 14)
+    lu.assertAlmostEquals(m.maxReverseSpeed, 10 / 3.6, 1e-9)
+    -- round the rear axle: 5 m long, its middle 0.5 m ahead of the root node, which is 1 m ahead of the axle
+    lu.assertAlmostEquals(m.tractorFront, 4, 1e-9)
+    lu.assertAlmostEquals(m.tractorRear, 1, 1e-9)
+    lu.assertEquals(m.tractorWidth, 2.5)
+    -- the trailer: 6 m and 8 m behind the hitch, its rear end 9 m
+    lu.assertEquals(#m.trailerSpec.axles, 2)
+    lu.assertAlmostEquals(m.trailerSpec.axles[1].distance, 6, 1e-9)
+    lu.assertAlmostEquals(m.trailerSpec.axles[2].distance, 8, 1e-9)
+    lu.assertEquals(m.trailerSpec.axles[1].steerScale, 0)
+    lu.assertEquals(m.trailerSpec.axles[2].steerScale, -0.7)
+    lu.assertAlmostEquals(m.trailerSpec.axles[2].rotMax, math.rad(15), 1e-9)
+    lu.assertAlmostEquals(m.trailerSpec.steering.rate, math.rad(60), 1e-9)
+    lu.assertAlmostEquals(m.drawbarLength, (36 + 64) / 14, 1e-9)
+    lu.assertAlmostEquals(m.trailerRear, 9 - 100 / 14, 1e-9)
+    lu.assertEquals(m.trailerWidth, 2.6)
+end
+
+-- Scenario: Where it is, every frame
+function TestGameVehicle:testWhereItIs()
+    local env = mod()
+    local yaw = 0.5
+    local v, t = tractor(env, 100, 50, yaw), trailer(env)
+    attach(v, t)
+    local s, c = math.sin(yaw), math.cos(yaw)
+    Scene.place(t.rootNode, 90, 40, 0.2)
+    local reader = assert(env.Lotse.VehicleReader.new(v))
+    v.lastSpeedReal, v.movingDirection, v.rotatedTime = 0.002, -1, 0.4
+    local state = reader:update()
+    lu.assertAlmostEquals(state.pose.x, 100 - s, 1e-9)          -- (the rear axle is 1 m behind)
+    lu.assertAlmostEquals(state.pose.z, 50 - c, 1e-9)
+    lu.assertAlmostEquals(state.pose.yaw, yaw, 1e-9)
+    lu.assertAlmostEquals(state.pose.speed, -2, 1e-9)           -- backwards, m/s
+    -- the trailer's pivot: 100/14 m behind its hitch, which is 4 m ahead of its root node
+    lu.assertAlmostEquals(state.trailer.x, 90 + math.sin(0.2) * (4 - 100 / 14), 1e-9)
+    lu.assertAlmostEquals(state.trailer.z, 40 + math.cos(0.2) * (4 - 100 / 14), 1e-9)
+    lu.assertAlmostEquals(state.trailer.yaw, 0.2, 1e-9)
+    local m = reader.model
+    lu.assertAlmostEquals(m:articulation(), 0.3, 1e-9)
+    lu.assertAlmostEquals(m:curvature(), math.tan(LOCK / 2) / 3, 1e-3)     -- (half the way to full lock, left)
+    lu.assertEquals(m.axleAngle, 0.1)
+    lu.assertIs(reader:update(), state)                         -- (no garbage every frame)
+end
+
+function TestGameVehicle:testATractorAlone()
+    local env = mod()
+    local reader = assert(env.Lotse.VehicleReader.new(tractor(env)))
+    lu.assertFalse(reader.hasTrailer)
+    lu.assertNil(reader:update().trailer)
+    -- nothing of a trailer sticks out of the tractor
+    local outline = reader.model:outline()
+    for i = 2, 3 do
+        lu.assertEquals(outline[i].front + outline[i].rear, 0)
+        lu.assertEquals(outline[i].width, 0)
+    end
+end
+
+function TestGameVehicle:testAFrontWeightMakesItLonger()
+    local env = mod()
+    local v = tractor(env)
+    local root = node(env, v.rootNode, 0, 3)
+    attach(v, { rootNode = root, components = { { node = root } }, size = { width = 3, length = 1, lengthOffset = 0 } }, 2)
+    local m = assert(env.Lotse.VehicleReader.new(v)).model
+    lu.assertAlmostEquals(m.tractorFront, 4.5, 1e-9)
+    lu.assertEquals(m.tractorWidth, 3)
+    lu.assertEquals(m.hitchOffset, 0)
+end
+
+-- Scenario: A chopper with its header
+function TestGameVehicle:testAChopper()
+    local env = mod()
+    local v = tractor(env)          -- (what steers behind: its reference point is the axle that does not steer)
+    v.spec_combine = {}
+    local root = node(env, v.rootNode, 0, 3)
+    local header = { rootNode = root, components = { { node = root } }, spec_cutter = {},
+                     size = { width = 8, length = 2, lengthOffset = 0 } }
+    local left, right = node(env, root, 3.75, 0), node(env, root, -3.75, 0)
+    function header:getAIMarkers() return left, right, left end
+    attach(v, header, 2)
+    local reader = assert(env.Lotse.VehicleReader.new(v))
+    local m = reader.model
+    lu.assertEquals(m.kind, "chopper")
+    lu.assertAlmostEquals(m.headerAhead, 3, 1e-9)
+    lu.assertAlmostEquals(m.headerDepth, 2, 1e-9)
+    lu.assertAlmostEquals(m.headerWidth, 7.5, 1e-9)         -- what it cuts, not how wide it is
+    lu.assertAlmostEquals(m.bodyFront, 4, 1e-9)
+    lu.assertEquals(m.bodyWidth, 2.5)
+    lu.assertNil(reader:update().trailer)
+    lu.assertNotNil(m.pipe)
+end
+
+-- Scenario: A vehicle it cannot drive is left alone, and it says why
+function TestGameVehicle:testWhatItCannotDrive()
+    local env = mod()
+    local function why(change)
+        local v, t = tractor(env), trailer(env)
+        attach(v, t)
+        change(v, t)
+        local reader, reason = env.Lotse.VehicleReader.new(v)
+        lu.assertNil(reader)
+        return reason
+    end
+    lu.assertStrContains(why(function(v) v.spec_motorized = nil end), "does not drive itself")
+    lu.assertStrContains(why(function(v) v.spec_articulatedAxis = { componentJoint = {} } end), "bending in the middle")
+    lu.assertStrContains(why(function(v) v.getReverserDirection = function() return -1 end end), "seat is turned round")
+    lu.assertStrContains(why(function(v) v.maxTurningRadius = nil end), "no steered wheels")
+    lu.assertStrContains(why(function(v) v.spec_combine = {} end), "harvester with a trailer")
+    lu.assertStrContains(why(function(v) attach(v, trailer(env)) end), "more than one trailer")
+    lu.assertStrContains(why(function(_, t)
+        local second = trailer(env)
+        function t:getAttachedImplements() return { { object = second } } end
+    end), "more than one trailer")
+    lu.assertStrContains(why(function(v) env.setTranslation(v.joints[1].jointTransform, 0, 0, 2.5) end), "hangs in front")
+    lu.assertStrContains(why(function(_, t)
+        local dolly = node(env, nil, 0, 0)
+        t.components[2] = { node = dolly }
+        t:getWheels()[1].node = dolly
+        t.componentJoints = { { componentIndices = { 1, 2 }, rotLimit = { 0, 1, 0 } } }
+    end), "turns with the drawbar")
+end
+
+function TestGameVehicle:testAPartThatSwingsWithoutWheelsIsNoDrawbar()
+    local env = mod()
+    local v, t = tractor(env), trailer(env)
+    attach(v, t)
+    t.components[2] = { node = node(env, nil, 0, 0) }          -- a tailgate
+    t.componentJoints = { { componentIndices = { 1, 2 }, rotLimit = { 0, 1, 0 } } }
+    lu.assertNotNil(env.Lotse.VehicleReader.new(v))
+end
+
+function TestGameVehicle:testACasteringAxleDoesNotHoldTheTrailer()
+    local env = mod()
+    local v, t = tractor(env), trailer(env, { { -2 }, { -5, { versatileYRot = true } } })
+    attach(v, t)
+    local m = assert(env.Lotse.VehicleReader.new(v)).model
+    lu.assertAlmostEquals(m.drawbarLength, 6, 1e-9)
+end
+
+function TestGameVehicle:testAnotherTrailerIsNoticed()
+    local env = mod()
+    local v, t = tractor(env), trailer(env)
+    attach(v, t)
+    local reader = assert(env.Lotse.VehicleReader.new(v))
+    lu.assertTrue(reader:isSame())
+    t.vehicle = nil
+    lu.assertFalse(reader:isSame())
+end
+
+TestGameControls = {}
+
+-- Scenario: Steering wheel and pedals
+function TestGameControls:testItSteersAtTheHelpersSpeed()
+    local env = mod()
+    local v = tractor(env)
+    local r = assert(env.Lotse.VehicleReader.new(v))
+    local half = r:steeringFor(1 / 12)
+    lu.assertTrue(half > 0.4 and half < 0.5, half)
+    env.Lotse.Controls.apply(r, 100, { curvature = 1 / 12, speed = 3 })     -- left; 0.1 s
+    lu.assertAlmostEquals(v.rotatedTime, 0.1, 1e-9)
+    for _ = 1, 10 do env.Lotse.Controls.apply(r, 100, { curvature = 1 / 12, speed = 3 }) end
+    lu.assertAlmostEquals(v.rotatedTime, half, 1e-9)
+    for _ = 1, 20 do env.Lotse.Controls.apply(r, 100, { curvature = -1, speed = 3 }) end
+    lu.assertAlmostEquals(v.rotatedTime, -0.8, 1e-9)                        -- no further than full lock
+end
+
+function TestGameControls:testForwardsBackwardsAndStop()
+    local env = mod()
+    local v = tractor(env)
+    local r = assert(env.Lotse.VehicleReader.new(v))
+    v.lastSpeedReal, v.movingDirection = 0.001, 1
+    env.Lotse.Controls.apply(r, 16, { curvature = 0, speed = 3 })
+    lu.assertAlmostEquals(v.motor.limit, 10.8, 1e-9)                        -- km/h
+    lu.assertEquals(env.told, { speed = 0.001, pedal = 1, handbrake = false, stopAndGo = true })
+    lu.assertEquals(v.cruise, 1)
+    env.Lotse.Controls.apply(r, 16, { curvature = 0, speed = -1.5 })
+    lu.assertAlmostEquals(v.motor.limit, 5.4, 1e-9)
+    lu.assertEquals(env.told.pedal, -1)
+    env.Lotse.Controls.apply(r, 16, { curvature = 0, speed = 0 })
+    lu.assertEquals(env.told.pedal, 0)
+    lu.assertTrue(env.told.handbrake)
+    env.Lotse.Controls.release(v)
+    lu.assertEquals(v.cruise, 0)
+    lu.assertEquals(v.braked, 1)
+end
+
+function TestGameControls:testAToolAtWorkMayAllowLess()
+    local env = mod()
+    local v = tractor(env)
+    function v:getSpeedLimit() return 8, true end
+    local r = assert(env.Lotse.VehicleReader.new(v))
+    env.Lotse.Controls.apply(r, 16, { curvature = 0, speed = 3 })
+    lu.assertEquals(v.motor.limit, 8)
+end
