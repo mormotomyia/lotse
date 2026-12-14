@@ -41,6 +41,7 @@ Alone.DEFAULTS = {
     turnTakes = 22, turnsWithin = 50,   -- s from the end of a row to the beginning of the next one, about, if that is so near (m)
     rowsAhead = 3,                  -- that many rows on it may wait for them
     fullAt = 0.97,                  -- the one at the pipe drives off about then
+    lastsPast = 45, leavesBefore = 40,
     lastPlace = 45,                 -- m before the end of a row: later than that the turn is not worked out again
     comesIn = 14,                   -- m behind its place at the pipe it comes onto the lane, if nobody is there
     behindFrom = 20,                -- m into the row it comes onto the lane behind them
@@ -100,6 +101,10 @@ local function places(crew, k, i, cut)
         local perMetre = r.pass.width * crew.litres
         local from = j == i and cut or 0
         local full = from + litres / perMetre           -- (m of it cut when the one at the pipe is full)
+        if rows[j + 1] and rows[j + 1].curve and full < r.maize + D.lastsPast then
+            -- (or leaves before that, as it would not last past a corner through the maize: RowTeam:isFullNow)
+            full = min(full, r.maize - D.leavesBefore)
+        end
         -- it has to have come up by then
         local last = full < r.length and full or r.length - D.lastPlace - 10
         -- (one that stands there waiting as they come into the row: just before its end will do)

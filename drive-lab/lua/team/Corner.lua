@@ -21,7 +21,9 @@ Corner.rig(line, lane (aside), radius, from, wide, over) -> a rig's bend: onto a
 Corner.points(bend, step) -> { { along, aside } }
 Corner.wide(C, lateral, rig, radius) -> how far further out the rig's bend has to be so that its wagon, cutting in, stays clear of the
   chopper's header
-Corner.follow(C, chopper, rig, half, bend, from (aside: where the rig stands), gap) -> the rig's place behind the chopper all through the
+Corner.room(C, chopper, rig, half, bend, from (aside: where the rig stands), aside (where the chopper is at the end of the row before))
+  -> m from the rig's front on its way round to where the chopper's header is, then or while it backs up; huge: it gets past it
+Corner.follow(C, chopper, rig, half, bend, from (as there), gap) -> the rig's place behind the chopper all through the
   bend: list, one for every STEP m of the chopper's way from the beginning of its bend on: m the rig has driven from
   `from` on, as far as it can go without getting nearer than `gap` to the chopper then or later, or past it
 ]]
@@ -103,10 +105,10 @@ local function touches(p, half, box)
     return false
 end
 
-function Corner.follow(C, chopper, rig, half, bend, from, gap)
-    local step = Corner.STEP
-    -- its way: straight on to its bend, round, straight on
-    local way, s = {}, 0
+--- a rig's way from where it stands (aside): straight on to its bend, round, straight on: list of { along, aside, direction
+--- (along, aside), m from there }
+local function wayOf(bend, from, on)
+    local step, way, s = Corner.STEP, {}, 0
     local dir = -bend.from
     for m = 0, math.max(0, (bend.begins - from) * dir), step do way[#way + 1] = { bend.line, from + dir * m, 0, dir, m } end
     s = (bend.begins - from) * dir
@@ -120,8 +122,23 @@ function Corner.follow(C, chopper, rig, half, bend, from, gap)
         end
         last = p
     end
-    for m = step, 60, step do way[#way + 1] = { last[1] + m, last[2], 1, 0, s + m } end
+    for m = step, on, step do way[#way + 1] = { last[1] + m, last[2], 1, 0, s + m } end
+    return way
+end
 
+function Corner.room(C, chopper, rig, half, bend, from, aside)
+    local dir = -C.from
+    -- (everywhere it has its header until it is back where its bend begins)
+    local back = max(0, (aside - C.from * C.radius) * dir)
+    local box = { C.line, aside, 0, dir, chopper.headerAhead - back, chopper.headerAhead + chopper.headerDepth, chopper.headerWidth / 2 }
+    for _, p in ipairs(wayOf(bend, from, 0)) do
+        if p[5] >= rig.tractorFront and touches(p, half, box) then return p[5] - rig.tractorFront end
+    end
+    return math.huge
+end
+
+function Corner.follow(C, chopper, rig, half, bend, from, gap)
+    local step, way = Corner.STEP, wayOf(bend, from, 60)
     local out, n = {}, math.ceil((C.length + 30) / step)
     for k = 0, n do
         local a, b, turned = Corner.at(C, k * step)

@@ -34,7 +34,7 @@ Pattern.begins(pass) -> where along a pass its bend through the maize begins
 ]]
 local Pattern = {}
 Pattern.LEAST = 40
-Pattern.ENTRY = 2.5             -- m: the chopper comes in so far beside the middle of the gate, away from where it drives to
+Pattern.ENTRY = 4               -- m: the chopper comes in so far beside the middle of the gate, away from where it drives to
 local sin, cos, pi, min, max, floor = math.sin, math.cos, math.pi, math.min, math.max, math.floor
 
 function Pattern.at(p, along, aside)
@@ -130,7 +130,7 @@ function Pattern.headland(block, width, q)
     local gate = Pattern.along(first, q.gate.x, q.gate.z)
     local enters = gate - min(Pattern.ENTRY, max(0, (q.gate.width or 20) / 2 - w / 2 - 1.5))        -- (its line in by the gate)
     -- (the bend ends `radius` m further on; what its header does not reach there stands until the end of the round)
-    local starts, ends, works = enters + w / 2, enters + q.radius - q.front + 0.5, enters + q.radius + (q.over or 0)
+    local starts, ends, works = enters + w / 2, enters + q.radius - q.front + 0.5, enters + q.radius + 0.6 * (q.over or 0)
     local corner = first.length
     first.x, first.z = Pattern.at(first, starts)
     first.length, first.entry = first.length - starts, true
