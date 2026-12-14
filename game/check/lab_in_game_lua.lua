@@ -7,6 +7,8 @@ the game's Lua as in the lab, as far as LuaJIT can tell.
   TEST_ONLY=<Lua pattern>: only matching test files
 
 Tests that ask for work shared among many frames cannot pass: the game's Lua cannot pause a job (Loader.lua).
+2026-12-14: those 25 fail (TestFleetBudget, -Queue, -Waiting, TestNoStutter, TestPlannerSlices, TestRoundSlices,
+TestThinking, TestTours, TestToursAtMarkers), everything else passes, whole fields harvested included.
 ]]
 local root = (arg[0]:gsub("\\", "/"):match("^(.*)/game/check/[^/]*$")) or "."
 local Build = dofile(root .. "/game/build.lua")
