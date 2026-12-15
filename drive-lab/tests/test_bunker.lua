@@ -1,6 +1,7 @@
 --[[
 The bunker silo (features/bunker_silo.feature): team.Bunker on its own. The silo as the game has it, the lanes and places
-to tip, the speed, the ways in and out (driven by the lab with the silo's walls as obstacles), who may go in.
+to tip, the speed, the ways in and through (driven by the lab with the silo's walls as obstacles), who may go in.
+Only silos open at both ends are used (the user, 2026-12-15): team.SiloEnds, tests/test_silo_ends.lua.
 The game's silos (drive-lab/notes/bunker-silo.md): medium 7.5 m wide inside and 39 m long, large 11.5 m by 58 m, small
 5.5 m by 31 m. The rig: a Fendt 1050 with a Cargos 750 (44,500 l, 3178 l/s while tipping).
 ]]
@@ -19,7 +20,6 @@ local function rigWidth(r) return math.max(r.tractorWidth, r.trailerSpec.width) 
 local function area(width, length)
     return { sx = width / 2, sz = 0, wx = -width / 2, wz = 0, hx = width / 2, hz = length }
 end
-local ONE_END, BOTH = { front = true, back = false }, { front = true, back = true }
 
 --- the course driven by the lab, with the silo's walls (and more) as obstacles
 local function drive(r, course, start, more)
@@ -37,11 +37,9 @@ TestBunker = {}
 function TestBunker:testTheSiloFromTheGamesArea()
     -- the game's large silo, turned on the map and seen from a field's frame
     local a, yaw = { sx = 106.5, sz = 229, wx = 93.5, wz = 229, hx = 106.5, hz = 171 }, 0
-    local silo = Bunker.fromArea(a, ONE_END)
+    local silo = Bunker.fromArea(a)
     lu.assertAlmostEquals(silo.length, 58, 1e-9)
     lu.assertAlmostEquals(silo.width, 13, 1e-9)
-    lu.assertTrue(silo.open.front)
-    lu.assertFalse(silo.open.back)
     -- the front: the middle of the start corner's edge, into the silo along "height" (here -z)
     lu.assertAlmostEquals(silo.ends.front.x, 100, 1e-9)
     lu.assertAlmostEquals(silo.ends.front.z, 229, 1e-9)
@@ -51,7 +49,7 @@ function TestBunker:testTheSiloFromTheGamesArea()
     -- seen from a field that lies at (100, 200) on the map, turned by 30 degrees (network.FieldAccess.inFrame)
     yaw = math.rad(30)
     local at = { x = 100, z = 200, yaw = yaw }
-    local seen = Bunker.fromArea(a, ONE_END, at)
+    local seen = Bunker.fromArea(a, at)
     local dx, dz = 0, 29
     lu.assertAlmostEquals(seen.ends.front.x, dx * math.cos(yaw) - dz * math.sin(yaw), 1e-9)
     lu.assertAlmostEquals(seen.ends.front.z, dx * math.sin(yaw) + dz * math.cos(yaw), 1e-9)
@@ -62,27 +60,37 @@ function TestBunker:testTheSiloFromTheGamesArea()
 end
 
 -- Scenario: The silo as the game has it
-function TestBunker:testTheMarkerLiesBeforeAnOpenEnd()
-    local one, through = Bunker.fromArea(area(11.5, 58), ONE_END), Bunker.fromArea(area(11.5, 58), BOTH)
-    lu.assertEquals((Bunker.entry(one, 0, -20)), "front")
-    lu.assertEquals((Bunker.entry(one, 12, -30)), "front", "before it, a little aside")
-    local no, why = Bunker.entry(one, 0, 70)
-    lu.assertNil(no, "behind its back wall")
-    lu.assertStrContains(why, "open end")
-    no, why = Bunker.entry(one, 0, 20)
+function TestBunker:testTheMarkerLiesBeforeAnEnd()
+    local silo = Bunker.fromArea(area(11.5, 58))
+    lu.assertEquals((Bunker.entry(silo, 0, -20)), "front")
+    lu.assertEquals((Bunker.entry(silo, 12, -30)), "front", "before it, a little aside")
+    lu.assertEquals((Bunker.entry(silo, 0, 80)), "back")
+    local no, why = Bunker.entry(silo, 0, 20)
     lu.assertNil(no)
     lu.assertStrContains(why, "inside")
-    lu.assertNil((Bunker.entry(one, 0, -200)), "far off")
-    lu.assertEquals((Bunker.entry(through, 0, 80)), "back")
-    lu.assertEquals((Bunker.entry(through, 0, -15)), "front")
+    no, why = Bunker.entry(silo, 0, -200)
+    lu.assertNil(no, "far off")
+    lu.assertStrContains(why, "before no end")
+end
+
+-- Scenario: A silo closed at one end is not used
+function TestBunker:testASiloClosedAtOneEndIsRefused()
+    -- the game's ray from its front along its middle hits the silo itself: a back wall (team.SiloEnds)
+    local backWall = function(ray) return ray.closes == "back" end
+    local q, why = Trips.connect(nil, nil, { x = 0, z = 0, yaw = 0 }, 7, rig(), { area = area(11.5, 58), hitsItself = backWall })
+    lu.assertNil(q)
+    lu.assertStrContains(why, "closed at one end")
+    -- (nothing of the one-ended silo is left in team.Bunker: no back wall, no way backwards out of it)
+    lu.assertNil(Bunker.reach)
+    lu.assertNil(Bunker.DEFAULTS.backGap)
 end
 
 -- Scenario: Lanes across the width
 function TestBunker:testLanesAcrossTheWidth()
     local r = rig()
-    lu.assertEquals(Bunker.lanes(Bunker.fromArea(area(3.9, 31), BOTH), r), { 0 }, "room for one only")
+    lu.assertEquals(Bunker.lanes(Bunker.fromArea(area(3.9, 31)), r), { 0 }, "room for one only")
     for _, case in ipairs({ { 5.5, 2 }, { 7.5, 3 }, { 11.5, 5 } }) do
-        local silo = Bunker.fromArea(area(case[1], 39), BOTH)
+        local silo = Bunker.fromArea(area(case[1], 39))
         local lanes = Bunker.lanes(silo, r)
         lu.assertEquals(#lanes, case[2], case[1] .. " m")
         for i, off in ipairs(lanes) do
@@ -98,7 +106,7 @@ end
 
 -- Scenario: The heap grows evenly
 function TestBunker:testEveryPlaceOnceARound()
-    local silo = Bunker.fromArea(area(11.5, 58), ONE_END)
+    local silo = Bunker.fromArea(area(11.5, 58))
     local b = Bunker.new(silo, rig(), "front")
     local n = #b.places
     lu.assertEquals(n, 5 * 2, "five lanes, two pieces")
@@ -115,14 +123,14 @@ end
 
 -- Scenario: The heap grows evenly
 function TestBunker:testTheFarthestInFirst()
-    local silo = Bunker.fromArea(area(11.5, 58), ONE_END)
+    local silo = Bunker.fromArea(area(11.5, 58))
     local places = Bunker.new(silo, rig(), "front").places
     local lanes = #Bunker.lanes(silo, rig())
     for i, p in ipairs(places) do
         if i > 1 then
             local before = places[i - 1]
             if i % lanes == 1 then
-                lu.assertTrue(p.to <= before.from + 1e-9, "the next piece is nearer the open end")
+                lu.assertTrue(p.to <= before.from + 1e-9, "the next piece is nearer the end it comes in at")
             else
                 lu.assertAlmostEquals(p.to, before.to, 1e-9)
                 lu.assertTrue(p.offset > before.offset, "the lanes in turn, from one side to the other")
@@ -130,32 +138,27 @@ function TestBunker:testTheFarthestInFirst()
         end
     end
     -- entered from the back, the far end is the front
-    local through = Bunker.fromArea(area(7.5, 39), BOTH)
-    local first = Bunker.new(through, rig(), "back").places[1]
-    lu.assertAlmostEquals(first.to, 39, 1e-9, "along from the open end it comes in at")
+    local first = Bunker.new(Bunker.fromArea(area(7.5, 39)), rig(), "back").places[1]
+    lu.assertAlmostEquals(first.to, 39, 1e-9, "along from the end it comes in at")
 end
 
 -- Scenario: The heap grows evenly
-function TestBunker:testOnlyAsFarAsTheWagonReaches()
+function TestBunker:testThePiecesCoverTheWholeLength()
     local r = rig()
     local most = Bunker.DEFAULTS.tipSpeed * r.trailerSpec.load.capacity / r.trailerSpec.drop.rate
     lu.assertAlmostEquals(most, 8 / 3.6 * 44500 / 3178, 1e-9)
-    for _, case in ipairs({ { ONE_END, 58 - Bunker.DEFAULTS.backGap - r.tractorFront - backOf(r) }, { BOTH, 58 } }) do
-        local places = Bunker.new(Bunker.fromArea(area(11.5, 58), case[1]), r, "front").places
-        local reach, length = 0, nil
+    for _, length in ipairs({ 31, 39, 58 }) do
+        local places = Bunker.new(Bunker.fromArea(area(11.5, length)), r, "front").places
+        local from, to, piece = math.huge, 0, nil
         for _, p in ipairs(places) do
-            reach = math.max(reach, p.to)
-            lu.assertTrue(p.from >= -1e-9)
+            from, to = math.min(from, p.from), math.max(to, p.to)
             lu.assertTrue(p.to - p.from <= most + 1e-9, "a load covers it")
-            length = length or p.to - p.from
-            lu.assertAlmostEquals(p.to - p.from, length, 1e-9, "equal pieces")
+            piece = piece or p.to - p.from
+            lu.assertAlmostEquals(p.to - p.from, piece, 1e-9, "equal pieces")
         end
-        lu.assertAlmostEquals(reach, case[2], 1e-9)
+        lu.assertAlmostEquals(from, 0, 1e-9, length .. " m: from the end it comes in at")
+        lu.assertAlmostEquals(to, length, 1e-9, length .. " m: to the far end")
     end
-    -- a silo too short for the rig to reach in driving forwards
-    local none, why = Bunker.new(Bunker.fromArea(area(11.5, 15), ONE_END), r, "front")
-    lu.assertNil(none)
-    lu.assertStrContains(why, "short")
 end
 
 -- Scenario: As fast as spreads the load
@@ -174,67 +177,27 @@ function TestBunker:testTheSpeedSpreadsTheLoad()
     lu.assertFalse(Bunker.tips(place, 25, v, v, 0), "empty")
 end
 
---- one open end: a road passes before it, 35 m off, from +x to -x; its marker 25 m to +x of the silo's middle
-local function oneOpenEnd(offset)
-    local r = rig()
-    local silo = Bunker.fromArea(area(11.5, 58), ONE_END)
-    local from = { x = 25, z = -35, yaw = -math.pi / 2 }
-    local to = { x = -45, z = -35, yaw = -math.pi / 2 }
-    local course, why = Bunker.course(silo, r, "front", offset, from, to)
-    lu.assertNotNil(course, why)
-    return r, silo, course, from, to
+--- a medium silo; the marker on the network's lane 30 m before it, the road going on straight through it
+local function throughTheSilo()
+    return Bunker.fromArea(area(7.5, 39)), { x = 0, z = -30, yaw = 0 }, { x = 0, z = 39 + 45, yaw = 0 }
 end
 
--- Scenario: One open end: in forwards, straight back out
-function TestBunker:testOneOpenEndStraightBackOut()
-    local lanes = Bunker.lanes(Bunker.fromArea(area(11.5, 58), ONE_END), rig())
-    for _, offset in ipairs({ lanes[1], lanes[#lanes] }) do
-        local r, silo, course, from, to = oneOpenEnd(offset)
-        local secs = course.sections
-        local lane, back = secs[course.lane], secs[course.back]
-        lu.assertFalse(lane.reverse)
-        lu.assertTrue(back.reverse)
-        lu.assertEquals(course.back, course.lane + 1)
-        -- in straight along its lane to the back wall (the tractor's front 1 m before it), out straight along it
-        for _, p in ipairs(lane.points) do lu.assertAlmostEquals(p.x, -offset, 1e-6) end
-        for _, p in ipairs(back.points) do lu.assertAlmostEquals(p.x, -offset, 1e-6) end
-        local clear = r.tractorFront + Bunker.DEFAULTS.clear
-        lu.assertAlmostEquals(lane.points[1].z, -clear, 1e-6, "it comes onto its lane before the silo")
-        lu.assertAlmostEquals(lane.points[#lane.points].z, 58 - 1 - r.tractorFront, 1e-6)
-        -- (backwards: the wagon's axle is on its way; there the tractor's front is clear of the silo again)
-        local toAxle = r.hitchOffset + r.trailerSpec.pivot
-        lu.assertAlmostEquals(back.points[#back.points].z + toAxle, -clear, 1e-6)
-        -- driven: no wall touched, nor the one that waits at the marker; it ends on the road
-        local walls = Bunker.walls(silo)
-        lu.assertEquals(#walls, 3)
-        local run = drive(r, course, from, walls)
-        lu.assertTrue(run.passed, failures(run))
-        local last = run.samples[#run.samples]
-        lu.assertTrue((last.x - to.x) ^ 2 + (last.z - to.z) ^ 2 < 1, "on the road again")
-        -- from where it backs out on: clear of the next one, that waits at the marker meanwhile
-        local out = { sections = {} }
-        for i = course.back, #secs do out.sections[#out.sections + 1] = secs[i] end
-        local waits = { walls[1], walls[2], walls[3], Bunker.footprint(r, from) }
-        run = drive(r, out, nil, waits)
-        lu.assertTrue(run.passed, failures(run))
-    end
-end
-
--- Scenario: Two open ends: drive through
-function TestBunker:testTwoOpenEndsDriveThrough()
+-- Scenario: Drive through
+function TestBunker:testItDrivesThrough()
     local r = rig()
-    local silo = Bunker.fromArea(area(7.5, 39), BOTH)
-    -- the marker on the network's lane 30 m before the silo, the road going on straight through it
-    local from, to = { x = 0, z = -30, yaw = 0 }, { x = 0, z = 39 + 45, yaw = 0 }
+    local silo, from, to = throughTheSilo()
     for _, offset in ipairs(Bunker.lanes(silo, r)) do
         local course, why = Bunker.course(silo, r, "front", offset, from, to)
         lu.assertNotNil(course, why)
         lu.assertNil(course.back, "it does not back out")
         for _, sec in ipairs(course.sections) do lu.assertFalse(sec.reverse) end
         local lane = course.sections[course.lane]
+        -- in straight along its lane, from before the silo until all of it is out of the far end
+        for _, p in ipairs(lane.points) do lu.assertAlmostEquals(p.x, -offset, 1e-6) end
+        lu.assertAlmostEquals(lane.points[1].z, -(r.tractorFront + Bunker.DEFAULTS.clear), 1e-6, "it comes onto its lane before the silo")
         lu.assertTrue(lane.points[#lane.points].z - backOf(r) >= 39 + Bunker.DEFAULTS.clear - 1e-6, "all of it out of the far end")
         local walls = Bunker.walls(silo)
-        lu.assertEquals(#walls, 2)
+        lu.assertEquals(#walls, 2, "its side walls")
         local run = drive(r, course, from, walls)
         lu.assertTrue(run.passed, failures(run))
     end
@@ -243,7 +206,7 @@ end
 -- Scenario: It waits outside while its lane is taken
 function TestBunker:testItWaitsOutsideWhileTheLaneIsTaken()
     local r = rig()
-    local silo = Bunker.fromArea(area(11.5, 58), ONE_END)
+    local silo = Bunker.fromArea(area(11.5, 58))
     local b = Bunker.new(silo, r, "front")
     local lanes = Bunker.lanes(silo, r)
     -- a roller (2.4 m wide, 8 m long) in the middle lane, 30 m in
@@ -263,7 +226,7 @@ end
 -- Scenario: It waits outside while its lane is taken
 function TestBunker:testAnotherPlaceWhoseLaneIsFree()
     local r = rig()
-    local silo = Bunker.fromArea(area(11.5, 58), ONE_END)
+    local silo = Bunker.fromArea(area(11.5, 58))
     local b = Bunker.new(silo, r, "front")
     local firstLane = b.places[1].offset
     local p = b:next(function(q) return q.offset ~= firstLane end)
@@ -275,7 +238,7 @@ end
 
 -- Scenario: One in the silo at a time
 function TestBunker:testOneInTheSiloAtATime()
-    local b = Bunker.new(Bunker.fromArea(area(11.5, 58), ONE_END), rig(), "front")
+    local b = Bunker.new(Bunker.fromArea(area(11.5, 58)), rig(), "front")
     lu.assertTrue(b:mayEnter(1))
     b:enter(1)
     lu.assertTrue(b:mayEnter(1))
@@ -287,7 +250,7 @@ end
 -- Scenario: An unloading trigger as before
 function TestBunker:testATriggerAsBefore()
     lu.assertEquals(Trips.siloKind({ silo = 7 }).kind, "trigger")
-    lu.assertEquals(Trips.siloKind({ silo = 7, bunker = Bunker.fromArea(area(7.5, 39), BOTH) }).kind, "bunker")
+    lu.assertEquals(Trips.siloKind({ silo = 7, bunker = Bunker.fromArea(area(7.5, 39)) }).kind, "bunker")
     -- at an unloading trigger it unloads standing at the marker
     local pool = { state = { "yard", "yard", "road" }, rigs = { { speed = 0 }, { speed = 1 }, { speed = 0 } } }
     local kind = Trips.siloKind({ silo = 7 })
@@ -300,11 +263,11 @@ end
 -- Scenario: Nothing takes long in one frame
 function TestBunker:testTheWaysAreWorkedOutALittleEachFrame()
     local r = rig()
-    local silo = Bunker.fromArea(area(11.5, 58), ONE_END)
+    local silo, from, to = throughTheSilo()
+    -- (the marker beside the silo's lane: the way in has a bend in it)
+    from = { x = 25, z = -35, yaw = -math.pi / 2 }
     local thinking = Thinking.new()
-    local job = thinking:start(function()
-        return Bunker.course(silo, r, "front", 0, { x = 25, z = -35, yaw = -math.pi / 2 }, { x = -45, z = -35, yaw = -math.pi / 2 })
-    end)
+    local job = thinking:start(function() return Bunker.course(silo, r, "front", 0, from, to) end)
     local frames, most = 0, 0
     while not job.done do
         thinking:run(1 / 60)

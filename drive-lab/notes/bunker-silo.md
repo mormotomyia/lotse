@@ -3,7 +3,8 @@
 Decided by the user on 2026-12-15: the unloaders (tractor + loader wagon, the hardest one a Claas Cargos 750/760) bring the
 chaff into a bunker silo too, not only to an unloading trigger. The user compacts and pushes himself (wheel loader or
 roller); the Lotse only tips properly. How: drive through, forwards into the silo, unloading while driving, so the load
-spreads over the length; then out again.
+spreads over the length; then out again. Decided on 2026-12-15 too: only silos open at both ends (drive through); one
+closed at one end is not wanted at all ("das ist dumm"): the Lotse refuses it and says why.
 
 The game's scripts: `build/gamesource/dataS/scripts` (sdk/debugger/gameSource.zip, unpacked by tools/build-lotse.ps1; what
 `game/check/game.lua` loads). The game's data: `<Steam>/steamapps/common/Farming Simulator 25/data`. The wagons:
@@ -28,10 +29,15 @@ The game's scripts: `build/gamesource/dataS/scripts` (sdk/debugger/gameSource.zi
 - Walls: only `wallLeft` and `wallRight` (`BunkerSilo.lua:152-166`, nodes with a collision). There is no node for a back
   wall: whether an end is closed is in the shape only. Courseplay finds out by a ray along the middle from both ends: does
   it hit the same placeable (Courseplay `scripts/silo/BunkerSiloWrapper.lua:289-347`; `OPEN` when neither end is closed).
+  In detail (CpBunkerSilo:initialize): from the middle of the start corner's edge, 2 m into the silo, at the terrain's
+  height there + 2 m, `raycastAll` along the length, `length + 2` m; the callback takes `g_currentMission:getNodeObject` of
+  the hit and compares it with the silo (`object:isa(Placeable)` and `object.spec_bunkerSilo.bunkerSilo == silo`): hit =
+  the back end is closed. The same from the far corner's edge backwards: hit = the front end is closed. The Lotse does the
+  same (`team.SiloEnds`: the two rays and what a hit means; the game part casts them).
 - The base game's silos (data/placeables/brandless/bunkerSilos/*/*.xml and .i3d, nodes `siloArea*`, `siloInnerArea*`):
   small 6.5 x 31 m (inner 5.5 m wide), medium 8.5 x 39 m (inner 7.5), large 13 x 58 m (inner 11.5); open at both ends, side
   walls only; `isExtendable`, set side by side `siloToSiloDistance` apart (6.5 / 13 m). planET's BGA silo the same way
-  (data/placeables/planET/bgaBunkerSilo/bgaBunkerSilo.xml:71-77). Silos of maps and mods may have a back wall.
+  (data/placeables/planET/bgaBunkerSilo/bgaBunkerSilo.xml:71-77). Silos of maps and mods may have a back wall: the Lotse does not use those.
 
 ### How chaff gets into it
 - The silo takes nothing itself: there is no trigger for the wagon. The wagon tips to the ground (`Dischargeable`,
@@ -79,17 +85,14 @@ The game's scripts: `build/gamesource/dataS/scripts` (sdk/debugger/gameSource.zi
 ## How the Lotse tips (decided here; the driving details are the Lotse's)
 
 ### Into and out of the silo
-- The way by road ends at the silo's marker, as for an unloading trigger. The marker lies before an open end of the silo
+- Only a silo open at both ends: `team.SiloEnds.usable` (the rays above); `Trips.connect` refuses another one before
+  anybody sets off, with the reason in plain words.
+- The way by road ends at the silo's marker, as for an unloading trigger. The marker lies before one end of the silo
   (outside it); there the next one waits while another one is in the silo. A marker inside the silo, or not before
-  an open end, the mod refuses before anybody sets off (ending the way by road before it is not built).
+  one of its ends, the mod refuses before anybody sets off (ending the way by road before it is not built).
 - From the marker the Lotse plans its own way (plan.Planner, forwards preferred, the silo's walls as obstacles) onto the
-  lane it tips in, so far before the open end that the whole rig comes in straight; then straight along the lane.
-- One open end: straight back out along the same lane, until the front of the tractor is clear of the open end. Why:
-  the Cargos' steered axles go straight when reversing (above), so the wagon reverses like a long rigid one; a straight
-  line is the one way back it follows without fuss, and the lane is clear because it was just driven. Turning inside is
-  impossible (a silo is 5.5 to 11.5 m wide inside, the rig needs some 18 m). From there a planned way (it may reverse
-  further in a bend, the trailer steered by the tractor) onto the road beyond the marker.
-- Two open ends: drive through and out of the other end, then onto the road where it goes on.
+  lane it tips in, so far before the end that the whole rig comes in straight; then straight along the lane.
+- It drives through and out of the other end, then onto the road where it goes on. It never backs in the silo.
 - The road again: the first node of the way back from the marker that is outside the silo (and its approach) and beyond the
   place where the next one waits. The way back by road starts there, as it does from a marker.
 
@@ -98,10 +101,8 @@ The game's scripts: `build/gamesource/dataS/scripts` (sdk/debugger/gameSource.zi
   evenly between them: as many as the wagon's discharge line (2.5 m on the Cargos) needs to cover the width less the two
   0.5 m (medium silo: 3 lanes 1.8 m apart, large: 5 lanes 1.9 m apart, small: 2 lanes 1.6 m apart); one in the middle if
   the rig has no room beside it.
-- Along the lane: the discharge node is at the wagon's rear, so driving forwards it reaches only so far into the silo:
-  with one open end the last part before the back wall (tractor and wagon, some 16 m) is out of its reach; the user pushes
-  it there. What it reaches is cut into equal pieces, each no longer than what one load covers at the tipping speed
-  (14 s x 8 km/h = 31 m on the Cargos).
+- Along the lane: the whole length, from the end it comes in at to the far end, cut into equal pieces, each no longer
+  than what one load covers at the tipping speed (14 s x 8 km/h = 31 m on the Cargos).
 - The order: a round over all places (lane x piece), the piece farthest in first, the lanes alternating sides from one
   wall to the other; every place gets one load a round, so the heap grows by one layer everywhere before any place gets a
   second one. A place whose lane is taken (the compactor in it) is skipped for now and comes later in the same round.
@@ -118,7 +119,7 @@ The game's scripts: `build/gamesource/dataS/scripts` (sdk/debugger/gameSource.zi
 
 ### Not yet (for the game)
 - In the game the Lotse has to start and stop the tipping itself (`Trailer:startTipping`, `stopTipping`) and finds the
-  silo near the marker by its area (`spec_bunkerSilo.bunkerSilo.bunkerSiloArea.inner`) and its open ends (a ray along the
-  middle, as Courseplay). Its own count of what it tipped could be replaced by the real heap
+  silo near the marker by its area (`spec_bunkerSilo.bunkerSilo.bunkerSiloArea.inner`) and casts the rays of
+  `team.SiloEnds` (as Courseplay). Its own count of what it tipped could be replaced by the real heap
   (`DensityMapHeightUtil.getFillLevelAtArea` per place).
 - The tip animation's start (0.5 to 2 s until full flow) is not in the lab: the first metres of each piece get a little less.

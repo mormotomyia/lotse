@@ -25,11 +25,11 @@ The ways by road are the same each time: worked out once for rigs of the same ra
 (team.Thinking). rig.roadSpeed (m/s): as fast as it may drive by road (in the game: what is set in AutoDrive).
 
 The silo's kind sits behind one function (Trips.siloKind): an unloading trigger (it unloads standing at the marker), or a
-bunker silo (features/bunker_silo.feature, team.Bunker). There the marker lies before an open end; the next one waits at
-it while another one is in the silo. Its turn, it drives on into the silo on a lane of the place to tip next, tips while it
-drives, backs out straight (one open end) or drives through, and joins the road where the way back from the marker has
-left the silo behind (its way back by road starts there). The ways into the silo and out of it, one for each lane, are
-worked out with the ways by road.
+bunker silo open at both ends (features/bunker_silo.feature, team.Bunker; one closed at an end is refused: team.SiloEnds).
+There the marker lies before one of its ends; the next one waits at it while another one is in the silo. Its turn, it
+drives on into the silo on a lane of the place to tip next, tips while it drives, drives through and out of the other
+end, and joins the road where the way back from the marker has left the silo behind (its way back by road starts there).
+The ways into and through the silo, one for each lane, are worked out with the ways by road.
 
 Trips.connect(network, field, at, silo, rig (a model)) -> { g (the network in the field's frame, the track in it), gate (for the
   field), out, back (node ids of the track's ends), silo }, or nil, why
@@ -45,14 +45,16 @@ trips:speedOf(k)                 m/s it may drive by road, nil: it is not on the
 trips.log                        one entry a trip: { k, off, silo, empty, sets, there (s: past the gate, at the silo, empty, setting off
                                  back, back at the gate), reckoned (s the way back was to take), rested (on the way) }
 trips.why                        there is no way by road: why
-Trips.connect(..., bunker)       bunker = { area (the game's inner area, on the map), open = { front, back } }: a bunker silo
-                                 at the marker (q.bunker, q.entry)
+Trips.connect(..., bunker)       bunker = { area (the game's inner area, on the map), hitsItself(ray) (team.SiloEnds: does
+                                 the game's ray along its middle hit the silo itself) }: a bunker silo at the marker
+                                 (q.bunker, q.entry); nil, why: it is closed at an end
 Trips.new(..., { bodies })       bodies(k) -> polygons of everyone but unloader k where they are now (a bunker silo: is its
                                  lane free)
 Trips.siloKind(q) -> { kind = "trigger" / "bunker", unloads(trips, k) }
 trips:unloads(k)                 it unloads (tips) now
 ]]
 local Bunker = require("team.Bunker")
+local SiloEnds = require("team.SiloEnds")
 local Course = require("drive.Course")
 local Dubins = require("plan.Dubins")
 local Planner = require("plan.Planner")
@@ -76,7 +78,7 @@ Trips.DEFAULTS = {
     gap = 6,                    -- m between two that rest one behind the other, and to who unloads
     beforeJunction = 25,        -- m one that rests keeps to the next junction
     rejoin = 25,                -- m at least from where it leaves a bunker silo to where it joins the road (a bend onto it),
-    wider = 1.3, detour = 1.4,  -- ... driving through, forwards: in bends this much wider than its tightest, at most this
+    wider = 1.3, detour = 1.4,  -- ... forwards: in bends this much wider than its tightest, at most this
                                 -- times the straight line (a shorter one it reaches only backing)
     aroundSilo = 3,             -- m round a bunker silo where the road is not joined
 }
@@ -87,10 +89,14 @@ local sin, cos, sqrt, min, max, abs, huge = math.sin, math.cos, math.sqrt, math.
 local function backOf(rig) return rig.hitchOffset + rig.trailerSpec.pivot + rig.trailerRear end
 
 function Trips.connect(network, field, at, silo, rig, bunker)
+    if bunker then
+        local usable, why = SiloEnds.usable(bunker.area, bunker.hitsItself)
+        if not usable then return nil, why end
+    end
     local g = FieldAccess.inFrame(network, at)
     local q = { silo = silo }
     if bunker then
-        q.bunker = Bunker.fromArea(bunker.area, bunker.open, at)
+        q.bunker = Bunker.fromArea(bunker.area, at)
         local n = g.byId[silo]
         local why
         q.entry, why = Bunker.entry(q.bunker, n.x, n.z)
@@ -120,7 +126,7 @@ function Trips.new(pool, q, opts)
                                 kind = Trips.siloKind(q), bodies = opts and opts.bodies }, Trips)
     if q.bunker then
         -- (the places as the first unloader has them: one heap for all)
-        self.bunker, self.why = Bunker.new(q.bunker, pool.models[1], q.entry)
+        self.bunker = Bunker.new(q.bunker, pool.models[1], q.entry)
     end
     self.fleet = Fleet.new(q.g, nil, { areas = self.areas, maxCut = opts and opts.maxCut })
     for k, rig in ipairs(pool.models) do
@@ -276,24 +282,17 @@ end
 
 local SLICED = { yield = function(n) Thinking.spend(n / 8) end, yieldEvery = 400 }
 
---- a bunker silo: where its way back joins the road again, the way back by road from there, and the ways into the silo and
---- out of it, one for each lane (ways.tip): -> the way back, or nil, why
+--- a bunker silo: where its way back joins the road again, the way back by road from there, and the ways into and through
+--- the silo, one for each lane (ways.tip): -> the way back, or nil, why
 function Trips:intoTheSilo(ways, k, rig, m, out, back)
     local D, silo, b = self.D, self.q.bunker, self.bunker
     local waits = poseOf(out.course)
-    -- (where it leaves the silo, on the middle lane: the end of its lane driving through, else where it has backed out to)
-    local lx, lz
-    local through = silo.open[b.entry == "front" and "back" or "front"]
-    if through then
-        lx, lz = Bunker.at(silo, b.entry, silo.length + backOf(rig) + Bunker.DEFAULTS.clear, 0)
-    else
-        lx, lz = Bunker.at(silo, b.entry, -(rig.tractorFront + Bunker.DEFAULTS.clear), 0)
-    end
+    -- (where it leaves the silo, on the middle lane: the end of its lane, beyond the far end)
+    local lx, lz = Bunker.at(silo, b.entry, silo.length + backOf(rig) + Bunker.DEFAULTS.clear, 0)
     local leaves = { x = lx, z = lz, yaw = silo.ends[b.entry].yaw }
     local radius = Planner.limits({ tractor = rig.tractor, trailer = rig.trailer }).rigRadius
-    --- driving through: can it get there forwards, in bends it drives, without a loop
+    --- can it get there forwards, in bends it drives, without a loop
     local function forwards(n, prev)
-        if not through then return true end
         local yaw = math.atan2(n.x - prev.x, n.z - prev.z)
         local path = Dubins.solve({ x = leaves.z, y = leaves.x, t = leaves.yaw }, { x = n.z, y = n.x, t = yaw }, radius * D.wider)
         Thinking.spend(2)
@@ -492,7 +491,7 @@ end
 
 function Trips:unloads(k) return self.kind.unloads(self, k) end
 
---- m along from the open end it came in at, where its wagon's rear is (where it tips)
+--- m along from the end it came in at, where its wagon's rear is (where it tips)
 function Trips:rearAlong(k)
     local rig = self.pool.rigs[k]
     local x, z = rig.tx - sin(rig.trailerYaw) * rig.trailerRear, rig.tz - cos(rig.trailerYaw) * rig.trailerRear
@@ -521,8 +520,7 @@ function Trips:tipping(k, t, rig, fill, ways)
         b:enter(k)
         local place, course = b.places[i], ways.tip[b.places[i].lane]
         local first = #self.pool.units[k].list + 1
-        t.tip = { i = i, place = place, first = first, lane = first + course.lane - 1, back = course.back and first + course.back - 1,
-                  out = first + course.out - 1,
+        t.tip = { i = i, place = place, first = first, lane = first + course.lane - 1, out = first + course.out - 1,
                   v = Bunker.speed(place, fill * rig.trailerSpec.load.capacity, rig.trailerSpec.drop.rate) }
         self:addOff(k, course.sections)
     elseif not t.sets and d:sectionIndex() >= t.tip.out then
@@ -543,9 +541,9 @@ function Trips:tipsNow(k)
     local t = self.trip[k]
     if not t or not t.tip or t.sets then return false end
     local n = self.pool.drivers[k]:sectionIndex()
-    if n ~= t.tip.lane and n ~= t.tip.back then return false end
+    if n ~= t.tip.lane then return false end
     local rig = self.pool.rigs[k]
-    return Bunker.tips(t.tip.place, self:rearAlong(k), rig.speed, t.tip.v, self.fills[k], self.bunker.reach)
+    return Bunker.tips(t.tip.place, self:rearAlong(k), rig.speed, t.tip.v, self.fills[k], self.q.bunker.length)
 end
 
 --- how fast in the silo: at most the tipping speed; on its place so fast that the load spreads over it; it stands at the end
@@ -557,12 +555,11 @@ function Trips:tipSpeed(k, t)
         local rear = self:rearAlong(k)
         if rear >= tip.place.from - 2 and fill > 0 then
             local rig = self.pool.rigs[k]
-            local room = self.bunker.reach - rear
+            local room = self.q.bunker.length - rear
             return min(tip.v, sqrt(2 * rig.deceleration * max(0, room)))
         end
         return D.tipSpeed
     end
-    if n == tip.back and fill > 0 then return 0 end
     return D.tipSpeed
 end
 

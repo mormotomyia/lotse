@@ -694,7 +694,8 @@ function Lab.byRoad(g, challenge)
             if r > radius then rig, radius = v, r end
         end
     end
-    local road, why = Trips.connect(g, field, field.at or { x = 0, z = 0, yaw = 0 }, Lab.routeNode(g, field.silo), rig, field.bunker)
+    local bunker = field.bunker and { area = field.bunker.area, hitsItself = Lab.bunkerRay(field.bunker) }
+    local road, why = Trips.connect(g, field, field.at or { x = 0, z = 0, yaw = 0 }, Lab.routeNode(g, field.silo), rig, bunker)
     assert(road, "field and road: " .. tostring(why))
     if field.bunker then road.silo3 = Lab.bunkerOnField(field) end
     local silo = road.g.byId[road.silo]
@@ -726,10 +727,11 @@ end
 
 --[[
 A bunker silo of a challenge (features/bunker_silo.feature): field.bunker = { area = the game's inner area on the map, its
-three corners { sx, sz, wx, wz, hx, hz }, open = { front, back } }. Here, in the field's frame, worked out by the lab on its
-own (the mod has team.Bunker): its walls 0.5 m thick (obstacles: touching one fails), whether a point is inside, where a
-discharge line lies in it, its yard (30 m round its open ends, 25 m beside it: there one may drive, off the road).
--> { length, width, open, walls, inner (polygon), frame(x, z) -> along, across (from the middle), at(along, across) -> x, z,
+three corners { sx, sz, wx, wz, hx, hz }, open = { front, back } (the world: which ends have no wall; the mod does not
+read it, it looks by the game's rays: Lab.bunkerRay) }. Here, in the field's frame, worked out by the lab on its own (the
+mod has team.Bunker): its walls 0.5 m thick (obstacles: touching one fails), whether a point is inside, where a
+discharge line lies in it, its yard (30 m round its ends, 25 m beside it: there one may drive, off the road).
+-> { length, width, walls, inner (polygon), frame(x, z) -> along, across (from the middle), at(along, across) -> x, z,
      isOnYard(x, z) }
 ]]
 function Lab.bunkerOnField(field)
@@ -741,7 +743,7 @@ function Lab.bunkerOnField(field)
     local hx, hz = f(b.area.hx, b.area.hz)
     local L, W = sqrt((hx - sx) ^ 2 + (hz - sz) ^ 2), sqrt((wx - sx) ^ 2 + (wz - sz) ^ 2)
     local ux, uz, vx, vz = (hx - sx) / L, (hz - sz) / L, (wx - sx) / W, (wz - sz) / W
-    local out = { length = L, width = W, open = b.open }
+    local out = { length = L, width = W }
     function out.at(along, across)
         local q = across + W / 2
         return sx + ux * along + vx * q, sz + uz * along + vz * q
@@ -762,6 +764,28 @@ function Lab.bunkerOnField(field)
     return out
 end
 
+--- what the game's raycast says of a bunker silo of a challenge (team.SiloEnds): does a ray hit the silo's own walls (on
+--- the map, 2 m above the ground: its walls stand higher). The world's silo has end walls where field.bunker.open says
+--- an end is not open. -> hitsItself(ray)
+function Lab.bunkerRay(bunker)
+    local silo = Lab.bunkerOnField({ bunker = bunker })
+    return function(ray)
+        local ax, az = ray.x, ray.z
+        local bx, bz = ray.x + ray.dx * ray.length, ray.z + ray.dz * ray.length
+        local function side(px, pz, qx, qz, rx, rz) return (qx - px) * (rz - pz) - (qz - pz) * (rx - px) end
+        for _, wall in ipairs(silo.walls) do
+            for i, p in ipairs(wall) do
+                local q = wall[i % #wall + 1]
+                if side(ax, az, bx, bz, p.x, p.z) * side(ax, az, bx, bz, q.x, q.z) <= 0
+                        and side(p.x, p.z, q.x, q.z, ax, az) * side(p.x, p.z, q.x, q.z, bx, bz) <= 0 then
+                    return true
+                end
+            end
+        end
+        return false
+    end
+end
+
 --- the player's compactor (a vehicle with compactor = { passes, speed }): to and fro in the bunker silo, as a player would,
 --- its way known to nobody but the lab. Forwards from where all of it is inside (its front axle 7 m in) to 5 m before the
 --- far end, shifting from one of its three lanes to the next on the way in, backwards straight on that lane to where it
@@ -770,9 +794,8 @@ end
 function Lab.compactorCourse(silo, spec)
     local c = silo.width / 2 - 1 - Vehicles.CHOPPER.bodyWidth / 2
     local lanes, order = { -c, 0, c }, { 1, 2, 3, 2 }
-    local entryFront = silo.open.front ~= false
     local function point(e, across)
-        local x, z = silo.at(entryFront and e or silo.length - e, across)
+        local x, z = silo.at(e, across)
         return { x = x, z = z }
     end
     local eIn, eFar, from, to = 7, silo.length - 5, 12, 30
@@ -814,8 +837,7 @@ function Lab.politePlayerWaits(rec, road)
     local pass = tip and rec.passes[rec.driver:sectionIndex()]
     if not pass then return false end
     local silo = road.silo3
-    local along = silo.frame(rec.v.x, rec.v.z)
-    local e = silo.open.front ~= false and along or silo.length - along
+    local e = silo.frame(rec.v.x, rec.v.z)
     -- (the unloader's lane as the mod has it: across from the middle towards the game's width corner, as here)
     -- (his rear swings out while he shifts from lane to lane: he starts no pass near it, he stops on one shifting towards it)
     local near, swing = Vehicles.CHOPPER.bodyWidth / 2 + 1.45 + 0.5 + 0.1, 1.5
