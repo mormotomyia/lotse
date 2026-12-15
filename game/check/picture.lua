@@ -2,7 +2,8 @@
 Picture - what the game's windows tell the engine to draw (gui.lua: gui:draw()) as a picture, one pixel for one of the
 game's. The texts are in the game's own font, where, how large and in which colour the game's scripts put them. The game's
 textures are in an archive that is not read: what is known of each is its name, its place, size and colour; its shape is
-drawn here as it should look (SHAPES). Colours are blended as light (linear) and then turned into sRGB.
+drawn here as it should look (SHAPES). Colours are blended as light (linear) and then turned into sRGB; the edges of texts
+as the eye sees them (sRGB).
 
   Picture.new(width, height, font) -> picture        (a dark green field under a grey sky)
   picture:draw(list)                                 gui:draw()'s
@@ -35,6 +36,20 @@ function Picture:dot(x, y, color, alpha)
     if x < 0 or y < 0 or x >= self.width or y >= self.height or alpha <= 0 then return end
     local i = (y * self.width + x) * 3
     for c = 0, 2 do self.data[i + c] = self.data[i + c] * (1 - alpha) + color[c + 1] * alpha end
+end
+
+local function toSRGB(v) return v <= 0.0031308 and v * 12.92 or 1.055 * v ^ (1 / 2.4) - 0.055 end
+local function toLinear(v) return v <= 0.04045 and v / 12.92 or ((v + 0.055) / 1.055) ^ 2.4 end
+
+--- one pixel of a text: its edges are blended as the eye sees them (sRGB), as the game's texts look; blended as light,
+--- a dark text on a light ground would be a faint one
+function Picture:textDot(x, y, color, alpha)
+    if x < 0 or y < 0 or x >= self.width or y >= self.height or alpha <= 0 then return end
+    local i = (y * self.width + x) * 3
+    for c = 0, 2 do
+        local under = toSRGB(math.max(0, math.min(1, self.data[i + c])))
+        self.data[i + c] = toLinear(under * (1 - alpha) + toSRGB(color[c + 1]) * alpha)
+    end
 end
 
 --- every pixel of a rectangle (x, y: its lower left corner from the lower left one), alpha(u, v): 0 .. 1 from its left,
@@ -91,7 +106,7 @@ function Picture:text(t)
                 local c = t.clip
                 local cx, cy = px + 0.5, self.height - py - 0.5
                 if sum > 0 and (not c or cx >= c[1] and cx <= c[3] and cy >= c[2] and cy <= c[4]) then
-                    self:dot(px, py, t.color, sum / 9 * t.color[4])
+                    self:textDot(px, py, t.color, sum / 9 * t.color[4])
                 end
             end
         end

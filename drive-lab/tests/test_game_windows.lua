@@ -485,3 +485,22 @@ function TestGameWindowsFit:testEverythingFitsItsPlace()
         lu.assertEquals(seen, {})
     end
 end
+
+TestGamePicture = {}
+
+local function sRGB(v) return v <= 0.0031308 and v * 12.92 or 1.055 * v ^ (1 / 2.4) - 0.055 end
+
+--- the pictures of the windows (game/check/picture.lua): a dark text on the green of a selected row is as dark as on
+--- the screen, not a faint olive (its edges blended as light made it so)
+function TestGamePicture:testADarkTextOnALightRow()
+    needs()
+    local Picture, Font = require("picture"), require("font")
+    local green = { 0.2, 0.45, 0.01, 1 }
+    local picture = Picture.new(200, 40, Font.load(FOLDER))
+    picture:each(0, 0, 200, 40, green)
+    picture:draw({ { kind = "text", text = "Abfahrer 2", x = 10, y = 14, size = 16, bold = false, align = "left",
+                     color = { 0.00439, 0.00478, 0.00368, 1 } } })
+    local darkest = 1
+    for i = 0, 200 * 40 - 1 do darkest = math.min(darkest, sRGB(picture.data[i * 3 + 1])) end
+    lu.assertTrue(darkest < 0.35 * sRGB(green[2]), "the darkest of the text: " .. darkest .. " of " .. sRGB(green[2]))
+end
