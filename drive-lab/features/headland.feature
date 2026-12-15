@@ -9,9 +9,14 @@ Feature: The chopper cuts the headland itself (lesson 5: driving together)
     - The chopper cuts up to the corner, backs straight up 9 m and goes round in a bend through the maize. (The corner it
       turns in on the field inside, chopper_corner.feature, needs 15 m beside its row.) The headland's other rounds the same.
     - The unloader behind it comes out onto the grass before the corner, so the chopper backs up past it.
+  A field is open to the outside nearly everywhere (decided by the user on 2026-12-15): there are roads and tracks round
+  it, one drives onto it and off it at many places, not only through one gate. So a full unloader that cannot turn round
+  inside leaves the field outward over its edge, to the way round it, and takes the load away. (In the lab: open ground
+  `openAround` m wide beyond the grass, a field road on it that leads to the gate's road.)
 
   Background:
     Given a rectangular field with nothing cut, 4 m of grass round it and a gate to the road
+    And open ground round the field, with a field road on it that leads to the gate's road
     And a chopper with a 7.5 m header and two unloaders, each a Fendt 1050 with a Cargos 750 (44500 litres)
 
   Scenario: As wide as the rigs need to turn  [TestHeadland.testAsManyRoundsAsTheRigsNeed]
@@ -53,11 +58,20 @@ Feature: The chopper cuts the headland itself (lesson 5: driving together)
     Given a field of 200 m by 300 m: the first round fills more than one wagon
     When the first wagon is full
     Then the chopper stops for a moment, well before a corner, and the empty one drives past the full one to the pipe
-    And the full one follows them round and leaves by the gate, and nobody reversed but the chopper at the corners
+    And the full one leaves the field outward over its edge, to the way round it, and takes the load away
+    And nobody reversed but the chopper at the corners
 
-  Scenario: More than the wagons hold before anybody gets off the field  [TestHeadland.testTooMuchForTheWagonsThere]
+  Scenario: More than the wagons hold in the first round  [TestHeadland.testMoreThanTheWagonsHoldInTheFirstRound]
     Given one unloader, and a first round of more than its wagon holds
-    Then it says so before anybody sets off: nobody can turn round in there
+    Then they set off all the same: nobody refuses the field for it
+    And when its wagon is full it leaves the field outward over its edge, the chopper waits for it to come back
+    And the whole field is harvested, nobody reversed but the chopper at the corners
+
+  Scenario: No way off round the corner inside on the second round  [TestHeadland.testOutOverTheEdgeOnTheSecondRound]
+    Given an Axion 960 with a Cargos 760, or a Fendt 930 with a Cargos 760, on fields of 160 m by 220 m and 230 m by 180 m
+    When the one at the pipe is full on the second round, where the corner ahead is too tight for its rig
+    Then it leaves the field outward over its edge, to the way round it, and takes the load away
+    And the whole field is harvested just so
 
   Scenario: One unloader, and three  [TestHeadland.testOneUnloaderAndThree]
     Given a field of 120 m by 130 m
@@ -72,6 +86,12 @@ Feature: The chopper cuts the headland itself (lesson 5: driving together)
   Scenario: One unloader on a big field  [wanted]
     Given one unloader, and a first round of more than its wagon holds
     Then the chopper makes it room to turn round before it is full
+
+  @wanted
+  Scenario: A field closed at its edge  [wanted]
+    Given a field with a building, a fence or no ground outside along a side of it
+    Then a full one does not leave it over that side
+    (Today, without open ground round the field, a full one on the first round follows the others round to the gate.)
 
   @wanted
   Scenario: Some of the headland cut already  [wanted]
