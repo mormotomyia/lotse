@@ -3,8 +3,8 @@
 Current state: branch `plan-in-slices` (worktree `fs25-ai-perf-lanes`). Everything is local, nothing pushed, nothing installed.
 `main` is still the state of 2026-12-13 (710fa56). Merged into it today: `crews-in-game`, `order-window`, `bunker-silo`, and
 wired together. Not merged: `headland` (still worked on elsewhere).
-Suite at b7ba24a: 857 luaunit and 34 Pester tests green (luajit drive-lab/tests/run.lua); the touched ones (field work, crews, bunker, silos, order, silo trips, silo by road) also with the modules as converted for the game (game/check/lab_in_game_lua.lua). The mod builds (`tools/build-lotse.ps1`, dist/FS25_Lotse.zip, not installed) and the mod as
-built passes all 83 `test_game_*` tests with the game's own scripts.
+Suite at 15c02f5: 864 luaunit and 34 Pester tests green (luajit drive-lab/tests/run.lua); the touched ones (driver, field work, crews, bunker silo, order, silo trips, silo by road: 149) also with the modules as converted for the game (game/check/lab_in_game_lua.lua). The mod builds (`tools/build-lotse.ps1`, dist/FS25_Lotse.zip, not installed) and the mod as
+built passes all 84 `test_game_*` tests with the game's own scripts.
 
 The first version in the game, agreed with the user: `features/orders.feature`. Status notes of the merged branches (kept for
 their details): `crews-in-game-status.md`, `order-window-status.md`, `bunker-silo-status.md`.
@@ -25,6 +25,17 @@ their details): `crews-in-game-status.md`, `order-window-status.md`, `bunker-sil
   full ones drive through it on a free lane, tip while they drive (`team.Trips`, `team.Bunker`), out of the other end and back by
   road; at the end of an order they tip and park on the way back. One closed at an end is refused with the reason. In the game
   `Crew.apply` tips and stops through `Lotse.BunkerSilos` as the player's key does. The player compacts himself.
+- The end of an order with an unloader that is empty and still on the field (fixed 2026-12-15, `TestCrewsCalls.
+  testAnEmptyOneOnTheFieldAtTheEnd`, trigger and bunker silo): it drove in circles there because `Driver:finish` kept where it
+  was on its old section, and its way off the field was then looked for from that place on the new one (trapped on a part that
+  comes back beside it). Now it drives to the silo and rests there (through a bunker silo, empty: the way back starts beyond it);
+  one that has just unloaded rests by the silo too, even when the empty one comes after it. `testAnOrderWithABunkerSilo` starts
+  like a normal order again.
+- What whoever drives says is in the player's language: `order.Reasons` turns every reason of the crews (lab modules and the game
+  part's Crew, CrewJob, Network, FieldReader, Machines, BunkerSilos) into a text of modDesc.xml (English and German), a rig's id
+  as its name, a reason inside a reason as its own text; unknown words are shown as they are. `TestReasons` scans the sources
+  for a reason without words; `TestGameWindowsFit.testEveryReasonFitsItsPlace` shows each in the chopper's window in both
+  languages.
 - The crew sees every other vehicle within 150 m by its outline (`Crew.others`): rule A towards them, and a lane of the bunker
   silo is only taken when it is free of the player's compactor.
 
@@ -40,10 +51,6 @@ their details): `crews-in-game-status.md`, `order-window-status.md`, `bunker-sil
 
 ## Left before a first build the user can try
 - Merge `headland`: the chopper cuts the headland itself. Without it the field's headland has to be cut already.
-- Bug found today, not fixed: at the end of an order an unloader that is empty and still on the field is sent off it and drives in
-  circles there (by road, an unloading trigger as well as a bunker silo): `TestCrewsCalls` world with the user's network, place
-  x 1026.25, z -1424.5, yaw 0, no fills: B "leaving" for ever. `testAnOrderWithABunkerSilo` starts with full wagons around it.
-- What whoever drives says (why-texts of `work.Crews`, `FieldWork`, `Silos`) is English words in a German window too.
 - The marker of a bunker silo has to lie before one of its ends, outside it; ending the way by road before a marker inside is
   not built.
 - Frames: single frames of 7 to 14 ms in Luau were measured on a busy machine (`game/check/luau_times.lua`): to be measured
