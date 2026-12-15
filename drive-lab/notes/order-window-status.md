@@ -3,21 +3,26 @@
 ## What works (and how it was checked)
 - The decisions, `drive-lab/lua/order`: Kinds (what a rig is by what it can do), Places (field, work, silo), Desk (what both
   windows show, what can be pressed, saving), Troubles (why a rig cannot be driven), texts in English and German in
-  modDesc.xml. Tests: `TEST_ONLY=test_order` (47) and `test_features`; bound in orders.feature.
+  modDesc.xml. Tests: `TEST_ONLY=test_order` (48) and `test_features`; bound in orders.feature.
 - The two windows in the game's own GUI scripts and profiles, outside the game (`game/check/gui.lua`, `font.lua`: the game's
   own font, `farm.lua`: fields, silos, bunker silos, vehicles, `xml_files.lua`), with a real Jaguar 990 and Fendt 1000 Vario
-  + Cargos 750 read from their files: `drive-lab/tests/test_game_windows.lua` (11): the key in a rig and on foot, each
+  + Cargos 750 read from their files: `drive-lab/tests/test_game_windows.lua` (12): the key in a rig and on foot, each
   button by mouse and by its key, choosing the silo (bunker silo or a place that takes the crop), renaming in the game's
-  dialog, getting in from the list, saved and loaded with the savegame, a rig put into a running order, no text cut off and
+  dialog, getting in from the list, saved and loaded with the savegame, a rig put into a running order, ending a running order asked once, no text cut off and
   no row of buttons wider than its window in English and German, no name of the windows that the game's dialogs use.
 - `test_game_code.lua` (17) green again: its game has the GUI and a farm. New: every function the mod calls on one of the
   game's managers is one the game's scripts call or have (`game.calls`, `game.defines`).
-- Pictures (German, example data, one pixel for one of the game's): `drive-lab/notes/order-window/*.png` (7), made by
+- Pictures (German, example data, one pixel for one of the game's): `drive-lab/notes/order-window/*.png` (8), made by
   `luajit game/check/pictures.lua <folder>` (.bmp, then turned into .png with PowerShell's System.Drawing). Texts, places,
   sizes, colours come from the game's scripts; the shapes of its textures (the dialog's body, keys, arrows) and the names of
   the keys are guessed.
 
 ## Decided by the user on 2026-12-15 (built)
+- The window as shown in the pictures is approved ("Ja, passt").
+- Ending a running order ("Beenden", Space) is asked once in the game's own yes/no dialog: "Auftrag wirklich beenden?" /
+  "Really end the order?" (Space lies next to the keys for pause and putting a rig in). No leaves it at work.
+- The harvester of a running order has no button; a line says why: "Eine Erntemaschine kann noch nicht angehalten werden."
+- Kept: the order is gone when its last rig is taken out; a chopper without anybody to haul cannot start.
 - The key stays Left Alt + L. A running order can be ended with a button. Its silo is fixed while it runs.
 - Rigs are put into a running order (Desk: button "Put it in" while it runs; the crews are told with `crews.add(order, id)`;
   refused: the rig stays out and the window says why). Not a harvester (one harvester in the first version). Taken out of a
@@ -34,10 +39,11 @@
 - A click in the check holds the button down for a frame: the arrows of the game's options go on only then.
 
 ## Open
-- Nothing known red. Whole suite 2026-12-15: 743 luaunit tests and 34 Pester tests green (21 min; it ran before the last
-  two commits, which touched only the windows' test and the pictures). `tools/build-lotse.ps1` builds again: the mod as
-  built passes the 69 `test_game_*` tests, dist/FS25_Lotse.zip (not installed).
-- A harvester sitting in it while an order runs gets no button at all (proposal: maybe a note why).
+- Nothing known red. Whole suite 2026-12-15 (before the two additions above): 743 luaunit and 34 Pester tests green.
+  After them: test_order, test_features, all 70 `test_game_*` green; `tools/build-lotse.ps1` builds, the mod as built passes
+  the 70 `test_game_*` tests, dist/FS25_Lotse.zip (not installed). The whole suite was not run again.
+- The game's YesNoDialog is not in the zip of its scripts (only its inputEvent): how Courseplay calls it is assumed
+  (Gui.NOT_IN_THE_ZIP); there is no picture of the question.
 
 ## The key
 Left Alt + L (action LOTSE_OPEN). Not used by the base game, AutoDrive, Courseplay or any of the mods installed, nor in the
@@ -63,5 +69,5 @@ game/check/gui.lua, the header of game/check/farm.lua. Further: FieldState:updat
 station.
 
 ## For the user to decide
-- A chopper without anybody to haul away cannot start; nor an order for a field with nothing ripe.
-- The last rig taken out: the order is gone. Renaming while an order runs only in the list.
+- Renaming while an order runs only in the list. A harvester sitting in it while an order runs that it is not in: no
+  button and no line (it cannot be added while it runs).
