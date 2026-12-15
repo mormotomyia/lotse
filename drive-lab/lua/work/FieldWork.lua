@@ -663,8 +663,8 @@ function FieldWork:fetch(u)
         local best, near = nil, D.reachesRoad ^ 2
         local back = trips.ways[k].back
         for _, nodes in ipairs({ back and back.nodes or {}, g.nodes }) do
-            for i, n in ipairs(nodes) do
-                n = type(n) == "table" and n or g.byId[n]
+            for i, node in ipairs(nodes) do
+                local n = type(node) == "table" and node or g.byId[node]
                 local d = n and (n.x - v.x) ^ 2 + (n.z - v.z) ^ 2 or huge
                 if d < near and n.out[1] and g.byId[n.out[1] ] then best, near = n, d end
                 if i % 200 == 0 then Thinking.spend(1) end
