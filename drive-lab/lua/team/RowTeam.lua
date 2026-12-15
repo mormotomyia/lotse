@@ -58,6 +58,7 @@ local RowTeam = {}
 RowTeam.__index = RowTeam
 RowTeam.DEFAULTS = {
     roundGap = 8,               -- m more a full one keeps behind the others on the headland's first round
+    roundChopper = 1,           -- m: at the end of the work a way off the field keeps so far from the standing chopper
     behindFull = 3.3,           -- m/s, the next one behind a full one that leaves by the gate after the headland's first round
     turnSpeed = 15 / 3.6,       -- m/s, the unloader on its way round ...
     followSpeed = 25 / 3.6,     -- m/s, the second one, closing up; a full one on its way off, an empty one back
@@ -636,6 +637,12 @@ function RowTeam:adds(k, make, vehicle, fill, how)
     self.away[k] = "crew"
 end
 
+--- unloader k waits off the field at the start, where it stands: it is fetched onto the road (work.FieldWork:fetch), the crew
+--- does not count on it until it comes by road (team.Trips:comesFrom)
+function RowTeam:standsOff(k)
+    self.state[k], self.rows.units[k].stands = "away", nil
+end
+
 --- its vehicle and driver (on the way RowTeam:adds gave it)
 function RowTeam:joinsWith(k, vehicle, driver)
     self.rigs[k], self.rigDrivers[k] = vehicle, driver
@@ -655,6 +662,19 @@ function RowTeam:comesAgain(k)
     local last = #course.sections
     self.rows.units[k].stands = { pose = { x = v.x, z = v.z, yaw = v.yaw }, road = false, section = math.min(d:sectionIndex(), last),
                                   s = d:isFinished() and course.sections[last].length or d.s or 0 }
+    if self.over then
+        -- (the work is done: the chopper stands where its way ends, its way off the field goes round it)
+        local around, m = {}, RowTeam.DEFAULTS.roundChopper
+        for _, b in ipairs(self.chopper:outline()) do
+            local sn, cs, h = math.sin(b.yaw), math.cos(b.yaw), b.width / 2 + m
+            local p = {}
+            for i, q in ipairs({ { b.front + m, h }, { b.front + m, -h }, { -b.rear - m, -h }, { -b.rear - m, h } }) do
+                p[i] = { x = b.x + sn * q[1] + cs * q[2], z = b.z + cs * q[1] - sn * q[2] }
+            end
+            around[#around + 1] = p
+        end
+        self.rows.units[k].stands.around = around
+    end
     self.state[k] = "rejoins"
 end
 

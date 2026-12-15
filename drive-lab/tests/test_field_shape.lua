@@ -106,10 +106,14 @@ function TestFieldShape:testNothingStands()
 end
 
 function TestFieldShape:testTheHeadlandStillStands()
+    -- nothing cut: the chopper cuts the headland itself
     local s = FieldShape.look(rect, crop(function() return false end))
+    lu.assertEquals(FieldShape.headland(rect, s, 0), 0)
+    -- a part of it cut
+    s = FieldShape.look(rect, crop(block(-50, 50, -90, 90)))
     local cut, why, code = FieldShape.headland(rect, s, 0)
     lu.assertNil(cut)
-    lu.assertEquals({ why, code }, { "the headland has to be cut first: 22 m round the field, 0 m are", "headlandStands" })
+    lu.assertEquals({ why, code }, { "the headland has to be cut first: 22 m round the field, 10 m are", "headlandStands" })
     s = FieldShape.look(rect, crop(block(-37.5, 37.5, -77.5, 70)))
     lu.assertTrue(FieldShape.headland(rect, s, 0) >= 22)
     -- beside a way it may drive on a narrower one is enough
@@ -151,9 +155,38 @@ function TestFieldShape:testAllOfItTogether()
     -- told that more rounds are cut
     map.roundsCut = 4
     lu.assertAlmostEquals(assert(FieldShape.of(map)).headland, 30, 1e-6)
+    -- nothing cut: all of it, the chopper cuts the headland itself (team.Headland), open ground round it
     map.roundsCut, map.stands = nil, crop(function() return false end)
+    f = assert(FieldShape.of(map))
+    lu.assertEquals({ f.roundsCut, f.headland, f.strip, f.openAround }, { 0, 0, 4, 20 })
+    lu.assertAlmostEquals(math.min(f.across, f.length), 120, 0.5)
+    lu.assertAlmostEquals(math.max(f.across, f.length), 200, 0.5)
+    -- and when the player says so
+    map.roundsCut, map.stands = 0, crop(block(-37.5, 37.5, -77.5, 77.5))
+    f = assert(FieldShape.of(map))
+    lu.assertEquals(f.roundsCut, 0)
+    -- a part of the headland cut
+    map.roundsCut, map.stands = nil, crop(block(-50, 50, -90, 90))
     local _, why, code = FieldShape.of(map)
-    lu.assertEquals({ why, code }, { "the headland has to be cut first: 18 m round the field, 0 m are", "headlandStands" })
+    lu.assertEquals({ why, code }, { "the headland has to be cut first: 18 m round the field, 10 m are", "headlandStands" })
+end
+
+--- 20 m beyond the strip all round nothing in the way: open ground (features/headland.feature); a tree there: none
+function TestFieldShape:testOpenGroundRoundIt()
+    lu.assertEquals(FieldShape.open(rect, function() return true end, 4), 20)
+    local asked = 0
+    local function tree(x, z, yaw, long, deep)
+        asked = asked + 1
+        local u, v = FieldShape.seenFrom({ x = rect.x, z = rect.z, yaw = rect.yaw }, x, z)
+        local outside = math.max(math.abs(u) - 60, math.abs(v) - 100)
+        lu.assertTrue(outside > 4 and outside < 24)
+        local tu, tv = 60 + 4 + 12, 30
+        local tx, tz = FieldShape.onMap({ x = rect.x, z = rect.z, yaw = rect.yaw }, tu, tv)
+        local du, dv = FieldShape.seenFrom({ x = x, z = z, yaw = yaw }, tx, tz)
+        return math.abs(dv) > long / 2 or math.abs(du) > deep / 2
+    end
+    lu.assertNil(FieldShape.open(rect, tree, 4))
+    lu.assertTrue(asked < 120, asked)
 end
 
 function TestFieldShape:testALittleEachFrame()

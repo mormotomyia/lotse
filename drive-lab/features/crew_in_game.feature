@@ -157,3 +157,13 @@ Feature: A chopper and its unloaders on a real field, from where they stand to t
     Then it drives off the field to the silo, with nothing to unload there, and rests by it beside the way in
     And one that has just unloaded at the silo rests there too, even though the empty one comes after it
     And the order is done, and nobody is left on the field but the chopper at its edge
+
+  # (the headland: features/headland.feature, agreed for the first version in orders.feature, 2026-12-14; merged 2026-12-15)
+  Scenario: A field with nothing cut  [TestFieldWork.testNothingCutByRoad]
+    Given a field of 120 m by 130 m by a road, nothing of it cut, open ground round it
+    And the chopper and one unloader standing on the track beyond the gate, the other one off the field elsewhere
+    When the work is started
+    Then the headland is as wide as the rigs need to turn, and the chopper cuts it itself, from the gate round and further in
+    And it cuts round the corners through the maize with its header down: nothing is driven down, nothing is lost
+    And the one that stands elsewhere drives onto the road and comes by road from there, as one that comes back from the silo
+    And at the end the full one leaves the field round the chopper where it stands, and the work is done

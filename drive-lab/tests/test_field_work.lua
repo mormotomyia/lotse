@@ -417,6 +417,19 @@ function TestFieldWork:testThreeUnloadersWithoutASilo()
     assertClean(w)
 end
 
+--- nothing cut (features/headland.feature): the chopper cuts the headland itself; it and the one at its pipe stand on the track
+--- beyond the gate (where the mod puts the gate: team.Trips.connect), the other one off the field elsewhere
+function TestFieldWork:testNothingCutByRoad()
+    local w = byTheRoad({ across = 120, length = 130, roundsCut = 0, openAround = 20, fills = { 0, 0 }, place = { x = 1056.25, z = -1464.5, yaw = 0 },
+                          starts = { { x = -56.25, z = 150, yaw = math.pi }, { x = -60.25, z = 172, yaw = math.pi }, { x = 28, z = -16, yaw = 0 } } })
+    local said = {}
+    w:run(3000, function() said[tostring(w.work:does("B"))] = true; return w.work.phase == "done" end)
+    lu.assertEquals(w.work.field.rounds, 3)
+    lu.assertEquals(w.work.field.gate.z, 134)
+    assertDone(w)
+    lu.assertTrue(said.road and said.pipe or false, w:explain())
+end
+
 function TestFieldWork:testFourUnloadersByRoad()
     local w = byTheRoad({ unloaders = 4, fills = { 0.7, 0.7, 0, 0 }, starts = { { x = 10, z = -14, yaw = 0 }, { x = 19, z = -18, yaw = 0 },
                           { x = 28, z = -16, yaw = 0 }, { x = -66, z = 40, yaw = 0 }, { x = -66, z = 75, yaw = 0 } } })

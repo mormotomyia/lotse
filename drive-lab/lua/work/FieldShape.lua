@@ -14,14 +14,16 @@ FieldShape.look(rect, stands) -> { u0, u1, v0, v1 (the crop that stands: m from 
   begins; a strip left standing by itself, narrower than `thick`, does not count. Hands on by team.Thinking
 FieldShape.strip(rect, isFree) -> m beyond the field's edge that may be driven on, all round (0 .. most)
   isFree(x, z, yaw, long, deep): does nothing stand there (on the map; a box `long` m along yaw, `deep` m across). In a job it hands on
-FieldShape.headland(rect, standing, strip) -> m that are cut all round, or nil, why, code ("headlandStands", "nothingStands")
-  (where the cutting of the headland comes in: features/orders.feature. Until then it has to be cut already)
+FieldShape.headland(rect, standing, strip) -> m that are cut all round (0: nothing is cut, the chopper cuts the headland itself:
+  team.Headland), or nil, why, code ("headlandStands": a part of it is cut, "nothingStands")
+FieldShape.open(rect, isFree, strip) -> m of open ground beyond the strip all round (`open`), or nil: something is in the way
+  somewhere (features/headland.feature: a full one leaves over the edge there)
 FieldShape.of(map) -> field, or nil, why, code: all of the above, one after the other; in a job it hands on. map = {
   points, stands, isFree, litres, width, from: as above and below; roundsCut: so many rounds of the header's width are cut
-  (nil: it is looked up) }
+  (nil: it is looked up; 0: nothing) }. Nothing cut: the field has roundsCut = 0, and openAround (FieldShape.open)
 FieldShape.field(rect, standing, q) -> field as world.CropField has it, with at = { x, z, yaw }: where on the map its frame lies
   q = { width (the header's), headland (m, cut all round), strip (m beyond the field's edge that may be driven on), litres (per m^2),
-  from = { x, z }: where the chopper is: it begins at the nearest corner }
+  from = { x, z }: where the chopper is: it begins at the nearest corner; roundsCut, openAround: as they are given on }
 ]]
 local Thinking = require("team.Thinking")
 
@@ -37,6 +39,9 @@ FieldShape.DEFAULTS = {
     lookCosts = 4,              -- units of team.Thinking
     strip = 4, band = 1, piece = 6, -- m beyond the edge it looks at most; in bands so deep, in pieces so long
     boxCosts = 8,
+    nothingCut = 1,             -- m: less cut all round than that is nothing (twice how finely the crop is looked for)
+    open = 20,                  -- m of open ground beyond the strip round a field with nothing cut (as the lab has it,
+                                -- tests/test_headland.lua)
     turns = 22,                 -- m round the crop, headland and strip, they need to turn (measured in the lab with a 7.5 m
                                 -- header, Fendt 1050 and Cargos 750: 22 is enough, 18 is not)
 }
@@ -203,10 +208,28 @@ function FieldShape.headland(rect, standing, strip)
     local need = FieldShape.DEFAULTS.turns - (strip or 0)
     if not standing then return nil, "nothing stands on the field any more", "nothingStands" end
     local cut = min(standing.u0 + rect.across / 2, rect.across / 2 - standing.u1, standing.v0 + rect.length / 2, rect.length / 2 - standing.v1)
+    if cut < FieldShape.DEFAULTS.nothingCut then return 0 end
     if cut < need then
         return nil, string.format("the headland has to be cut first: %.0f m round the field, %.0f m are", need, max(0, cut)), "headlandStands"
     end
     return cut
+end
+
+function FieldShape.open(rect, isFree, strip)
+    local D = FieldShape.DEFAULTS
+    for _, side in ipairs({ { rect.across / 2, 0, rect.length, 1, 0 }, { -rect.across / 2, 0, rect.length, -1, 0 },
+                            { 0, rect.length / 2, rect.across, 0, 1 }, { 0, -rect.length / 2, rect.across, 0, -1 } }) do
+        local long, along = side[3], side[4] ~= 0
+        local n = math.ceil(long / D.piece)
+        for i = 1, n do
+            local on = -long / 2 + long * (i - 0.5) / n
+            local d = strip + D.open / 2
+            local x, z = onMap(rect, side[1] + side[4] * d + (along and 0 or on), side[2] + side[5] * d + (along and on or 0))
+            Thinking.spend(D.boxCosts)
+            if not isFree(x, z, rect.yaw + (along and 0 or math.pi / 2), long / n, D.open) then return nil end
+        end
+    end
+    return D.open
 end
 
 function FieldShape.field(rect, standing, q)
@@ -226,7 +249,8 @@ function FieldShape.field(rect, standing, q)
         if not best or d < nearest then
             nearest = d
             best = { pattern = "spiral", across = across, length = length, width = q.width, headland = q.headland, strip = q.strip or 0,
-                     litresPerSquareMetre = q.litres, at = { x = x, z = z, yaw = math.atan2(s, c) } }
+                     litresPerSquareMetre = q.litres, at = { x = x, z = z, yaw = math.atan2(s, c) }, roundsCut = q.roundsCut,
+                     openAround = q.openAround }
         end
     end
     return best
@@ -236,7 +260,10 @@ function FieldShape.of(map)
     local rect, why, code = FieldShape.rectangle(map.points)
     if not rect then return nil, why, code end
     local standing = FieldShape.look(rect, map.stands)
-    if standing and map.roundsCut then
+    if standing and map.roundsCut == 0 then
+        -- (as it was said: nothing is cut)
+        standing = { u0 = -rect.across / 2, u1 = rect.across / 2, v0 = -rect.length / 2, v1 = rect.length / 2 }
+    elseif standing and map.roundsCut then
         -- (as it was said: what stands there yet is not looked at)
         local cut = map.roundsCut * map.width
         standing = { u0 = max(standing.u0, cut - rect.across / 2), u1 = min(standing.u1, rect.across / 2 - cut),
@@ -246,7 +273,10 @@ function FieldShape.of(map)
     local headland
     headland, why, code = FieldShape.headland(rect, standing, strip)
     if not headland then return nil, why, code end
-    return FieldShape.field(rect, standing, { width = map.width, headland = headland, strip = strip, litres = map.litres, from = map.from })
+    local roundsCut, open
+    if headland == 0 then roundsCut, open = 0, FieldShape.open(rect, map.isFree, strip) end
+    return FieldShape.field(rect, standing, { width = map.width, headland = headland, strip = strip, litres = map.litres, from = map.from,
+                                              roundsCut = roundsCut, openAround = open })
 end
 
 --- a place on the map as seen from at = { x, z, yaw }, and back

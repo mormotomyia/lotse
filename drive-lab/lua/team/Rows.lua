@@ -1182,8 +1182,11 @@ end
 --- unloader k drives home from where it stands on the field (u.stands) -> has it a way
 function Rows:goesHomeFrom(k)
     local D, u = self.D, self.units[k]
+    -- (u.stands.around: more to keep clear of, team.RowTeam:comesAgain)
+    local around = othersOf(self.field, 0)
+    for _, p in ipairs(u.stands.around or {}) do around[#around + 1] = p end
     local points, _, _, trace = Round.off(u.rig, { edge = Rows.edge(self.field), gate = self.field.gate, from = u.stands.pose,
-            place = k, standing = self.now and self.now() or nil, around = othersOf(self.field, 0),
+            place = k, standing = self.now and self.now() or nil, around = around,
             with = self.field.whole and D.with, against = self.field.whole and D.against, oneWay = self.atRow and self:oneWay(self.atRow()), within = self.atRow and self:within(self.atRow()) })
     if not points then return false end
     local sec = self:goesOnHere(u)

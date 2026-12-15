@@ -51,6 +51,7 @@ local Course = require("drive.Course")
 local Driver = require("drive.Driver")
 local FieldAccess = require("network.FieldAccess")
 local FieldShape = require("work.FieldShape")
+local Headland = require("team.Headland")
 local Pattern = require("team.Pattern")
 local Rows = require("team.Rows")
 local RowTeam = require("team.RowTeam")
@@ -134,8 +135,8 @@ function FieldWork:prepare()
     for k, u in ipairs(self.unloaders) do
         makeRigs[k], fills[k] = u.make, u.reads.fill or 0
         how[k] = self:howOf()
-        -- (beyond the first two: where it stands it waits until it is needed)
-        if k > 2 then stand[k] = { x = u.vehicle.x, z = u.vehicle.z, yaw = u.vehicle.yaw } end
+        -- (beyond those that set off with the chopper: where it stands it waits until it is needed)
+        if k > 1 then stand[k] = { x = u.vehicle.x, z = u.vehicle.z, yaw = u.vehicle.yaw } end
     end
     local road
     if q.network and q.silo then
@@ -146,9 +147,17 @@ function FieldWork:prepare()
         end
         road, why = Trips.connect(q.network, field, field.at, q.silo, widest, q.bunker)
         if not road then return nil, "the field and the road: " .. tostring(why) end
-        field.gate = road.gate
-        -- (the rest of the map is not needed, and working its junctions out takes long)
-        road.g = assert(FieldAccess.near(road.g, { { road.out, road.silo }, { road.silo, road.back } }, D.beside))
+        field.gate, field.exits = road.gate, road.exits
+        -- (the rest of the map is not needed, and working its junctions out takes long; from the places to leave over the edge too)
+        local ways = { { road.out, road.silo }, { road.silo, road.back } }
+        for _, e in ipairs(road.exits or {}) do ways[#ways + 1] = { e.out.first, road.silo } end
+        road.g = assert(FieldAccess.near(road.g, ways, D.beside))
+    end
+    if field.roundsCut == 0 then
+        -- (nothing is cut: the chopper cuts the headland itself, as wide as the rigs need to turn: team.Headland)
+        field, why = Headland.field(field, self.chopper.make, makeRigs)
+        if not field then return nil, "the headland: " .. tostring(why) end
+        self.field = field
     end
     self.traffic = Traffic.new()
     if road then self.traffic:setNetwork(road.g, AD.junctionAreas(road.g, { mode = "area" })) end
@@ -317,7 +326,9 @@ end
 --- they drive to where they begin, one after the other
 function FieldWork:approach(dt)
     if not self.order then
-        self.order, self.turn = { self.chopper, self.unloaders[1], self.unloaders[2] }, 1
+        -- (those that set off with the chopper: by a road with nothing cut only the one at its pipe, team.RowTeam)
+        local team = self.team
+        self.order, self.turn = { self.chopper, self.unloaders[team.lead], team.second and self.unloaders[team.second] or nil }, 1
     end
     local rig = self.order[self.turn]
     for _, r in ipairs(self.rigs) do if r ~= rig then r.command = { curvature = 0, speed = 0 } end end
@@ -353,9 +364,16 @@ function FieldWork:begin()
         return traffic:prepareWay(self.unloaders[k].index, course, nil, yield, every, section)
     end)
     traffic:setTeam(ids)
-    -- (more than two by road: off the field at once, by the silo into the queue on the way back, where nobody is in the way of
-    -- anybody: team.Trips. Without a road they wait where they stand)
-    if self.road then for k = 3, #self.unloaders do team:comesAgain(k) end end
+    -- (more than set off with the chopper, by road: off the field at once, by the silo into the queue on the way back, where
+    -- nobody is in the way of anybody: team.Trips; one that stands off the field onto the road from there, FieldWork:fetch.
+    -- Without a road they wait where they stand)
+    if self.road then
+        for k, u in ipairs(self.unloaders) do
+            if k ~= team.lead and k ~= team.second then
+                if Rows.isInside(Rows.edge(self.field), u.vehicle) then team:comesAgain(k) else team:standsOff(k); self:fetch(u) end
+            end
+        end
+    end
     self.phase, self.fills = "work", {}
 end
 
@@ -364,7 +382,8 @@ function FieldWork:header(dt)
     local D, team, rig = self.D, self.team, self.chopper
     local v, reads, r = rig.vehicle, rig.reads, team.rows.rows[team.row]
     local along = Pattern.along(r.pass, v.x, v.z)
-    local into = not team.over and rig.driver:sectionIndex() == r.chopperSection and cos(v.yaw - r.pass.yaw) > 0.97
+    -- (a corner of the headland through the maize: it cuts round the bend, team.Rows row.curve)
+    local into = not team.over and rig.driver:sectionIndex() == r.chopperSection and (r.curve ~= nil or cos(v.yaw - r.pass.yaw) > 0.97)
     local down = into and along > r.standAt - D.lowersAt and along <= r.workTo
     rig.wants.work, rig.wants.header = not team.over, down and "down" or "up"
     if not down or team.over then self.off = 0 return nil end

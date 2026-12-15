@@ -5,7 +5,8 @@ unloads in q.unload s where the marker is.
 
 local w = Work.new(q)     q = { across, length (m of crop), headland (22.5), strip (4), litres (per m^2, 10), unloaders (2),
                           starts = { poses: chopper, unloaders }, fills, network, silo, place = at, expected (litres reckoned with),
-                          map (what FieldShape.of takes: then the field is worked out), bunker (FieldWork's: the silo is a
+                          map (what FieldShape.of takes: then the field is worked out), roundsCut (0: nothing is cut,
+                          across x length all stands), openAround (m of open ground round it: world.CropField), bunker (FieldWork's: the silo is a
                           bunker silo; a wagon that wants to tip tips at its rear at its file's rate, also while it drives) }
                           aside: so many of the unloaders (the last ones) are not in the work at first (work:add)
                           later: no work.FieldWork is made: whoever makes one sets w.work, and w.tick(dt) instead of its update
@@ -49,7 +50,10 @@ function Work.new(q)
                                 tipped = {} }, Work)
     local n = q.unloaders or 2
     self.field = { pattern = "spiral", across = q.across or 60, length = q.length or 90, width = 7.5, headland = q.headland or 22.5, strip = q.strip or 4,
-                   litresPerSquareMetre = q.expected or q.litres or 10, at = q.place or { x = 0, z = 0, yaw = 0 } }
+                   litresPerSquareMetre = q.expected or q.litres or 10, at = q.place or { x = 0, z = 0, yaw = 0 },
+                   roundsCut = q.roundsCut, openAround = q.openAround }
+    -- (nothing cut: all of it stands, the chopper cuts the headland itself: team.Headland)
+    if q.roundsCut == 0 then self.field.headland = 0 end
     self.crop = CropField.new(self.field)
     local function rig(id, make, start)
         local v = make(start)
