@@ -32,3 +32,10 @@ gap breaches between other rigs at three junctions of the network (lesson 4, see
   test_game_code.lua; the three new game scripts have never run; pause, go on, replace and stop untested; run the full suite first
   (ADNetwork, FieldAccess and Junctions changed). Its table of calls and the one of `order-window` (Lotse.crews, Desk.lua)
   have to be made one. Ask the user: are silos with an unloading trigger enough at first, without bunker silos?
+
+## Noted by the user (2026-12-15), for later
+In the bunker-silo viewer the second unloader drives along behind the crew the whole time. The user finds that okay for
+now, but asks whether it is always needed: it could stand (e.g. at the field edge) while not needed and set off only in
+time for its change. It matters most with big wagons (large volume): then it drives along for a long time for nothing.
+To check later: when following pays off and when waiting and setting off in time is better, by wagon volume and field size.
+(Earlier decision 2026-12-12: both unloaders stay with the chopper and turn with it, so the change needs no stop.)
