@@ -98,8 +98,16 @@ Feature: A chopper and its unloaders on a real field, from where they stand to t
     And pause, go on, replace and stop are passed on to the crew
 
   Scenario: What an order does not start with, and why  [TestCrewsCalls.testWhatItDoesNotStart]
-    Then without a forage harvester, without an unloader, with more than two, with a rig that does not drive itself, or with a
-      bunker silo, it does not start, and says why
+    Then without a forage harvester (a combine is not driven yet), without an unloader, with a rig that does not drive itself, or
+      with a bunker silo, it does not start, and says why
+
+  # (the user, 2026-12-15: more than two is usual with long ways to the silo)
+  Scenario: As many unloaders as the player puts in  [TestFieldWork.testThreeUnloadersByRoad, TestFieldWork.testFourUnloadersByRoad, TestFieldWork.testThreeUnloadersWithoutASilo]
+    Given a chopper and three or four unloaders on the headland
+    Then the first two drive to their places
+    And by road the others leave the field at once, by the silo, and wait on the way back for the crew to need one, where they are in
+      nobody's way (team.Trips)
+    And without a road they wait where they stand, and the crew calls one when it needs it
 
   # Bunker silos are needed in the first version (the user, 2026-12-15); how they are driven is still open
   Scenario: Which silos it reaches  [TestSilos, TestCrewsCalls.testWhichSilosItReaches]

@@ -17,7 +17,7 @@ or a test with simulated vehicles) reads the vehicles, and does what it wants of
 
 FieldWork.new(q) -> work
   q = { map (work.FieldShape.of: the field on the map), or field: as world.CropField has it, with its place `at`
-        chopper = rig, unloaders = { rig, ... } (two at most)      rig = { id, name, vehicle (sim.Vehicles: where it is now, in the
+        chopper = rig, unloaders = { rig, ... } (beyond two: FieldWork:begin)      rig = { id, name, vehicle (sim.Vehicles: where it is now, in the
               field's frame once there is one), make(pose) (another one like it), state { pose, trailer }, speed (m/s, the chopper's) }
         seenFrom(at): from now on the rigs are read as seen from there (the field's frame)
         network (network.ADNetwork's graph, on the map) and silo (one of its nodes): nil: no way off the field }
@@ -81,7 +81,6 @@ function FieldWork.new(q)
     for _, u in ipairs(q.unloaders) do self.rigs[#self.rigs + 1] = u end
     for _, r in ipairs(self.rigs) do r.wants, r.command, r.reads = { header = "up" }, nil, r.reads or {} end
     if #q.unloaders == 0 then self:fail("a chopper needs an unloader")
-    elseif #q.unloaders > 2 then self:fail("one chopper works with two unloaders at most so far")
     else self.job = self.thinking:start(function() return self:prepare() end) end
     return self
 end
@@ -122,10 +121,12 @@ function FieldWork:prepare()
     end
     self.field = field
     q.seenFrom(field.at)
-    local makeRigs, fills, how = {}, {}, {}
+    local makeRigs, fills, how, stand = {}, {}, {}, {}
     for k, u in ipairs(self.unloaders) do
         makeRigs[k], fills[k] = u.make, u.reads.fill or 0
         how[k] = self:howOf()
+        -- (beyond the first two: where it stands it waits until it is needed)
+        if k > 2 then stand[k] = { x = u.vehicle.x, z = u.vehicle.z, yaw = u.vehicle.yaw } end
     end
     local road
     if q.network and q.silo then
@@ -147,7 +148,7 @@ function FieldWork:prepare()
     Thinking.spend(Thinking.share() or 0)
     local team
     team, why = RowTeam.prepare(field, self.chopper.make, makeRigs,
-            { fill = fills, chopper = { speed = self.chopper.speed or D.chopperSpeed, reverseSpeed = D.reverseSpeed }, rigs = how })
+            { fill = fills, chopper = { speed = self.chopper.speed or D.chopperSpeed, reverseSpeed = D.reverseSpeed }, rigs = how, stand = stand })
     if not team then return nil, string.format("no way round at the end of row %s: %s", tostring(why.row), tostring(why.reason)) end
     self.team, self.road, self.total = team, road, 0
     for _, p in ipairs(team.rows.passes) do self.total = self.total + p.length * p.width end
@@ -343,6 +344,9 @@ function FieldWork:begin()
         return traffic:prepareWay(self.unloaders[k].index, course, nil, yield, every, section)
     end)
     traffic:setTeam(ids)
+    -- (more than two by road: off the field at once, by the silo into the queue on the way back, where nobody is in the way of
+    -- anybody: team.Trips. Without a road they wait where they stand)
+    if self.road then for k = 3, #self.unloaders do team:comesAgain(k) end end
     self.phase, self.fills = "work", {}
 end
 
@@ -573,7 +577,6 @@ end
 function FieldWork:add(rig)
     if self.phase == "done" or self.phase == "failed" or self.phase == "stopped" then return false, "nothing is under way" end
     if self:rig(rig.id) then return true end
-    if #self.unloaders >= 2 then return false, "one chopper works with two unloaders at most so far" end
     if self.phase == "work" and not self.road then return false, "a crew at work takes one more only if there is a silo" end
     local k = #self.unloaders + 1
     rig.wants, rig.command, rig.reads = { header = "up" }, nil, rig.reads or {}

@@ -5,7 +5,7 @@ License: GNU General Public License v3.0 or later, see LICENSE.
 
 The table of calls the order window has for whoever drives (order.Desk, CREWS; features/crew_in_game.feature): Lotse.crews in
 the mod. An order of order.Order (with field, crop, fill, silo as order.Places has them) becomes a work.FieldWork: one chopper,
-one or two unloaders. Not team.Crews, which is several crews on one field.
+as many unloaders as are put in. Not team.Crews, which is several crews on one field.
 
 Crews.new(game) -> crews        game: what only the game part can do (game/FS25_Lotse/scripts; a test's simulated world)
    game.rig(id) -> rig as work.FieldWork takes it ({ id, name, vehicle, make, state, reads, speed }), or nil, why
@@ -40,8 +40,6 @@ local STATE = {
     road = "comesBack", coming = "comesBack", back = "comesBack",
 }
 
-local MOST = 2          -- unloaders one chopper works with so far
-
 function Crews.new(game)
     local crews, running, found = {}, {}, {}
 
@@ -65,7 +63,6 @@ function Crews.new(game)
         end
         if not chopperId then return false, "noHarvesterChop" end
         if #unloaderIds == 0 then return false, "noUnloader" end
-        if #unloaderIds > MOST then return false, "one chopper works with two unloaders at most so far" end
         local network, silo, why
         if order.silo then
             silo, why = Silos.place(nil, order.silo)

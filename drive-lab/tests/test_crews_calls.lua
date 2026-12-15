@@ -80,8 +80,6 @@ function TestCrewsCalls:testWhatItDoesNotStart()
     lu.assertEquals(why({ harvester = "combine", work = "thresh" }), "only forage harvesters are driven so far")
     lu.assertEquals(why({}, function(order) order:remove("H") end), "noHarvesterChop")
     lu.assertEquals(why({}, function(order) order:remove("A"); order:remove("B") end), "noUnloader")
-    lu.assertEquals(why({}, function(order) order:add({ id = "C", kind = "tipper", capacity = 20000 }) end),
-            "one chopper works with two unloaders at most so far")
     lu.assertEquals(why({}, function(order) order:remove("B"); order:add({ id = "X", kind = "tipper", capacity = 20000 }) end),
             "X: it is not a vehicle that drives itself")
     lu.assertEquals(why({ silo = { id = "b", name = "Fahrsilo", x = 0, z = 0, kind = "bunker" } }), "bunker silos are not driven yet")

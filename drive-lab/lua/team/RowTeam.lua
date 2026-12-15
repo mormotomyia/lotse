@@ -177,7 +177,7 @@ function RowTeam.prepare(field, makeChopper, makeRigs, opts)
     for _, k in ipairs(crew) do pool.state[k], pool.owner[k] = "crew", self end
     if not opts.crew then
         for k = 3, #pool.makeRigs do
-            self:waitsInYard(k)
+            if opts.stand and opts.stand[k] then self:waitsWhereItStands(k, opts.stand[k]) else self:waitsInYard(k) end
             pool.owner[k] = self
         end
     end
@@ -196,6 +196,14 @@ function RowTeam:waitsInYard(k)
     self.rows:inTheYard(k, k)
     -- (a field by a road: before the gate, as one that has come back)
     self.state[k] = self.field.gate.road and "road" or "yard"
+    self:newWay(k)
+end
+
+--- unloader k starts where it stands (pose), on the field: it waits there until the crew needs one, and comes to it from
+--- there (team.Alone), as one that came back empty (in the game the rigs stand where the player has left them)
+function RowTeam:waitsWhereItStands(k, pose)
+    self.rows:standsAt(k, pose)
+    self.state[k] = "spare"
     self:newWay(k)
 end
 
@@ -1295,6 +1303,15 @@ function RowTeam:update(fills, dt)
         local isBack = self.state[k] == "yard" and finished and fills[k] <= 0.001 and math.abs(rig.speed) < 0.01
         if trips then isBack = trips:isBack(k) end
         if self.state[k] == "away" or self.state[k] == "rejoins" then isBack = false end
+        if self.state[k] == "spare" then
+            -- (it comes from where it stands)
+            isBack = fills[k] <= 0.001 and math.abs(rig.speed) < 0.01
+            local u = self.rows.units[k]
+            if isBack and not u.stands then
+                u.stands = { pose = { x = rig.x, z = rig.z, yaw = rig.yaw }, road = false, section = #u.list,
+                             s = u.list[#u.list] and #u.list[#u.list].points > 1 and 2 or 0 }
+            end
+        end
         if isBack and not self.over and not self.second and not self.called and not self.turning and intoRow
                 and self.time >= (self.tryAgain or 0) and self:isNeeded(i, cut) then
             local L = self.looks[k]

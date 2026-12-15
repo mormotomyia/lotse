@@ -392,3 +392,36 @@ function TestFieldWork:testOneMoreBeforeTheySetOff()
     lu.assertFalse(ok)
     lu.assertEquals(why, "nothing is under way")
 end
+
+--- more unloaders than two (the user, 2026-12-15: usual with long ways to the silo): by road those beyond the first two leave the
+--- field at once and wait on the way back from the silo; without a road where they stand, until the crew needs one
+function TestFieldWork:testThreeUnloadersByRoad()
+    local w = byTheRoad({ unloaders = 3, fills = { 0.7, 0.7, 0 },
+                          starts = { { x = 10, z = -14, yaw = 0 }, { x = 19, z = -18, yaw = 0 }, { x = 28, z = -16, yaw = 0 }, { x = -66, z = 40, yaw = 0 } } })
+    local said = {}
+    w:run(3000, function() said[tostring(w.work:does("C"))] = true; return w.work.phase == "done" end)
+    lu.assertEquals(w.work.phase, "done", w:explain())
+    assertClean(w)
+    lu.assertTrue(w.crop:share() > 0.995)
+    lu.assertTrue(said.pipe or false, w:explain())
+end
+
+function TestFieldWork:testThreeUnloadersWithoutASilo()
+    local w = Work.new({ across = 45, length = 60, unloaders = 3,
+                         starts = { { x = 10, z = -14, yaw = 0 }, { x = 19, z = -18, yaw = 0 }, { x = 28, z = -16, yaw = 0 }, { x = -55, z = 30, yaw = 0 } } })
+    w:run(1500)
+    lu.assertEquals(w.work.phase, "done", w:explain())
+    assertClean(w)
+end
+
+function TestFieldWork:testFourUnloadersByRoad()
+    local w = byTheRoad({ unloaders = 4, fills = { 0.7, 0.7, 0, 0 }, starts = { { x = 10, z = -14, yaw = 0 }, { x = 19, z = -18, yaw = 0 },
+                          { x = 28, z = -16, yaw = 0 }, { x = -66, z = 40, yaw = 0 }, { x = -66, z = 75, yaw = 0 } } })
+    local said = {}
+    w:run(3000, function() said[tostring(w.work:does("C")) .. " C"] = true; said[tostring(w.work:does("D")) .. " D"] = true
+        return w.work.phase == "done" end)
+    lu.assertEquals(w.work.phase, "done", w:explain())
+    assertClean(w)
+    lu.assertTrue(w.crop:share() > 0.995)
+    lu.assertTrue(said["pipe C"] or said["pipe D"] or false, w:explain())
+end
