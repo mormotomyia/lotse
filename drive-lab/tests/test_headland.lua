@@ -156,7 +156,8 @@ function TestHeadland:testBehindThenBeside()
     local seen = { 0, 0 }
     for i, h in ipairs(H.samples) do
         local round = roundOf(r, h.row)
-        if round and round <= 2 and (h.cutTo or 0) > 30 and h.speed > 0.5 then
+        -- (from the second row on: into the first one it comes in by the gate, testInByTheGate)
+        if round and round <= 2 and h.row > 1 and (h.cutTo or 0) > 30 and h.speed > 0.5 then
             local fx, fz = math.sin(h.yaw), math.cos(h.yaw)
             for _, v in ipairs(unloaders(r)) do
                 local s = v.samples[i]
@@ -164,7 +165,8 @@ function TestHeadland:testBehindThenBeside()
                     local dx, dz = s.x - h.x, s.z - h.z
                     local along, left = dx * fx + dz * fz, dx * fz - dz * fx
                     if round == 1 then
-                        lu.assertTrue(along < -H.dims.bodyRear and math.abs(left) < H.dims.headerWidth / 2,
+                        -- (behind it; before a corner out on the grass beside its way, features/headland.feature)
+                        lu.assertTrue(along < -H.dims.bodyRear and math.abs(left) < H.dims.headerWidth / 2 + 3,
                                 string.format("%s not behind the chopper at t=%.1f (%.1f along, %.1f aside)", v.name, h.t, along, left))
                     else
                         -- (on the harvested side: the maize is on the chopper's right)
