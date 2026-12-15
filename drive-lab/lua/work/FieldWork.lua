@@ -35,7 +35,8 @@ work:replace(id)        a paused one: the next one takes its place, the crew goe
 work:stop()             nobody drives any more
 work:rig(id) -> the rig; work:does(id) -> what it is about: "prepares", "waits", "toItsPlace", "harvests", "turns", "pipe", "behind",
     "leaving", "toSilo", "unloads", "road", "coming", "waiting", "paused", "back" (to its way), "rejoins" (looks for its way off the
-    field: let go on after it was replaced, or added), "done"
+    field: let go on after it was replaced, or added), "away" (put in off the field: its way by road is worked out), "spare" (waits
+    where it stands until it is needed: more than two without a road), "done"
 work:add(rig)           -> true, or false, why. One more unloader (FieldWork:add)
 work.phase, work.why (a text), work.code (why there is no field: FieldShape's), work.left (0..1 of the rows), work.litres (per m^2, as harvested so far)
 ]]
@@ -70,6 +71,7 @@ FieldWork.DEFAULTS = {
     learns = 400,               -- m^2 harvested until it is known how much really stands
     beside = 150,               -- m beside the ways by road: so much of the network it knows
     nobody = 90,                -- s without anybody getting on: something is wrong
+    reachesRoad = 150,          -- m: one put in from off the field drives onto a road it knows no further off than that
 }
 
 local sin, cos, abs, min, max, huge, sqrt = math.sin, math.cos, math.abs, math.min, math.max, math.huge, math.sqrt
@@ -413,6 +415,7 @@ function FieldWork:work(dt)
     local back
     for _, r in ipairs(self.rigs) do if r.way then back = r end end
     traffic:update(dt)
+    for _, u in ipairs(self.unloaders) do if u.fetch then self:fetched(u) end end
     self:learn()
     for k, u in ipairs(self.unloaders) do
         local fill = u.reads.fill or 0
@@ -600,8 +603,49 @@ function FieldWork:add(rig)
     ids[#ids + 1] = self.chopper.index
     self.traffic:setTeam(ids)
     self.trips:adds(k)
-    team:comesAgain(k)
+    if Rows.isInside(Rows.edge(self.field), rig.vehicle) then team:comesAgain(k) else self:fetch(rig) end
     return true
+end
+
+--- one put in that stands off the field: its way onto the nearest road it knows (the ways between the field and the silo, and what
+--- lies beside them: FieldWork:prepare), then by road to the field as one that comes back from the silo (team.Trips:comesFrom).
+--- What stands beside the roads is not known: its way onto the road is one a driver would take (work.Approach)
+function FieldWork:fetch(u)
+    local k, trips, D, v, g = u.number, self.trips, self.D, u.vehicle, self.road.g
+    u.fetch = self.team.pool.thinking:start(function()
+        -- (the way back from the silo first: from there it is the others' way to the field)
+        local best, near = nil, D.reachesRoad ^ 2
+        local back = trips.ways[k].back
+        for _, nodes in ipairs({ back and back.nodes or {}, g.nodes }) do
+            for i, n in ipairs(nodes) do
+                n = type(n) == "table" and n or g.byId[n]
+                local d = n and (n.x - v.x) ^ 2 + (n.z - v.z) ^ 2 or huge
+                if d < near and n.out[1] and g.byId[n.out[1] ] then best, near = n, d end
+                if i % 200 == 0 then Thinking.spend(1) end
+            end
+            if best then break end
+        end
+        if not best then return nil, "it stands too far from the roads between the field and the silo: drive it nearer" end
+        local after = g.byId[best.out[1] ]
+        local goal = { x = best.x, z = best.z, yaw = math.atan2(after.x - best.x, after.z - best.z) }
+        local found, why = Approach.find(v, u.make, goal, {}, D.gap)
+        if not found then return nil, "it finds no way onto the road: " .. tostring(why) end
+        local leg
+        leg, why = trips:legFrom(k, best.id)
+        if not leg then return nil, "it finds no way by road to the field: " .. tostring(why) end
+        return found.sections, leg
+    end, 1)
+end
+
+--- what has been worked out for one that is fetched
+function FieldWork:fetched(u)
+    local job = u.fetch
+    if not job.done then return end
+    u.fetch = nil
+    local sections, leg = job.result[1], job.result[2]
+    if not sections then u.trouble = leg return end
+    if self.team.away then self.team.away[u.number] = nil end
+    self.trips:comesFrom(u.number, sections, leg)
 end
 
 --- a paused unloader's place is given away: the crew goes on without it

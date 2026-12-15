@@ -720,6 +720,9 @@ function Rows:takeBack(k, w)
     self:runTo(w.row, k)
 end
 
+--- is (p.x, p.z) within E (Rows.edge)
+function Rows.isInside(E, p) return p.x >= E.x0 and p.x <= E.x1 and p.z >= E.z0 and p.z <= E.z1 end
+
 --- unloader k (its model: rig) is one of them
 function Rows:addUnit(k, rig)
     local radius = Planner.limits({ tractor = rig.tractor, trailer = rig.trailer }).rigRadius

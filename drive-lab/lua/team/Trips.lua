@@ -222,6 +222,34 @@ function Trips:plan(ways, k, rig, radius)
     ways.out, ways.back = out, back
 end
 
+--- a way by road from node `from` (one put in off the field) to the field, for rigs like k: as the ways back, with places to rest
+--- -> leg, or nil, why
+function Trips:legFrom(k, from)
+    local rig, ways = self.pool.models[k], self.ways[k]
+    local radius = RouteCourse.minRadius(rig)
+    local m = { id = 0, at = from, radius = radius, steerRadius = max(rig.minTurningRadius + 1, self.fleet.p.steerShare * radius) }
+    local leg, why = self:leg(k, m, self.q.back, ways.speed)
+    if not leg then return nil, why end
+    leg.rests = self:restsOn(leg, rig)
+    leg.parts = cutUp(leg, leg.rests)
+    return leg
+end
+
+--- unloader k drives `sections` (onto the road) and then `leg` (Trips:legFrom) to the field, as one that comes back from the silo
+function Trips:comesFrom(k, sections, leg)
+    local list = self.pool.units[k].list
+    for _, sec in ipairs(sections) do
+        local points = {}
+        for i, p in ipairs(sec.points) do points[i] = { x = p.x, z = p.z } end
+        list[#list + 1] = { reverse = sec.reverse == true, points = points }
+    end
+    local t = { k = k, off = self.time, sets = self.time }
+    self.trip[k] = t
+    self.log[#self.log + 1] = t
+    self.pool.state[k] = "road"
+    self:goesOn(k, leg, t)
+end
+
 ---------------------------------------------------------------------------------------------------------------------
 -- who is where
 

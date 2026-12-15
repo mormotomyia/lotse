@@ -425,3 +425,36 @@ function TestFieldWork:testFourUnloadersByRoad()
     lu.assertTrue(w.crop:share() > 0.995)
     lu.assertTrue(said["pipe C"] or said["pipe D"] or false, w:explain())
 end
+
+--- put in while it stands off the field, beside the way back from the silo: it drives onto the road, by road to the
+--- field as the others come back from the silo, and is the next one in the queue
+function TestFieldWork:testOneMoreComesByRoad()
+    local w = byTheRoad({ fills = { 0.7, 0 }, aside = 1 })
+    w:run(900, function() return w.work.phase == "work" and w.work.trips.ways[1].out ~= nil and w.crop:share() > 0.02 end)
+    -- (beside the way back from the silo, 15 m off the road, facing along it)
+    local back = w.work.trips.ways[1].back
+    local g = w.work.road.g
+    local a, b = g.byId[back.nodes[math.floor(#back.nodes / 2)] ], g.byId[back.nodes[math.floor(#back.nodes / 2) + 1] ]
+    local yaw = math.atan2(b.x - a.x, b.z - a.z)
+    local u = w.unloaders[2]
+    u.vehicle = u.make({ x = a.x + 15 * math.cos(yaw), z = a.z - 15 * math.sin(yaw), yaw = yaw })
+    w.vehicles[3] = u
+    lu.assertTrue(w.work:add(u))
+    local said = {}
+    w:run(3000, function() said[tostring(w.work:does("B"))] = true; return w.work.phase == "done" end)
+    lu.assertEquals(w.work.phase, "done", w:explain())
+    assertClean(w)
+    lu.assertTrue(w.crop:share() > 0.995)
+    lu.assertTrue(said.road and said.pipe or false, w:explain())
+end
+
+--- far off the roads it knows: it says so
+function TestFieldWork:testOneMoreTooFarOff()
+    local w = byTheRoad({ fills = { 0.3, 0 }, aside = 1 })
+    w:run(900, function() return w.work.phase == "work" and w.crop:share() > 0.02 end)
+    local u = w.unloaders[2]
+    u.vehicle = u.make({ x = 3000, z = 3000, yaw = 0 })
+    lu.assertTrue(w.work:add(u))
+    w:run(30)
+    lu.assertEquals(u.trouble, "it stands too far from the roads between the field and the silo: drive it nearer")
+end

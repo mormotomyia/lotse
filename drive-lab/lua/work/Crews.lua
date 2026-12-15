@@ -33,7 +33,7 @@ local Crews = {}
 
 --- what work.FieldWork:does says, as order.Desk.STATES has it
 local STATE = {
-    prepares = "waits", waits = "waits", waiting = "waits", yard = "waits", rejoins = "waits",
+    prepares = "waits", waits = "waits", waiting = "waits", yard = "waits", rejoins = "waits", away = "waits", spare = "waits",
     toItsPlace = "toField",
     harvests = "works", turns = "works", pipe = "works", behind = "works",
     leaving = "toSilo", toSilo = "toSilo", unloads = "unloads",
