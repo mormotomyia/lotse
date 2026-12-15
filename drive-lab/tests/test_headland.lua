@@ -283,6 +283,13 @@ function TestHeadland:testThreeUnloadersOnBiggerFields()
     end
 end
 
+-- Scenario: One that comes back waits outside the gate while the crew comes by
+function TestHeadland:testOneThatComesWaitsOutsideTheGate()
+    local r = whole(230, 180, "near", { tractor = "axion960", trailer = "cargos750" })
+    assertClean(r)
+    assertNoUnloaderReverses(r)
+end
+
 -- Scenario: A field by a road
 function TestHeadland:testByARoad()
     local vehicles = { { name = "H", vehicle = "chopper", headerWidth = WIDTH, speed = F.CHOPPER } }

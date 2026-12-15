@@ -98,6 +98,7 @@ RowTeam.DEFAULTS = {
     looksAhead = 45,            -- m ahead on its way one looks for such a place
     gateRoom = 20,              -- m round the gate where only one drives at a time
     crewAtGate = 25,            -- m more round it: the crew is so near it on the first rounds of the headland, one that comes waits
+    crewComes = 25,             -- ... and m more while the chopper has still to come by it: sooner than one gets across its lanes
     meetApart = 4.6,            -- m between the middles of two that pass each other, at least
     again = 5,                  -- s until a way back is looked for again where there was none
     rowsAhead = 3,              -- that many rows on it may wait for the crew
@@ -1160,8 +1161,9 @@ function RowTeam:keepClear(speeds, along)
         if G and self.state[k] == "coming" and self.lead and k ~= self.lead and self.chopper.speed > 0.1 and self.rows.rows[self.row].pass.round
                 and self.rows.rows[self.row].pass.round <= 2 then
             -- (on the first rounds of the headland the crew drives by the gate: one that comes in waits before it until they are by)
-            local r2 = (D.gateRoom + D.crewAtGate) ^ 2
             local c, v = self.chopper, self.rigs[self.lead]
+            local comes = (G.x - c.x) * math.sin(c.yaw) + (G.z - c.z) * math.cos(c.yaw) > 0
+            local r2 = (D.gateRoom + D.crewAtGate + (comes and D.crewComes or 0)) ^ 2
             if (c.x - G.x) ^ 2 + (c.z - G.z) ^ 2 < r2 or (v.x - G.x) ^ 2 + (v.z - G.z) ^ 2 < r2 or (v.tx - G.x) ^ 2 + (v.tz - G.z) ^ 2 < r2 then
                 local room = self:metresTo(k, { x = G.x, z = G.z, r = D.gateRoom }, 25)
                 if room then wait(k, room) end

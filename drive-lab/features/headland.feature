@@ -86,6 +86,12 @@ Feature: The chopper cuts the headland itself (lesson 5: driving together)
     And if it is too far on by then to come out onto the grass before the corner, it keeps to its way and looks for another
     And the whole field is harvested just so
 
+  Scenario: One that comes back waits outside the gate while the crew comes by  [TestHeadland.testOneThatComesWaitsOutsideTheGate]
+    Given a field of 230 m by 180 m, the gate in a long side, and Axion 960s with Cargos 750s
+    When one comes back to the gate while the crew on the first rounds of the headland comes towards it
+    Then it waits outside the gate until they are by: it would not get across their lanes before them
+    And it never stands on their lanes in front of the one at the pipe, nobody breaks rule A
+
   Scenario: A field by a road  [TestHeadland.testByARoad]
     Given a field beside a road, its silo a marker of the network
     Then the chopper and its first unloader set off at the gate, and the second one comes by road from the silo
