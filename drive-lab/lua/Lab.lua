@@ -39,6 +39,7 @@ local Fleet = require("traffic.Fleet")
 local Beside = require("team.Beside")
 local RowTeam = require("team.RowTeam")
 local Trips = require("team.Trips")
+local FieldAccess = require("network.FieldAccess")
 local RouteCourse = require("drive.RouteCourse")
 local Crews = require("team.Crews")
 local Pattern = require("team.Pattern")
@@ -680,7 +681,13 @@ function Lab.byRoad(g, challenge)
             if r > radius then rig, radius = v, r end
         end
     end
-    local road, why = Trips.connect(g, field, field.at or { x = 0, z = 0, yaw = 0 }, Lab.routeNode(g, field.silo), rig)
+    -- (a road of the network through the field: no field to set up like that)
+    local E, at = Rows.edge(field), field.at or { x = 0, z = 0, yaw = 0 }
+    for _, n in ipairs(FieldAccess.inFrame(g, at).nodes) do
+        assert(not (n.x > E.x0 and n.x < E.x1 and n.z > E.z0 and n.z < E.z1),
+                string.format("field and road: the field lies over the road network (node %d)", n.id))
+    end
+    local road, why = Trips.connect(g, field, at, Lab.routeNode(g, field.silo), rig)
     assert(road, "field and road: " .. tostring(why))
     local silo = road.g.byId[road.silo]
     road.siloAt = { name = tostring(field.silo), x = silo.x, z = silo.z }

@@ -86,6 +86,12 @@ Feature: The chopper cuts the headland itself (lesson 5: driving together)
     Then with one unloader the chopper waits while that one unloads, and with three the third one comes when it is needed
 
   # (2026-12-15: real fields lie beside roads; by the network's road there was no way off in round 2)
+  # (2026-12-15: the run of 200 m by 300 m by road drove through the maize: a road of the network ran through the field)
+  Scenario: A field over a road is no field by a road  [TestHeadland.testAFieldOverARoad]
+    Given a field placed in the lab where a road of the network runs through it
+    Then the lab refuses it: the field lies over the road network
+    And placed where no road runs through it, it is harvested just so
+
   Scenario: Out over the edge to the road beside the field  [TestHeadland.testOutOverTheEdgeToTheRoad]
     Given a field of 120 m by 200 m with the road of the network along one side, its gate there, and two unloaders
     When a full one has no way off inside round the corner ahead

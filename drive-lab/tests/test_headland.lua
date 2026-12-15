@@ -345,6 +345,17 @@ function TestHeadland:testOpenGroundByARoad()
     end
 end
 
+-- Scenario: A field over a road is no field by a road
+function TestHeadland:testAFieldOverARoad()
+    -- (200 x 300 there: a road of the network runs through it; 60 m further on none does)
+    local ok, why = pcall(byRoad, 200, 300, 2)
+    lu.assertFalse(ok)
+    lu.assertStrContains(tostring(why), "the field lies over the road network")
+    local r = byRoad(200, 300, 2, -1572, 1116.25)
+    lu.assertEquals(table.concat(r.failures, "; "), "")
+    lu.assertTrue(r.field.harvested >= 0.995)
+end
+
 -- Scenario: Out over the edge to the road beside the field
 function TestHeadland:testOutOverTheEdgeToTheRoad()
     local vehicles = { { name = "H", vehicle = "chopper", headerWidth = WIDTH, speed = F.CHOPPER } }
