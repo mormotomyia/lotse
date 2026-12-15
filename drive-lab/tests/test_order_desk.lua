@@ -412,6 +412,19 @@ function TestDesk:testStopAndDone()
     lu.assertEquals(d:update(0.1), {})
 end
 
+-- Scenario: A harvester at work says why there is nothing to press for it
+function TestDesk:testAHarvesterAtWorkSaysWhy()
+    local d = made()
+    d:press("start")
+    local w = sit(d, "j")
+    lu.assertNil(w.buttons.first)
+    lu.assertEquals(notes(w), { "Eine Erntemaschine kann noch nicht angehalten werden." })
+    lu.assertEquals(say(w.notes[1], "en"), "A harvester cannot be paused yet.")
+    -- not before it runs
+    d:press("start")
+    lu.assertEquals(notes(sit(d, "j")), {})
+end
+
 function TestDesk:testTheCrewsRefuse()
     local d = made({ crews = crews({ start = { false, "notLinked" } }) })
     d:press("start")

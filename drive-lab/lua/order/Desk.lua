@@ -66,7 +66,7 @@ Desk.TEXTS = {
     "toField", "waits", "works", "toSilo", "unloads", "comesBack",
     -- why not
     "noHarvesterChop", "noHarvesterThresh", "noUnloader", "noSilo", "nothingRipe", "notYours", "rigTrouble", "rigNoUse",
-    "noRoleHere", "noUse", "notLinked", "sitsInNone",
+    "noRoleHere", "noUse", "notLinked", "sitsInNone", "noPauseHarvester",
     -- a silo: {1} its name, {2} how far it is (m)
     "siloAt",
     -- the buttons
@@ -436,6 +436,7 @@ function Desk:window()
     local isIn = order and rig and byId(order.rigs, rig.id)
     if isIn then
         out.rig.doing = order.state == "ready" and { "inOrder", self:doing(rig.id) } or self:doing(rig.id)
+        if order.state == "running" and order:roleOf(rig.id) == "harvest" then note({ "noPauseHarvester" }) end
     elseif rig and rig.kind then
         out.rig.doing = { "free" }
     end

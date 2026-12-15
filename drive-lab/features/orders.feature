@@ -61,6 +61,11 @@ Feature: An order: a field, what is to be done there, and the vehicles for it
     Given the player sits in an unloader of an order at work
     Then he can pause it, and then have it replaced at once or let it go on
 
+  # (the user, 2026-12-15: no button for it, but a line why)
+  Scenario: A harvester at work says why there is nothing to press for it  [TestDesk.testAHarvesterAtWorkSaysWhy]
+    Given the player sits in the harvester of an order at work
+    Then there is no button for it, and a short line says that a harvester cannot be paused yet
+
   # (decided by the user, 2026-12-15: rigs are added to a running order; taken out of it they are not, an unloader is
   # paused instead. A harvester is not added while it runs: the first version has one harvester)
   Scenario: Rigs are added to a running order  [TestDesk.testAddedToARunningOrder, TestGameWindows.testAddedToARunningOrder]
