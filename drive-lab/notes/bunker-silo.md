@@ -80,8 +80,8 @@ The game's scripts: `build/gamesource/dataS/scripts` (sdk/debugger/gameSource.zi
 
 ### Into and out of the silo
 - The way by road ends at the silo's marker, as for an unloading trigger. The marker lies before an open end of the silo
-  (outside it); there the next one waits while another one is in the silo. If the route to the marker goes into the silo,
-  the way by road ends before it instead.
+  (outside it); there the next one waits while another one is in the silo. A marker inside the silo, or not before
+  an open end, the mod refuses before anybody sets off (ending the way by road before it is not built).
 - From the marker the Lotse plans its own way (plan.Planner, forwards preferred, the silo's walls as obstacles) onto the
   lane it tips in, so far before the open end that the whole rig comes in straight; then straight along the lane.
 - One open end: straight back out along the same lane, until the front of the tractor is clear of the open end. Why:
@@ -113,7 +113,7 @@ The game's scripts: `build/gamesource/dataS/scripts` (sdk/debugger/gameSource.zi
 - The player's compactor is in the silo, its way unknown: it is a moving obstacle, its body only (traffic.Traffic: a
   vehicle whose way nobody knows). Rule A holds to it along the unloader's own way, front to rear, forwards and backwards.
 - One unloader in the silo at a time: from leaving the marker until it is back on the road. The next one waits at the
-  marker. Before it sets off into the silo its lane must be free of the compactor; else it takes the next place of the
+  marker. Before it sets off into the silo its lane must be free of the compactor, with 1 m to spare beside it (its way is unknown); else it takes the next place of the
   round whose lane is free, or waits.
 
 ### Not yet (for the game)
