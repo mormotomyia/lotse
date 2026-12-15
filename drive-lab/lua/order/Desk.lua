@@ -25,7 +25,8 @@ A text is { key, argument ... }: a key of Desk.TEXTS and strings, numbers or tex
 puts it together, get(key) gives the words in the player's language.
 
 window() = { rig = { name (nil: he sits in none), machine, doing = text }, order = text, with = the names of those in it,
-             silo = { names, chosen, fixed (it cannot be changed now) } or nil, notes = { text ... } (why something is not possible),
+             silo = { names (texts: name and how far), chosen, fixed (it cannot be changed now) } or nil,
+             notes = { text ... } (why something is not possible),
              buttons = { [button] = { text, on (can be pressed) } } }        one that is not there has no entry
    first   what one does with the rig one sits in: make an order with it, put it in (also while it runs, not a
            harvester), take it out (not while it runs), pause it, let it go on
@@ -66,6 +67,8 @@ Desk.TEXTS = {
     -- why not
     "noHarvesterChop", "noHarvesterThresh", "noUnloader", "noSilo", "nothingRipe", "notYours", "rigTrouble", "rigNoUse",
     "noRoleHere", "noUse", "notLinked", "sitsInNone",
+    -- a silo: {1} its name, {2} how far it is (m)
+    "siloAt",
     -- the buttons
     "makeOrder", "putIn", "takeOut", "pause", "goOn", "replaceNow", "start", "stop", "rename", "rigs",
     -- messages
@@ -413,6 +416,11 @@ end
 -- what is shown
 ---------------------------------------------------------------------------------------------------------------------
 
+--- how far a silo is from the middle of the field, as the crow flies, in tens of metres
+local function metres(field, silo)
+    return math.floor(math.sqrt((silo.x - field.x) ^ 2 + (silo.z - field.z) ^ 2) / 10 + 0.5) * 10
+end
+
 function Desk:window()
     local order, rig = self.order, self.rigs[self.world.sitsIn]
     local out = { rig = {}, notes = {}, buttons = {}, with = {} }
@@ -446,7 +454,7 @@ function Desk:window()
         if order.state == "running" and order.silo then silos, chosen = { order.silo }, 1 end
         if #silos > 0 then
             out.silo = { names = {}, chosen = chosen, fixed = order.state ~= "ready" or #silos == 1 }
-            for n, silo in ipairs(silos) do out.silo.names[n] = silo.name end
+            for n, silo in ipairs(silos) do out.silo.names[n] = { "siloAt", silo.name, metres(order.field, silo) } end
         end
         if order.state == "ready" then for _, text in ipairs(self:obstacles()) do note(text) end end
     else

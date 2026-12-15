@@ -246,9 +246,17 @@ function TestDesk:testNothingToHarvestNoSiloNotHisField()
 end
 
 -- Scenario: The silo
+--- the silos of the window, as the player reads them
+local function silos(w)
+    local out = { chosen = w.silo.chosen, fixed = w.silo.fixed, names = {} }
+    for n, text in ipairs(w.silo.names) do out.names[n] = say(text) end
+    return out
+end
+
 function TestDesk:testTheSilo()
     local d = made()
-    lu.assertEquals(d:window().silo, { names = { "Fahrsilo Hof", "Biogasanlage" }, chosen = 1, fixed = false })
+    -- how far each is from the middle of the field, as the crow flies, in tens of metres
+    lu.assertEquals(silos(d:window()), { names = { "Fahrsilo Hof - 400 m", "Biogasanlage - 900 m" }, chosen = 1, fixed = false })
     lu.assertEquals(d.order.silo.id, "Fahrsilo Hof")
     d:chooseSilo(2)
     lu.assertEquals(d:window().silo.chosen, 2)
@@ -256,13 +264,13 @@ function TestDesk:testTheSilo()
     d:look(d.world)
     lu.assertEquals(d.order.silo.id, "Biogasanlage", "it stays chosen")
     d:press("start")
-    lu.assertEquals(d:window().silo, { names = { "Biogasanlage" }, chosen = 1, fixed = true })
+    lu.assertEquals(silos(d:window()), { names = { "Biogasanlage - 900 m" }, chosen = 1, fixed = true })
     d:chooseSilo(1)
     lu.assertEquals(d.order.silo.id, "Biogasanlage", "not while it runs")
     -- one nobody gets to is not offered
     local c = crews()
     function c.reaches(f, s) return f.id == 12 and s.id ~= "Fahrsilo Hof" end
-    lu.assertEquals(made({ crews = c }):window().silo.names, { "Biogasanlage" })
+    lu.assertEquals(silos(made({ crews = c }):window()).names, { "Biogasanlage - 900 m" })
 end
 
 -- Scenario: All rigs in a list, each with a name
@@ -439,8 +447,8 @@ function TestDesk:testKeptWithTheSavegame()
     again:resume()
     local w = sit(again, "f1")
     lu.assertEquals(c.said, { "start", "pause f1" })
-    lu.assertEquals({ w.rig.name, say(w.order), say(w.rig.doing), w.silo.names[w.silo.chosen] },
-            { "Max", "Feld 12 · Mais häckseln", "Pause, wird in 30 s ersetzt", "Biogasanlage" })
+    lu.assertEquals({ w.rig.name, say(w.order), say(w.rig.doing), say(w.silo.names[w.silo.chosen]) },
+            { "Max", "Feld 12 · Mais häckseln", "Pause, wird in 30 s ersetzt", "Biogasanlage - 900 m" })
     lu.assertEquals(w.with, { "Häcksler 1", "Max" })
     again:resume()
     lu.assertEquals(#c.said, 2, "once")

@@ -51,7 +51,9 @@ function LotseOrderWindow:refresh()
     self.siloLabel:setVisible(silo ~= nil)
     self.siloOption:setVisible(silo ~= nil)
     if silo ~= nil then
-        self.siloOption:setTexts(silo.names)
+        local names = {}
+        for n, name in ipairs(silo.names) do names[n] = say(name) end
+        self.siloOption:setTexts(names)
         self.siloOption:setState(silo.chosen)
         self.siloOption:setDisabled(silo.fixed)
     end
