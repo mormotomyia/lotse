@@ -133,6 +133,12 @@ window("7-dazu-waehrend-es-laeuft", function(world, office)
     world.states = { j1 = "works", f1 = "works", f2 = "toSilo" }
     world.sitsIn = "a1"
 end)
+window("8-haecksler-laeuft", function(world, office)
+    with(office, world, "j1", "f1", "f2")
+    office.desk:press("start")
+    world.states = { j1 = "works", f1 = "works", f2 = "toSilo" }
+    world.sitsIn = "j1"
+end)
 
 do
     local world = example()
