@@ -345,6 +345,19 @@ function TestHeadland:testOpenGroundByARoad()
     end
 end
 
+-- Scenario: Three unloaders by a road with open ground round the field
+function TestHeadland:testThreeUnloadersByARoad()
+    local r = byRoad(120, 200, 3)
+    local breaches = {}
+    for _, b in ipairs(r.metrics.breaches) do
+        breaches[#breaches + 1] = string.format("%s at %.0f s: %.2f m < %.2f m behind %s", b.vehicle, b.t, b.gap, b.required, tostring(b.ahead))
+    end
+    lu.assertEquals(table.concat(breaches, "; "), "")
+    lu.assertEquals(table.concat(r.failures, "; "), "")
+    lu.assertTrue(r.finished)
+    lu.assertTrue(r.field.harvested >= 0.995, "harvested " .. r.field.harvested)
+end
+
 -- Scenario: A field over a road is no field by a road
 function TestHeadland:testAFieldOverARoad()
     -- (200 x 300 there: a road of the network runs through it; 60 m further on none does)

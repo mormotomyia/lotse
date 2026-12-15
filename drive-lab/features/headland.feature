@@ -123,6 +123,14 @@ Feature: The chopper cuts the headland itself (lesson 5: driving together)
     Then it waits outside the gate until they are by: it would not get across their lanes before them
     And it never stands on their lanes in front of the one at the pipe, nobody breaks rule A
 
+  # (2026-12-15: 120x200 by road with three: the third one, come in by the gate on its way to a place beside row 10, stood on
+  # the outer lane 3.5 m beside the lane of the one at the pipe, ahead of the crew: rule A twice, down to 4.38 m of 5 m)
+  Scenario: Three unloaders by a road with open ground round the field  [TestHeadland.testThreeUnloadersByARoad]
+    Given a field of 120 m by 200 m by the road of the network, open ground round it, and three unloaders
+    When one comes in by the gate on the second round to wait for the crew beside a row ahead of them
+    Then it waits where the crew passes it with rule A kept: nobody comes closer to the one ahead than rule A allows
+    And the whole field is harvested just so
+
   Scenario: A field by a road  [TestHeadland.testByARoad]
     Given a field beside a road, its silo a marker of the network
     Then the chopper and its first unloader set off at the gate, and the second one comes by road from the silo

@@ -1252,7 +1252,9 @@ function RowTeam:keepClear(speeds, along)
             end
         end
         local G = self.field.gate
-        if G and self.state[k] == "coming" and self.lead and k ~= self.lead and self.chopper.speed > 0.1 and self.rows.rows[self.row].pass.round
+        -- (the chopper drives, backing up in a corner too: it is not waiting for anybody)
+        local drives = self.chopper.speed > 0.1 or self.turning and self.chopper.speed < -0.1
+        if G and self.state[k] == "coming" and self.lead and k ~= self.lead and drives and self.rows.rows[self.row].pass.round
                 and self.rows.rows[self.row].pass.round <= 2 then
             -- (on the first rounds of the headland the crew drives by the gate: one that comes in waits before it until they are by)
             local c, v = self.chopper, self.rigs[self.lead]
