@@ -103,3 +103,8 @@ Feature: The link to the game: the lab's decisions drive a real vehicle
   Scenario: What it does not start, and why  [TestGameDrives.testWhatItDoesNotStart, TestGameMod.testTheGamesMenuDoesNotOfferItWithoutACourse]
     Given a course that begins somewhere else or is empty, no helper left, or a player who does not host the game
     Then no drive is started, and it says why
+
+  Scenario: AutoDrive's road network, read from the running AutoDrive  [TestGameNetwork]
+    Given AutoDrive holds the player's network in memory
+    Then the mod reads its waypoints and markers as the lab reads AutoDrive's file, and finds the silo by its marker
+    And without AutoDrive it says so

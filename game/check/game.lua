@@ -11,6 +11,8 @@ itself and what the zip leaves out is rebuilt here (Game.REBUILT says what, from
   game.loadMod(name, files) -> the globals of a mod, loaded as its modDesc.xml says
   game.knows(name)       does the game's source define or use a global of this name
   game.vehicleHas(name)  do the game's vehicle scripts define such a function or field
+  Game.OF_OTHER_MODS     the globals of other mods the mod looks for (each mod's are in a table of its name): nil here, as
+                         in a game without that mod
 
 Started from tools/gamecheck of fs25-root-crop-store.
 ]]
@@ -21,6 +23,7 @@ local Luau = require("luau")
 local Scene = require("scene")
 
 local Game = {}
+Game.OF_OTHER_MODS = { FS25_AutoDrive = "AutoDrive" }
 
 local HERE = (debug.getinfo(1, "S").source:match("^@(.*)[/\\]") or "."):gsub("\\", "/")
 local ROOT = HERE .. "/../.."
@@ -313,7 +316,7 @@ function Game.new(source)
         local asksFor = { coroutine = true, addModEventListener = true, g_currentModName = true }
         setmetatable(env, { __index = function(_, k)
             local v = G[k]
-            if v == nil and not asksFor[k] and not game.knows(k) then
+            if v == nil and not asksFor[k] and not game.knows(k) and not Game.OF_OTHER_MODS[k] then
                 error("nothing in the game is called '" .. tostring(k) .. "'", 2)
             end
             return v

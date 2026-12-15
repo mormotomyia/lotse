@@ -17,6 +17,9 @@
         <sourceFile filename="modules/list.lua" />
         <sourceFile filename="scripts/VehicleReader.lua" />
         <sourceFile filename="scripts/Controls.lua" />
+        <sourceFile filename="scripts/FieldReader.lua" />
+        <sourceFile filename="scripts/Network.lua" />
+        <sourceFile filename="scripts/Machines.lua" />
         <sourceFile filename="scripts/CourseTask.lua" />
         <sourceFile filename="scripts/CourseJob.lua" />
         <sourceFile filename="scripts/Main.lua" />
