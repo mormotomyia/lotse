@@ -992,12 +992,19 @@ function Rows:outward(q)
     local out = {}
     for key, v in pairs(q) do out[key] = v end
     out.edge = { x0 = E.x0 - o, x1 = E.x1 + o, z0 = E.z0 - o, z1 = E.z1 + o }
-    -- (the gate moved out onto the open ground: from there on its road is the same, so is the yard)
-    out.gate = { x = G.x + math.sin(G.yaw) * o, z = G.z + math.cos(G.yaw) * o, yaw = G.yaw, width = G.width,
-                 yard = Round.DEFAULTS.yard - o, opens = Round.DEFAULTS.road - o }
+    out.gate = self:outwardGate()
     out.oneWay = { o / 2, o / 2 - self.D.roadAside, o / 2 + self.D.roadAside }
     out.with, out.against, out.within, out.withOnly, out.out = nil, nil, nil, nil, self.D.outwardOn
     return out
+end
+
+--- where a way outward over the edge of the field joins the gate's road: the gate moved out onto the open ground round
+--- the field (from there on its road is the same, so is the yard); nil: the field is not open round it, or by a road
+function Rows:outwardGate()
+    local o, G = self.field.openAround, self.field.gate
+    if not o or not G or G.road then return nil end
+    return { x = G.x + math.sin(G.yaw) * o, z = G.z + math.cos(G.yaw) * o, yaw = G.yaw, width = G.width,
+             yard = Round.DEFAULTS.yard - o, opens = Round.DEFAULTS.road - o }
 end
 
 --- unloader k's way goes on off the field, to the yard. Where there is no way inside, it leaves the field outward over its
@@ -1138,8 +1145,23 @@ function Rows:runTo(i, k)
 end
 
 --- unloader k, alone on its way behind the crew on the headland's first round, on round the corners from row i, where it is `here`, into
---- row j, where the crew is now; arrived: it stands at the end of its way -> has it a way
+--- row j, where the crew is now; arrived: it stands at the end of its way -> has it a way (if not, its way is as it was: too
+--- far on to come out onto the grass before a corner, the rest of its way would begin behind it)
 function Rows:comesRound(k, i, j, here, arrived)
+    local u = self.units[k]
+    local list, ends, at, enters = {}, u.ends, {}, {}
+    for s, sec in ipairs(u.list) do list[s] = { sec = sec, points = #sec.points } end
+    for n = i, j do at[n], enters[n] = u.at[n], self.rows[n].enters[k] end
+    local function asItWas()
+        for s = #u.list, #list + 1, -1 do u.list[s] = nil end
+        for s, w in ipairs(list) do
+            u.list[s] = w.sec
+            for p = #w.sec.points, w.points + 1, -1 do w.sec.points[p] = nil end
+        end
+        u.ends = ends
+        for n = i, j do u.at[n], self.rows[n].enters[k] = at[n], enters[n] end
+        return false
+    end
     if arrived then
         -- (what it has driven is the same: a section of its own from there on)
         newSection(self.units[k].list)
@@ -1149,7 +1171,7 @@ function Rows:comesRound(k, i, j, here, arrived)
     end
     for n = i, j - 1 do
         local ok = self:roundThrough(n, k, false, false, 0, n == i and here + 2 or nil)
-        if not ok then return false end
+        if not ok then return asItWas() end
     end
     self:runTo(j, k)
     return true

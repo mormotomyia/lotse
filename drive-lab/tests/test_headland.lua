@@ -274,6 +274,15 @@ function TestHeadland:testOneUnloaderAndThree()
     lu.assertTrue(three.time <= two.time + 30, string.format("three %.0f s, two %.0f s", three.time, two.time))
 end
 
+-- Scenario: Three unloaders on bigger fields
+function TestHeadland:testThreeUnloadersOnBiggerFields()
+    for _, f in ipairs({ { 120, 200, "left" }, { 200, 300, "left" } }) do
+        local r = whole(f[1], f[2], f[3], { unloaders = 3 })
+        assertClean(r, table.concat(f, " ") .. " 3")
+        assertNoUnloaderReverses(r)
+    end
+end
+
 -- Scenario: A field by a road
 function TestHeadland:testByARoad()
     local vehicles = { { name = "H", vehicle = "chopper", headerWidth = WIDTH, speed = F.CHOPPER } }

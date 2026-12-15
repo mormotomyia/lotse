@@ -1168,9 +1168,19 @@ function RowTeam:keepClear(speeds, along)
             end
         end
         if G and away then
-            self.gate = self.gate or { x = G.x, z = G.z, r = D.gateRoom }
-            local there = inCircle(self.rigs[k], self.gate)
-            local room = not there and self:metresTo(k, self.gate, 25) or nil
+            -- (and where a way outward over the edge of the field joins the gate's road: it crosses the lane of one that
+            -- comes in there)
+            if not self.gates then
+                local O = self.rows:outwardGate()
+                self.gates = { { x = G.x, z = G.z, r = D.gateRoom }, O and { x = O.x, z = O.z, r = D.gateRoom } or nil }
+            end
+            local there, room = false, nil
+            for _, c in ipairs(self.gates) do
+                there = there or inCircle(self.rigs[k], c)
+                local m = self:metresTo(k, c, 25)
+                if m and (not room or m < room) then room = m end
+            end
+            if there then room = nil end
             if there or room then
                 self.gateOf = self.gateOf or k
                 if self.gateOf ~= k and room then wait(k, room) end

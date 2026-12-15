@@ -77,6 +77,15 @@ Feature: The chopper cuts the headland itself (lesson 5: driving together)
     Given a field of 120 m by 130 m
     Then with one unloader the chopper waits while that one unloads, and with three the third one comes when it is needed
 
+  # (any number of unloaders per chopper: 2026-12-15)
+  Scenario: Three unloaders on bigger fields  [TestHeadland.testThreeUnloadersOnBiggerFields]
+    Given fields of 120 m by 200 m and 200 m by 300 m, the gate in a long side, and three unloaders
+    When a full one leaves over the edge of the field while the third one comes in along the gate's road
+    Then only one of them is where the way over the edge joins that road at a time, as at the gate
+    And one that follows the crew round on the first round sets off round the corner as soon as they turn there
+    And if it is too far on by then to come out onto the grass before the corner, it keeps to its way and looks for another
+    And the whole field is harvested just so
+
   Scenario: A field by a road  [TestHeadland.testByARoad]
     Given a field beside a road, its silo a marker of the network
     Then the chopper and its first unloader set off at the gate, and the second one comes by road from the silo

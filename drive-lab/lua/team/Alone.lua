@@ -297,7 +297,7 @@ local function isStale(crew, i, cut)
     local c = crew.called
     local k = c.k
     -- (on the headland's first round there is one lane: it follows them round, Rows:comesRound)
-    if c.row < i then return not Alone.follows(crew, i) end
+    if c.row < i then return c.missed or not Alone.follows(crew, i) end
     -- (nobody is at the pipe: the chopper stands here, they do not come into the next row before it is there)
     if crew.turning then return false end
     if c.row > i then return not crew.lead end
@@ -338,12 +338,18 @@ function Alone.update(crew, i, cut, intoRow, dt)
             end
         end
     end
-    if c.row < i and not c.taken and not crew.turning and intoRow and Alone.follows(crew, i) and crew.rows.rows[c.row].enters[k] then
-        -- (the headland's first round: there is one lane, on after them)
+    if c.row < i and not c.taken and Alone.follows(crew, i) and crew.rows.rows[c.row].enters[k] then
+        -- (the headland's first round: there is one lane, on after them; as soon as they turn into the next row: by the time
+        -- they are out of their bend round the corner it may be past where it has to come out onto the grass for it)
         local here = crew:alongRow(k, c.row)
         local arrived = crew.rigDrivers[k]:isFinished()
-        if crew.rows:comesRound(k, c.row, i, not arrived and here or 0, arrived) then c.row, c.along = i, r.enters[k] end
-        crew:newWay(k)
+        if crew.rows:comesRound(k, c.row, i, not arrived and here or 0, arrived) then
+            c.row, c.along = i, r.enters[k]
+            crew:newWay(k)
+        else
+            -- (too far on to come out onto the grass before the corner: its way stays as it was, it looks for another one)
+            c.missed = true
+        end
     end
     c.stale = c.taken or isStale(crew, i, cut)
     local L = crew.looks[k]
