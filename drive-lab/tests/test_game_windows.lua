@@ -386,3 +386,41 @@ function TestGameWindows:testSavedAndLoaded()
     none.Office.update(16)
     lu.assertNil(none.Office.desk.order)
 end
+
+TestGameWindowNames = {}
+
+--- the names the game's dialogs have, of their own or through their classes: the fields and functions of
+--- DialogElement, ScreenElement, FrameElement, GuiElement
+local function namesOfTheGamesDialogs()
+    local out = {}
+    for _, class in ipairs({ "DialogElement", "ScreenElement", "FrameElement", "GuiElement" }) do
+        local text = Game.read(SOURCE .. "/dataS/scripts/gui/elements/" .. class .. ".lua")
+        for name in text:gmatch("self%.([%a_][%w_]*)") do out[name] = class end
+        for name in text:gmatch("function " .. class .. "[:.]([%a_][%w_]*)") do out[name] = class end
+    end
+    return out
+end
+
+--- what the game calls on a dialog of a mod, meant to be given by it
+local OVERRIDES = { new = true, onCreate = true, onOpen = true, onClose = true, update = true, onClickBack = true }
+
+--- no method, field or id of the mod's windows has a name the game's dialogs use (the window's "selected" was one: it
+--- broke the game's own one)
+function TestGameWindowNames:testNoNameOfTheGamesDialogs()
+    needs()
+    local game = namesOfTheGamesDialogs()
+    lu.assertEquals(game.selected, "GuiElement")
+    for _, window in ipairs({ { "OrderWindow", "LotseOrderWindow", "orderWindow" }, { "RigList", "LotseRigList", "rigList" } }) do
+        local script = Build.read(ROOT .. "/game/FS25_Lotse/scripts/" .. window[1] .. ".lua")
+        local names = {}
+        for name in script:gmatch("function " .. window[2] .. "[:.]([%a_][%w_]*)") do names[name] = "function" end
+        for name in script:gmatch("self%.([%a_][%w_]*)%s*=") do names[name] = "field" end
+        for name in Build.read(ROOT .. "/game/FS25_Lotse/gui/" .. window[3] .. ".xml"):gmatch('%sid="([%w_]+)"') do names[name] = "id" end
+        lu.assertNotNil(names.refresh, window[1])
+        for name, what in pairs(names) do
+            if not OVERRIDES[name] then
+                lu.assertNil(game[name], window[1] .. ": the " .. what .. " " .. name .. " is one of " .. tostring(game[name]))
+            end
+        end
+    end
+end
