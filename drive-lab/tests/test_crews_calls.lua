@@ -107,8 +107,8 @@ function TestCrewsCalls:testPauseGoOnReplaceStop()
     lu.assertEquals(game.let, { "H", "A", "B" })
     lu.assertNil(crews.stateOf(order, "A"))
     lu.assertFalse(crews.isDone(order))
-    w:run(10)
-    for _, r in ipairs(w.vehicles) do lu.assertNil(r.command) end
+    for _ = 1, 10 / w.dt do w:step() end
+    for _, r in ipairs(w.vehicles) do lu.assertNil(r.command); lu.assertAlmostEquals(r.vehicle.speed, 0, 0.05) end
 end
 
 function TestCrewsCalls:testWhichSilosItReaches()

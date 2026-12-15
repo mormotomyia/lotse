@@ -352,7 +352,8 @@ function TestFieldWork:testStopped()
     w:run(600, function() return w.crop:share() > 0.04 end)
     w.work:stop()
     lu.assertEquals(w.work.phase, "stopped")
-    w:run(20)
+    -- (w:run ends with the work: frame by frame)
+    for _ = 1, 20 / w.dt do w:step() end
     for _, r in ipairs(w.vehicles) do
         lu.assertNil(r.command)
         lu.assertNil(r.wants.work)
