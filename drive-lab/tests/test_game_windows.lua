@@ -424,3 +424,64 @@ function TestGameWindowNames:testNoNameOfTheGamesDialogs()
         end
     end
 end
+
+TestGameWindowsFit = {}
+
+--- what of a window is too big for its place: texts cut off or made smaller, buttons beyond the window's edge
+local function tooBig(window)
+    local out, box = {}, nil
+    local function walk(element)
+        if not element.visible then return end
+        if element.profile == "fs25_dialogBg" then box = element end
+        if element.sourceText ~= nil and element.sourceText ~= "" then
+            if element.text ~= element.sourceText or element.textSize < element.defaultTextSize - 1e-9 then
+                out[#out + 1] = "cut: " .. element.sourceText .. " -> " .. tostring(element.text)
+            end
+        end
+        for _, child in ipairs(element.elements) do walk(child) end
+    end
+    for _, element in ipairs(window.elements) do walk(element) end
+    local left, right = box.absPosition[1], box.absPosition[1] + box.absSize[1]
+    for _, button in ipairs(window.buttonBox.elements) do
+        if button.visible then
+            local x1, x2 = button.absPosition[1], button.absPosition[1] + button.absSize[1]
+            if x1 < left - 1e-6 or x2 > right + 1e-6 then
+                out[#out + 1] = string.format("beyond the window: %s (%d px)", tostring(button.sourceText or button.profile),
+                                              math.floor(math.max(left - x1, x2 - right) * 1920 + 0.5))
+            end
+        end
+    end
+    return out
+end
+
+--- no text wider than its place, no row of buttons wider than the window, in English and German: a new order, one with
+--- a rig that would join it, one at work with a paused rig, the list
+function TestGameWindowsFit:testEverythingFitsItsPlace()
+    needs()
+    for _, language in ipairs({ "en", "de" }) do
+        local lab = play({ language = language })
+        local seen = {}
+        local function look(name)
+            local w = lab.game.gui:top()
+            lab.game.gui:wait(300)
+            for _, problem in ipairs(tooBig(w)) do seen[#seen + 1] = language .. ", " .. name .. ": " .. problem end
+        end
+        sit(lab, lab.jaguar)
+        key(lab)
+        look("new order")
+        press(lab, "MENU_ACCEPT")
+        look("the chopper in it")
+        sit(lab, lab.fendt1)
+        press(lab, "MENU_BACK")
+        key(lab)
+        look("one that would join")
+        press(lab, "MENU_ACCEPT")
+        press(lab, "MENU_ACTIVATE")
+        look("at work")
+        press(lab, "MENU_ACCEPT")
+        look("paused")
+        press(lab, "MENU_EXTRA_2")
+        look("the list")
+        lu.assertEquals(seen, {})
+    end
+end

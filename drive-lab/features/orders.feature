@@ -79,12 +79,14 @@ Feature: An order: a field, what is to be done there, and the vehicles for it
     Then both are there again when the game is loaded, without the rigs that are gone
     And an order that was at work goes on, and who was paused still is
 
-  Scenario: The windows in the game  [TestGameWindows.testTheKeyInARigAndOnFoot, TestGameWindows.testWhatItReadsOfTheGame, TestGameWindows.testEachButtonByMouseAndByKey, TestGameWindows.testRenaming, TestGameWindows.testGettingIn]
+  Scenario: The windows in the game  [TestGameWindows.testTheKeyInARigAndOnFoot, TestGameWindows.testWhatItReadsOfTheGame, TestGameWindows.testEachButtonByMouseAndByKey, TestGameWindows.testRenaming, TestGameWindows.testGettingIn, TestGameWindowNames, TestGameWindowsFit]
     Given the game's own window scripts, and the player's vehicles read from their own files
     When the player presses the Lotse's key in a rig
     Then the window of that rig opens, and on foot the list of all rigs
     And every button is pressed by the mouse and by its key: Enter, Space, Backspace, X, C, Esc
     And a rig is renamed in the game's own dialog for a name, and a button in the list takes him into that rig
+    And no text is cut off and no row of buttons is wider than its window, in English and German
+    And nothing of the windows has a name the game's own dialogs use
 
   Scenario: An order without a harvester cannot start  [TestOrder.testWithoutAHarvesterItCannotStart]
     Given an order "harvest" with two unloaders and no forage harvester or combine
