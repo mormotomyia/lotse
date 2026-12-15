@@ -34,6 +34,14 @@ function TestRowsChanges:testTheLastPlaceBeforeItWouldBeFull()
     lu.assertEquals(changes({ 80, 80, 80, 80, 80, 80, 80, 80, 80 })[7], { from = 1, to = 2 })
 end
 
+function TestRowsChanges:testAtTheEndOfTheRowWhereThereIsNoRoomInIt()
+    -- 80 % full, a row of 107 m: 98 % at its end; within it no room to change (80 m from where it is at least, 35 m before
+    -- its end); the next one takes over at its end, not none at all (the full one would turn with 98 %)
+    lu.assertEquals(changes({ 107, 200 }, { fill = { 0.8, 0 } })[1], { from = 1, to = 2 })
+    -- (where there is room within the row: there, as ever)
+    lu.assertEquals(changes({ 120, 200 }, { fill = { 0.8, 0 } })[1], { from = 1, to = 2, at = 120 - Changes.DEFAULTS.toEnd })
+end
+
 function TestRowsChanges:testNoChangeWhereOneWagonIsEnough()
     lu.assertEquals(changes({ 200, 200, 150 }), {})
     lu.assertEquals(changes({ 200, 200, 190 }), {})       -- (99.4 %: that still goes into it)

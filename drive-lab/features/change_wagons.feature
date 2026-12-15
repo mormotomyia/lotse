@@ -45,6 +45,11 @@ Feature: The wagon at the pipe is full, the next one takes over (lesson 5: drivi
     Then they change further back in the same row
     And where a row is too short to change in it, they change at the end of a row
 
+  # (2026-12-15: 230x180, Axion 960 + Cargos 760: it turned with 99 % and was full right after the turn, the crew stood)
+  Scenario: At the end of the row where there is no room in it  [TestRowsChanges.testAtTheEndOfTheRowWhereThereIsNoRoomInIt]
+    Given the wagon would be 98 percent full at the end of a row, and the row is too short to change in where it is
+    Then the next one takes over at the end of that row, the full one does not turn into the next one
+
   Scenario: No change where one wagon is enough  [TestRowsChanges.testNoChangeWhereOneWagonIsEnough]
     Given the first wagon holds the whole field
     Then nobody changes

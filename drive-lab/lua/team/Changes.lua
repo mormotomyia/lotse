@@ -62,6 +62,18 @@ function Changes.plan(passes, opts)
                 end
             end
         end
+        if not change then
+            -- (no room for that anywhere: at the end of the last pass it does not overfill, rather than not at all)
+            local most = taken + (D.enough - fill(k)) * capacity[k]
+            for i = #passes - 1, 1, -1 do
+                if starts[i] + (passes[i].maize or passes[i].length) * perMetre[i] <= taken then break end
+                if starts[i + 1] <= most and not (opts.never and opts.never[i]) and not refused[Changes.key(k, i, true)] then
+                    change, pass = { from = k, to = k + 1 }, i
+                    taken = starts[i + 1]
+                    break
+                end
+            end
+        end
         if not change then break end
         out[pass] = change
     end
