@@ -98,3 +98,14 @@ now, but asks whether it is always needed: it could stand (e.g. at the field edg
 time for its change. It matters most with big wagons (large volume): then it drives along for a long time for nothing.
 To check later: when following pays off and when waiting and setting off in time is better, by wagon volume and field size.
 (Earlier decision 2026-12-12: both unloaders stay with the chopper and turn with it, so the change needs no stop.)
+
+## Where the last fix stopped (2026-12-15)
+Stopped by the user before any code was changed: nothing done, nothing new is red (the suite as at a204c69).
+- Still red in the game's Lua: `TestFieldWork.testNothingTakesLong` with nothing cut, 439000 steps in one frame (limit
+  400000). Traced so far: `FieldWork:fetched` -> `Trips:comesFrom` -> `Trips:goesOn` -> `Trips:add` -> `team:newWay(k, { road })`
+  -> `Traffic:wayGrew`, which (not growing: off the road) falls back to `Traffic:reroute` -> `place` -> `buildRun` +
+  `Junctions.setup` for the whole way in that frame. Next step: in `FieldWork:fetch`'s thinking job, prepare the way there
+  too (`Traffic:prepareWay` / `prepareRoad` with yields, as the trips' other ways do) and hand it to `wayGrew` as
+  `opts.prepared` / `road.wide`, so the frame that switches only swaps it in.
+- Not begun: the chopper starting from anywhere on or by the field (drive to its start of the headland round the outside, over
+  open ground or by road); Gherkin scenario + test first.
