@@ -296,13 +296,7 @@ function Rows.new(field, chopper, rigs, opts, units)
     self.over = -self.stand + max(D.settleLeast, min(D.settle, self.out + self.stand - sweep - 0.2))
     self.passes = Rows.passes(field)
     self.units, self.known = units or {}, {}
-    for k, rig in ipairs(self.units[1] and {} or rigs) do
-        local radius = Planner.limits({ tractor = rig.tractor, trailer = rig.trailer }).rigRadius
-        local half = max(rig.tractorWidth, rig.trailerWidth) / 2
-        self.units[k] = { rig = rig, list = {}, at = {}, half = half, radius = radius, lateral = Beside.lateralOf(chopper, rig),
-                          -- how far its front comes out beyond its way in the bend
-                          swing = math.sqrt((radius + half) ^ 2 + rig.tractorFront ^ 2) - radius }
-    end
+    for k, rig in ipairs(self.units[1] and {} or rigs) do self:addUnit(k, rig) end
     self.rows, self.chopper = {}, {}
     self:chopperWay()
     return self
@@ -724,6 +718,22 @@ function Rows:takeBack(k, w)
     end
     self:enter(w.row, k, along + 0.5)
     self:runTo(w.row, k)
+end
+
+--- unloader k (its model: rig) is one of them
+function Rows:addUnit(k, rig)
+    local radius = Planner.limits({ tractor = rig.tractor, trailer = rig.trailer }).rigRadius
+    local half = max(rig.tractorWidth, rig.trailerWidth) / 2
+    self.units[k] = { rig = rig, list = {}, at = {}, half = half, radius = radius, lateral = Beside.lateralOf(self.vehicle, rig),
+                      -- how far its front comes out beyond its way in the bend
+                      swing = math.sqrt((radius + half) ^ 2 + rig.tractorFront ^ 2) - radius }
+end
+
+--- unloader k's way begins where it stands now (pose): a short piece up to there
+function Rows:standsAt(k, pose)
+    local sec = newSection(self.units[k].list)
+    add(sec, pose.x - 2 * sin(pose.yaw), pose.z - 2 * cos(pose.yaw))
+    add(sec, pose.x, pose.z)
 end
 
 --- one that starts in the yard, the place-th there

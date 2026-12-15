@@ -6,7 +6,9 @@ unloads in q.unload s where the marker is.
 local w = Work.new(q)     q = { across, length (m of crop), headland (22.5), strip (4), litres (per m^2, 10), unloaders (2),
                           starts = { poses: chopper, unloaders }, fills, network, silo, place = at, expected (litres reckoned with),
                           map (what FieldShape.of takes: then the field is worked out) }
-w:step()                  one frame of w.dt s; w.t; w.work; w.vehicles; w.crop
+                          aside: so many of the unloaders (the last ones) are not in the work at first (work:add)
+                          later: no work.FieldWork is made: whoever makes one sets w.work, and w.tick(dt) instead of its update
+w:step()                  one frame of w.dt s; w.t; w.work; w.vehicles; w.crop; w.byId (the rigs)
 w:run(seconds, done(w))   until done or the work is
 w.lost (l), w.touched (text), w.drivenDown (m^2), w.outside (m beyond the strip)
 ]]
@@ -48,7 +50,7 @@ function Work.new(q)
     self.crop = CropField.new(self.field)
     local function rig(id, make, start)
         local v = make(start)
-        local r = { id = id, name = id, make = make, vehicle = v, state = { pose = v:pose(), trailer = v.trailerPose and v:trailerPose() }, reads = {} }
+        local r = { id = id, name = id, make = make, vehicle = v, state = { pose = v:pose(), trailer = v.trailerPose and v:trailerPose() }, reads = {}, wants = {} }
         return r
     end
     local starts = q.starts or { { x = 10, z = -14, yaw = 0 }, { x = 19, z = -18, yaw = 0 }, { x = 28, z = -16, yaw = 0 } }
@@ -60,9 +62,15 @@ function Work.new(q)
     end
     self.chopper, self.unloaders = chopper, unloaders
     self.seenAt = nil
-    self.work = FieldWork.new({ field = not q.map and self.field or nil, map = q.map, chopper = chopper, unloaders = unloaders, seenFrom = function(at) self.seenAt = at end,
-                                network = q.network, silo = q.silo, opts = q.opts })
+    if not q.later then
+        local inIt = {}
+        for k = 1, n - (q.aside or 0) do inIt[k] = unloaders[k] end
+        self.work = FieldWork.new({ field = not q.map and self.field or nil, map = q.map, chopper = chopper, unloaders = inIt,
+                                    seenFrom = function(at) self.seenAt = at end, network = q.network, silo = q.silo, opts = q.opts })
+    end
     self.vehicles = { chopper, unpack(unloaders) }
+    self.byId = {}
+    for _, r in ipairs(self.vehicles) do self.byId[r.id] = r end
     return self
 end
 
@@ -85,6 +93,13 @@ function Work:step()
     for _, r in ipairs(self.vehicles) do
         r.state.pose, r.state.trailer = r.vehicle:pose(), r.vehicle.trailerPose and r.vehicle:trailerPose() or nil
     end
+    if not work then
+        -- (nothing drives yet)
+        if self.tick then self.tick(dt) end
+        for _, r in ipairs(self.vehicles) do r.vehicle:step(dt, r.command or { curvature = 0, speed = 0 }) end
+        self.t = self.t + dt
+        return
+    end
     local at = atPipe(self)
     self.chopper.reads.headerDown, self.chopper.reads.loads = self.header >= 2, at ~= nil and not self.pipeBroken
     for k, u in ipairs(self.unloaders) do
@@ -93,7 +108,7 @@ function Work:step()
                 and (u.driver:isFinished() or not self.q.onlyAtTheMarker and work.trips:place(k) == work.trips.ways[k].out
                      and select(2, work.trips:place(k)) > work.trips.ways[k].out.course.length - 8) or false
     end
-    work:update(dt)
+    if self.tick then self.tick(dt) else work:update(dt) end
     -- the machines
     local w = self.chopper.wants
     self.header = math.max(0, math.min(2, self.header + (w.header == "down" and dt or -dt)))
@@ -143,7 +158,7 @@ end
 
 function Work:run(seconds, done)
     local to = self.t + seconds
-    while self.t < to and self.work.phase ~= "done" and self.work.phase ~= "failed" do
+    while self.t < to and not (self.work and (self.work.phase == "done" or self.work.phase == "failed" or self.work.phase == "stopped")) do
         self:step()
         if done and done(self) then return true end
     end

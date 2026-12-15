@@ -13,6 +13,7 @@ or a test with simulated vehicles) reads the vehicles, and does what it wants of
   work        until nothing stands and everybody has come to the end of his way
   done        nobody drives any more
   failed      why says why; nobody drives
+  stopped     the player has stopped it; nobody drives
 
 FieldWork.new(q) -> work
   q = { map (work.FieldShape.of: the field on the map), or field: as world.CropField has it, with its place `at`
@@ -26,12 +27,16 @@ work:update(dt)         each frame, after each rig was read. What is read beside
   work.others = boxes { x, z, yaw, front, rear, width } of all other vehicles near, in the field's frame (work.Ahead)
   and then for each rig: rig.command = { curvature, speed } (what drive.Driver gives; nil: it is not driven), rig.wants =
     unloader: unload    chopper: work (unfolded, turned on, the pipe out), header ("down", "up")
-work:pause(id)          it stands and may be driven by the player; its place is kept
-work:goOn(id)           -> true, or false, why. It drives back to where it was on its way
-work:replace(id)        the next one takes its place at the pipe. -> true, or false, why
+work:pause(id)          -> true, or false, why. An unloader stands and may be driven by the player; its place is kept. Not the chopper
+work:goOn(id, how)      -> true, or false, why. It drives back to where it was on its way; replaced: off the field from where it
+                        stands, to the silo, and back as the next one in the queue (how is what order.Order says; what was done counts)
+work:replace(id)        a paused one: the next one takes its place, the crew goes on without it (team.RowTeam:release); at the pipe
+                        once the next one has taken over there. Only with a silo. -> true, or false, why
 work:stop()             nobody drives any more
 work:rig(id) -> the rig; work:does(id) -> what it is about: "prepares", "waits", "toItsPlace", "harvests", "turns", "pipe", "behind",
-    "leaving", "toSilo", "unloads", "road", "coming", "waiting", "paused", "back" (to its way), "done"
+    "leaving", "toSilo", "unloads", "road", "coming", "waiting", "paused", "back" (to its way), "rejoins" (looks for its way off the
+    field: let go on after it was replaced, or added), "done"
+work:add(rig)           -> true, or false, why. One more unloader (FieldWork:add)
 work.phase, work.why (a text), work.code (why there is no field: FieldShape's), work.left (0..1 of the rows), work.litres (per m^2, as harvested so far)
 ]]
 local Ahead = require("work.Ahead")
@@ -87,7 +92,10 @@ function FieldWork:fail(why, code)
 end
 
 function FieldWork:stop()
-    if self.phase ~= "done" and self.phase ~= "failed" then self:fail("stopped") end
+    if self.phase == "done" or self.phase == "failed" or self.phase == "stopped" then return end
+    self:fail("stopped")
+    self.phase = "stopped"
+    if self.job and not self.job.done then self.thinking:drop(self.job) end
 end
 
 function FieldWork:rig(id)
@@ -97,6 +105,12 @@ end
 ---------------------------------------------------------------------------------------------------------------------
 -- before they set off: a job, a little each frame
 ---------------------------------------------------------------------------------------------------------------------
+
+--- rig's driver on `course`, with how fast it may be driven at each place
+local function drives(rig, course, opts)
+    rig.driver = Driver.new(rig.vehicle, course, opts)
+    rig.driver:prepareProfiles(course, function() Thinking.spend(0.2) end)
+end
 
 --- -> true, or nil, why
 function FieldWork:prepare()
@@ -111,7 +125,7 @@ function FieldWork:prepare()
     local makeRigs, fills, how = {}, {}, {}
     for k, u in ipairs(self.unloaders) do
         makeRigs[k], fills[k] = u.make, u.reads.fill or 0
-        how[k] = { reverseSpeed = D.reverseSpeed, lateralAcceleration = RowTeam.DEFAULTS.lateralAcceleration }
+        how[k] = self:howOf()
     end
     local road
     if q.network and q.silo then
@@ -138,18 +152,22 @@ function FieldWork:prepare()
     self.team, self.road, self.total = team, road, 0
     for _, p in ipairs(team.rows.passes) do self.total = self.total + p.length * p.width end
     -- each one's way, with how fast it may be driven at each place
-    local function drives(rig, course, opts)
-        rig.driver = Driver.new(rig.vehicle, course, opts)
-        rig.driver:prepareProfiles(course, function() Thinking.spend(0.2) end)
-    end
     drives(self.chopper, team.chopperWay.course, { speed = self.chopper.speed or D.chopperSpeed, reverseSpeed = D.reverseSpeed })
-    for k, u in ipairs(self.unloaders) do
-        u.number = k
-        u.unloading = Unloading.new()
-        drives(u, team.ways[k].course, { speed = max(Beside.DEFAULTS.catchUpSpeed, u.vehicle.roadSpeed or 0), reverseSpeed = D.reverseSpeed,
-                                         lateralAcceleration = RowTeam.DEFAULTS.lateralAcceleration })
-    end
+    for k, u in ipairs(self.unloaders) do self:drivesUnloader(k, u) end
     return true
+end
+
+--- what team.RowTeam is told of how an unloader is driven
+function FieldWork:howOf()
+    return { reverseSpeed = self.D.reverseSpeed, lateralAcceleration = RowTeam.DEFAULTS.lateralAcceleration }
+end
+
+--- unloader k's driver on its way
+function FieldWork:drivesUnloader(k, u)
+    u.number = k
+    u.unloading = Unloading.new()
+    drives(u, self.team.ways[k].course, { speed = max(Beside.DEFAULTS.catchUpSpeed, u.vehicle.roadSpeed or 0), reverseSpeed = self.D.reverseSpeed,
+                                          lateralAcceleration = RowTeam.DEFAULTS.lateralAcceleration })
 end
 
 ---------------------------------------------------------------------------------------------------------------------
@@ -400,7 +418,7 @@ function FieldWork:work(dt)
     for k, u in ipairs(self.unloaders) do
         -- (replaced: to the crew its wagon is full, so the next one takes over: RowTeam:isFullNow)
         seen[k] = u.replaced and team.lead == k and 1 or self.fills[k]
-        if u.replaced and team.lead ~= k then u.replaced = nil end
+        if u.replaced and team.lead ~= k then self:release(u) end
     end
     local chopperCap, caps = team:update(seen, dt)
     local held = self:header(dt)
@@ -460,7 +478,7 @@ end
 
 function FieldWork:update(dt)
     self.time = self.time + dt
-    if self.phase == "failed" or self.phase == "done" then return end
+    if self.phase == "failed" or self.phase == "done" or self.phase == "stopped" then return end
     self.thinking:run(dt)
     if self.phase == "preparing" then
         for _, r in ipairs(self.rigs) do r.command = not r.paused and { curvature = 0, speed = 0 } or nil end
@@ -483,10 +501,12 @@ end
 function FieldWork:pause(id)
     local r = self:rig(id)
     if not r then return false, "it does not belong to this work" end
-    if self.phase == "done" or self.phase == "failed" then return false, "nothing is under way" end
+    if self.phase == "done" or self.phase == "failed" or self.phase == "stopped" then return false, "nothing is under way" end
+    -- (put off on purpose, the user 2026-12-14: what the others do meanwhile)
+    if r == self.chopper then return false, "the chopper cannot be paused yet" end
+    if r.paused then return true end
     if self.phase == "approach" then r.way = nil end
     r.paused, r.trouble = true, nil
-    if r == self.chopper then r.wants.header = "up" end
     return true
 end
 
@@ -512,11 +532,19 @@ function FieldWork:placeOf(rig)
     return { x = p.x, z = p.z, yaw = p.yaw }
 end
 
-function FieldWork:goOn(id)
+function FieldWork:goOn(id, how)
     local r = self:rig(id)
     if not r or not r.paused then return false, "it is not paused" end
     r.trouble = nil
-    if self.phase ~= "work" then r.paused = nil return true end
+    if self.phase ~= "work" then r.paused, r.replaced = nil, nil return true end
+    if r.released then
+        -- (its place is taken: off the field from where it stands, to the silo, then the next one in the queue)
+        r.paused, r.released = nil, nil
+        self.team:comesAgain(r.number)
+        return true
+    end
+    -- (replaced, but the next one had not taken over yet: it keeps its place after all)
+    r.replaced = nil
     local pose = self:placeOf(r)
     if not pose or self:isAt(r, pose) then r.paused = nil return true end
     local off = sqrt((r.vehicle.x - pose.x) ^ 2 + (r.vehicle.z - pose.z) ^ 2)
@@ -533,17 +561,57 @@ function FieldWork:replace(id)
     if not r or not r.paused then return false, "it is not paused" end
     if r == self.chopper then return false, "there is no other chopper" end
     if self.phase ~= "work" or not self.road then return false, "nobody can take over here" end
-    if team.lead ~= r.number then return false, "it is not at the pipe: the others go on without it until it is needed" end
-    if not team.second then return false, "there is nobody who could take over" end
-    r.replaced = true
+    if r.replaced or r.released then return true end
+    -- (at the pipe: to the crew its wagon is full, so the next one takes over as from a full one (FieldWork:work); anywhere
+    -- else it is given away at once)
+    if team.lead == r.number then r.replaced = true else self:release(r) end
     return true
+end
+
+--- one more unloader (the user, 2026-12-15): before they have set off everything is worked out again with it; at work it comes as
+--- one that was given away and is let go on (FieldWork:goOn): off the field from where it stands, by road, the next one in the queue
+function FieldWork:add(rig)
+    if self.phase == "done" or self.phase == "failed" or self.phase == "stopped" then return false, "nothing is under way" end
+    if self:rig(rig.id) then return true end
+    if #self.unloaders >= 2 then return false, "one chopper works with two unloaders at most so far" end
+    if self.phase == "work" and not self.road then return false, "a crew at work takes one more only if there is a silo" end
+    local k = #self.unloaders + 1
+    rig.wants, rig.command, rig.reads = { header = "up" }, nil, rig.reads or {}
+    self.unloaders[k], self.rigs[#self.rigs + 1] = rig, rig
+    if self.phase ~= "work" then
+        -- (they have not set off together yet: all of it again, from where they stand)
+        if self.job and not self.job.done then self.thinking:drop(self.job) end
+        for _, r in ipairs(self.rigs) do r.way = nil end
+        self.team, self.road, self.traffic, self.order, self.turn = nil, nil, nil, nil, nil
+        self.phase = "preparing"
+        self.job = self.thinking:start(function() return self:prepare() end)
+        return true
+    end
+    local team = self.team
+    team:adds(k, rig.make, rig.vehicle, rig.reads.fill, self:howOf())
+    self:drivesUnloader(k, rig)
+    team:joinsWith(k, rig.vehicle, rig.driver)
+    rig.index = self.traffic:add(rig.vehicle, rig.driver)
+    local ids = {}
+    for i, u in ipairs(self.unloaders) do ids[i] = u.index end
+    ids[#ids + 1] = self.chopper.index
+    self.traffic:setTeam(ids)
+    self.trips:adds(k)
+    team:comesAgain(k)
+    return true
+end
+
+--- a paused unloader's place is given away: the crew goes on without it
+function FieldWork:release(u)
+    u.replaced, u.released = nil, true
+    self.team:release(u.number)
 end
 
 function FieldWork:does(id)
     local r = self:rig(id)
     if not r then return nil end
     if r.paused then return "paused" end
-    if self.phase == "failed" then return "waits" end
+    if self.phase == "failed" or self.phase == "stopped" then return "waits" end
     if self.phase == "done" then return "done" end
     if self.phase == "preparing" then return "prepares" end
     if r.way then return self.phase == "work" and "back" or "toItsPlace" end

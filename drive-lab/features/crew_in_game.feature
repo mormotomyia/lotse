@@ -51,3 +51,57 @@ Feature: A chopper and its unloaders on a real field, from where they stand to t
   Scenario: Somebody else's vehicle on the way  [TestFieldWork.testAStrangerOnTheWay, TestAhead]
     Given the player's tractor stands in an unloader's lane
     Then the unloader stands before it, the chopper waits for its wagon, and they go on when it is gone
+
+  # Pause, go on, replace (the user, 2026-12-14): a paused rig stands and the player may drive it; it must not forget where it
+  # was. Pausing the chopper is put off on purpose.
+  Scenario: A paused unloader stands, the others go on  [TestFieldWork.testAPausedUnloaderStandsTheOthersGoOn]
+    Given the unloader behind the one at the pipe is paused
+    Then it is not driven any more, and the chopper harvests on with the one at its pipe
+    When it is let go on as before
+    Then it goes on where it was, and the field is done as without the pause
+
+  Scenario: Let go on, it comes back to where it was  [TestFieldWork.testLetGoOnItComesBackToWhereItWas]
+    Given the one at the pipe is paused, and the player drives it on a little
+    Then the chopper harvests only as long as its pipe reaches the wagon, then it stands
+    When it is let go on as before
+    Then it drives back to where it was on its way, and they go on from where the crop stands now
+
+  Scenario: Replaced, the next one takes its place  [TestFieldWork.testReplacedTheNextOneTakesItsPlace]
+    Given the one at the pipe is paused, the player has driven it out of the lane, and it is replaced
+    Then the next one takes its place at the pipe, and the crew goes on without it, through the turns too
+    When it is let go on
+    Then it drives off the field from where it stands, to the silo, and comes back as the next one in the queue
+
+  Scenario: What cannot be paused or replaced  [TestFieldWork.testWhatCannotBePausedOrReplaced]
+    Then the chopper cannot be paused, and says so
+    And without a silo nobody can take over from a paused one: it keeps its place until it is let go on
+
+  Scenario: Stopped  [TestFieldWork.testStopped]
+    When the work is stopped
+    Then nobody is driven any more, the header is lifted, and nothing can be paused
+
+  # (the user, 2026-12-15: rigs can be put into a running order)
+  Scenario: One more unloader for a crew at work  [TestFieldWork.testOneMoreJoinsTheCrewAtWork, TestFieldWork.testOneMoreBeforeTheySetOff, TestCrewsCalls.testARigPutIntoARunningOrder]
+    Given a chopper and one unloader harvest, with a silo by road
+    When the player puts another unloader into the order
+    Then it gets work like one that came back empty: off the field, by road to the silo and back, and to the crew when it is needed
+    And put in before they have set off, everything is worked out again with it
+    But it has to stand on the headland: from elsewhere on the map it does not find its way to the field yet
+
+  # The table of calls the order window has for whoever drives (order.Desk on branch order-window): work.Crews
+  Scenario: An order is driven through the table of calls  [TestCrewsCalls.testStartedItWorksTheField, TestCrewsCalls.testPauseGoOnReplaceStop]
+    Given an order with a chopper and two unloaders
+    When it is started
+    Then each rig says what it does: to the field, waits, works, to the silo, unloads, comes back
+    And at the end the field is done and the rigs are let go
+    And pause, go on, replace and stop are passed on to the crew
+
+  Scenario: What an order does not start with, and why  [TestCrewsCalls.testWhatItDoesNotStart]
+    Then without a forage harvester, without an unloader, with more than two, with a rig that does not drive itself, or with a
+      bunker silo, it does not start, and says why
+
+  # Bunker silos are needed in the first version (the user, 2026-12-15); how they are driven is still open
+  Scenario: Which silos it reaches  [TestSilos, TestCrewsCalls.testWhichSilosItReaches]
+    Given the player's AutoDrive network
+    Then a silo with a marker near it may be reached, one without is not
+    And a bunker silo is known as one, and not driven yet

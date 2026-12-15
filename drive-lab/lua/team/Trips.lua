@@ -78,19 +78,23 @@ function Trips.new(pool, q, opts)
     local self = setmetatable({ D = setmetatable({}, { __index = Trips.DEFAULTS }), pool = pool, g = q.g, gate = q.gate, q = q,
                                 areas = opts and opts.areas, prepare = opts and opts.prepare, time = 0, trip = {}, team = {}, ways = {}, log = {} }, Trips)
     self.fleet = Fleet.new(q.g, nil, { areas = self.areas, maxCut = opts and opts.maxCut })
-    for k, rig in ipairs(pool.models) do
-        local radius = RouteCourse.minRadius(rig)
-        local speed = rig.roadSpeed or self.D.speed
-        local key = string.format("%.1f %.1f %.1f %.1f", radius, rig.minTurningRadius, backOf(rig), speed)
-        if not self.ways[key] then
-            local ways = { speed = speed }
-            self.ways[key] = ways
-            ways.job = pool.thinking:start(function() self:plan(ways, k, rig, radius) end)
-        end
-        self.ways[k] = self.ways[key]
-    end
+    for k in ipairs(pool.models) do self:adds(k) end
     pool.trips = self
     return self
+end
+
+--- unloader k of the pool drives by road too: its ways (the same as those of one like it)
+function Trips:adds(k)
+    local rig = self.pool.models[k]
+    local radius = RouteCourse.minRadius(rig)
+    local speed = rig.roadSpeed or self.D.speed
+    local key = string.format("%.1f %.1f %.1f %.1f", radius, rig.minTurningRadius, backOf(rig), speed)
+    if not self.ways[key] then
+        local ways = { speed = speed }
+        self.ways[key] = ways
+        ways.job = self.pool.thinking:start(function() self:plan(ways, k, rig, radius) end)
+    end
+    self.ways[k] = self.ways[key]
 end
 
 ---------------------------------------------------------------------------------------------------------------------

@@ -249,3 +249,145 @@ function TestFieldWork:testAStrangerOnTheWay()
     w:run(1200)
     assertDone(w)
 end
+
+---------------------------------------------------------------------------------------------------------------------
+-- what the player may say: pause, go on, replace, stop (features/crew_in_game.feature)
+---------------------------------------------------------------------------------------------------------------------
+
+--- the player drives rig r: `steps` = { { seconds, curvature, speed } ... } one after the other, then it stands
+local function drives(w, r, steps)
+    local t0 = w.t
+    r.player = function()
+        local t = w.t - t0
+        for _, s in ipairs(steps) do
+            if t < s[1] then return { curvature = s[2], speed = s[3] } end
+            t = t - s[1]
+        end
+        return { curvature = 0, speed = 0 }
+    end
+end
+
+function TestFieldWork:testAPausedUnloaderStandsTheOthersGoOn()
+    local w = Work.new({ across = 45, length = 60 })
+    w:run(600, function() return w.crop:share() > 0.15 end)
+    lu.assertEquals(w.work:does("B"), "behind")
+    lu.assertTrue(w.work:pause("B"))
+    local b, cut = w.unloaders[2], w.crop:share()
+    local x, z = b.vehicle.x, b.vehicle.z
+    w:run(60)
+    lu.assertNil(b.command)
+    lu.assertEquals(w.work:does("B"), "paused")
+    lu.assertAlmostEquals(b.vehicle.x, x, 0.5)
+    lu.assertAlmostEquals(b.vehicle.z, z, 2)
+    lu.assertTrue(w.crop:share() > cut + 0.1, w:explain())
+    lu.assertTrue(w.work:goOn("B", "asBefore"))
+    w:run(1200)
+    assertDone(w)
+end
+
+--- paused at the pipe and driven on by the player: the chopper harvests only as long as its pipe still reaches the wagon; let go on, it comes back to where it was
+function TestFieldWork:testLetGoOnItComesBackToWhereItWas()
+    local w = Work.new({ across = 45, length = 60 })
+    w:run(600, function() return w.crop:share() > 0.04 and w.work:does("H") == "harvests" end)
+    local a = w.unloaders[1]
+    lu.assertEquals(w.work:does("A"), "pipe")
+    lu.assertTrue(w.work:pause("A"))
+    drives(w, a, { { 6, 0, 2 } })
+    w:run(12)
+    local cut = w.crop:share()
+    w:run(10)
+    lu.assertAlmostEquals(w.chopper.vehicle.speed, 0, 1e-6)
+    lu.assertEquals(w.crop:share(), cut)
+    lu.assertTrue(w.work:goOn("A", "asBefore"))
+    w:run(10)
+    lu.assertEquals(w.work:does("A"), "back", w:explain())
+    w:run(1200)
+    assertDone(w)
+end
+
+--- by road: the one at the pipe is paused, driven out of the lane, and replaced: the next one takes its place and the crew goes on
+--- without it, through the turns too; let go on, it drives off the field from where it stands, to the silo, and is the next one
+--- in the queue
+function TestFieldWork:testReplacedTheNextOneTakesItsPlace()
+    local w = byTheRoad({ fills = { 0.3, 0.1 } })
+    w:run(900, function() return w.work.phase == "work" and w.crop:share() > 0.05 and w.work:does("H") == "harvests" end)
+    lu.assertEquals(w.work:does("A"), "pipe")
+    local a = w.unloaders[1]
+    lu.assertTrue(w.work:pause("A"))
+    -- (onto the headland, out of the lane)
+    drives(w, a, { { 4, 0, 2 }, { 6, 0.1, 2 }, { 6, -0.1, 2 }, { 6, 0, 2 } })
+    w:run(25)
+    lu.assertTrue(w.work:replace("A"))
+    local cut = w.crop:share()
+    w:run(240)
+    lu.assertEquals(w.work:does("A"), "paused")
+    lu.assertEquals(w.work.team.lead, 2)
+    lu.assertTrue(w.crop:share() > cut + 0.1, w:explain())
+    lu.assertTrue(w.work:goOn("A", "next"))
+    local said = {}
+    w:run(2500, function() said[w.work:does("A")] = true; return w.work.phase == "done" end)
+    lu.assertEquals(w.work.phase, "done", w:explain())
+    assertClean(w)
+    lu.assertTrue(w.crop:share() > 0.995)
+    for _, does in ipairs({ "toSilo", "unloads", "road" }) do lu.assertTrue(said[does] or false, does) end
+end
+
+function TestFieldWork:testWhatCannotBePausedOrReplaced()
+    local w = Work.new({ across = 45, length = 60 })
+    w:run(600, function() return w.crop:share() > 0.04 end)
+    local ok, why = w.work:pause("H")
+    lu.assertFalse(ok)
+    lu.assertEquals(why, "the chopper cannot be paused yet")
+    lu.assertFalse((w.work:pause("X")))
+    lu.assertFalse((w.work:goOn("A", "asBefore")))
+    lu.assertTrue(w.work:pause("A"))
+    -- (without a silo there is nowhere the one at the pipe could go)
+    ok, why = w.work:replace("A")
+    lu.assertFalse(ok)
+    lu.assertEquals(why, "nobody can take over here")
+end
+
+function TestFieldWork:testStopped()
+    local w = Work.new({ across = 45, length = 60 })
+    w:run(600, function() return w.crop:share() > 0.04 end)
+    w.work:stop()
+    lu.assertEquals(w.work.phase, "stopped")
+    w:run(20)
+    for _, r in ipairs(w.vehicles) do
+        lu.assertNil(r.command)
+        lu.assertNil(r.wants.work)
+        lu.assertEquals(r.wants.header, "up")
+        lu.assertAlmostEquals(r.vehicle.speed, 0, 0.05)
+    end
+    lu.assertFalse((w.work:pause("A")))
+end
+
+--- a second unloader put into the order while the crew is at work (the user, 2026-12-15): it gets work like one that came back
+--- empty: off the field from where it stands, by road to the silo and back, and to the crew when it is needed. It stands on the
+--- headland (from elsewhere on the map it does not find its way yet, as nobody of the crew does)
+function TestFieldWork:testOneMoreJoinsTheCrewAtWork()
+    local w = byTheRoad({ fills = { 0.3, 0 }, aside = 1, starts = { { x = 10, z = -14, yaw = 0 }, { x = 19, z = -18, yaw = 0 }, { x = -66, z = 40, yaw = 0 } } })
+    local b = w.unloaders[2]
+    w:run(900, function() return w.work.phase == "work" and w.crop:share() > 0.03 end)
+    lu.assertNil(w.work:does("B"))
+    lu.assertTrue(w.work:add(b))
+    local said = {}
+    w:run(2500, function() said[tostring(w.work:does("B"))] = true; return w.work.phase == "done" end)
+    lu.assertEquals(w.work.phase, "done", w:explain())
+    assertClean(w)
+    lu.assertTrue(w.crop:share() > 0.995)
+    lu.assertTrue(said.pipe or false, w:explain())
+end
+
+--- added before they have set off: worked out again with it
+function TestFieldWork:testOneMoreBeforeTheySetOff()
+    local w = Work.new({ across = 45, length = 60, aside = 1 })
+    w:step()
+    lu.assertEquals(w.work.phase, "preparing")
+    lu.assertTrue(w.work:add(w.unloaders[2]))
+    w:run(1200)
+    assertDone(w)
+    local ok, why = w.work:add({ id = "C" })
+    lu.assertFalse(ok)
+    lu.assertEquals(why, "nothing is under way")
+end
