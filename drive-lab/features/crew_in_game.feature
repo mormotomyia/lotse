@@ -40,6 +40,7 @@ Feature: A chopper and its unloaders on a real field, from where they stand to t
     Given the player's network has 10000 waypoints
     Then no frame of the crew takes more than 2 ms while everything is worked out (the user: 5 ms for the whole mod at most, 3 wanted),
       and only the junctions near the ways to the silo are
+    And on a field with nothing cut too: the headland worked out, and the crew round its first corners through the maize
 
   Scenario: A full wagon and no silo  [TestFieldWork.testFullWithoutASilo]
     Then the chopper stands, and it says why

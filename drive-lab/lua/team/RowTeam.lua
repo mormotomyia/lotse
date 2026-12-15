@@ -477,11 +477,21 @@ function RowTeam:take(d, i, anyway)
     return true
 end
 
+--- how far behind the chopper they may be round the bend into row i + 1 (Rows:follows, team.Corner.follow): it takes long, worked
+--- out with the row before, a little each frame (RowTeam:besides needs it when they come into row i + 1)
+local function followsAhead(rows, i)
+    local after = rows.rows[i + 1]
+    if not (after and after.curve) then return end
+    for k, bend in pairs(after.bends) do rows:followsIn(after, rows.units[k], bend) end
+end
+
 --- row i worked out in one go: before they set off
 function RowTeam:plan(i, cut)
     local d = self:draft(i, self.second)
     local ok, reason = d:workOut(i, cut)
     if not ok then return nil, reason end
+    followsAhead(d.rows, i - 1)
+    followsAhead(d.rows, i)
     return self:take(d, i)
 end
 
@@ -492,7 +502,9 @@ function RowTeam:think(i, now, alone)
     local T = { row = i, lead = self.lead, second = self.second, now = now, alone = alone }
     T.job = self.pool.thinking:start(function()
         T.draft = self:draft(i, not alone and self.second or nil)
-        return T.draft:workOut(i, self.cut, now)
+        local ok, why = T.draft:workOut(i, self.cut, now)
+        if ok then followsAhead(T.draft.rows, i) end
+        return ok, why
     end, now and 3 or 2)
     self.thinks = T
 end

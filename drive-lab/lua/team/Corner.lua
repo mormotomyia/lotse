@@ -27,6 +27,8 @@ Corner.follow(C, chopper, rig, half, bend, from (as there), gap) -> the rig's pl
   bend: list, one for every STEP m of the chopper's way from the beginning of its bend on: m the rig has driven from
   `from` on, as far as it can go without getting nearer than `gap` to the chopper then or later, or past it
 ]]
+local Thinking = require("team.Thinking")
+
 local Corner = {}
 Corner.STEP = 0.5
 
@@ -95,6 +97,11 @@ end
 
 --- does the line across a way at { along, aside, dir (along, aside) }, `half` m to each side, touch the chopper's box
 local function touches(p, half, box)
+    -- (nowhere near the box: its line across lies within `half` of p)
+    local mid = (box[5] + box[6]) / 2
+    local da, db = p[1] - box[1] - box[3] * mid, p[2] - box[2] - box[4] * mid
+    local r = (box[6] - box[5]) / 2 + box[7] + half
+    if da * da + db * db > r * r then return false end
     local n = max(1, math.ceil(half / 0.5))
     for k = -n, n do
         local d = half * k / n
@@ -157,6 +164,8 @@ function Corner.follow(C, chopper, rig, half, bend, from, gap)
             if p[5] >= rig.tractorFront and Corner.along(C, p[1], p[2]) > past then most = p[5]; break end
         end
         out[k + 1] = most - rig.tractorFront
+        -- (its way looked along twice: most of it far from the chopper)
+        Thinking.spend(#way / 6)
     end
     for k = n, 1, -1 do out[k] = min(out[k], out[k + 1]) end
     for k = 1, n + 1 do out[k] = max(0, out[k]) end

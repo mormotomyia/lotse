@@ -864,13 +864,19 @@ function Rows:fallsBack(i, k, stands, bend, fill)
     row.bendFrom = min(begins, falls)
 end
 
+--- (team.Corner.follow, once for each bend)
+function Rows:followsIn(row, u, bend)
+    if not bend.follow then bend.follow = Corner.follow(row.curve, self.vehicle, u.rig, u.half + 0.3, bend, bend.stands, Behind.DEFAULTS.gap) end
+    return bend.follow
+end
+
 --- how far behind the chopper unloader k may be all through the bend into row i, in which it drives behind it (team.Corner.follow):
 --- -> a function: the chopper's way since the beginning of its bend (m) -> the unloader's place, along the row as its way goes
 function Rows:follows(i, k)
     local row, u = self.rows[i], self.units[k]
     local bend = row.bends[k]
     if not bend then return nil end
-    local list = Corner.follow(row.curve, self.vehicle, u.rig, u.half + 0.3, bend, bend.stands, Behind.DEFAULTS.gap)
+    local list = self:followsIn(row, u, bend)
     local from = bend.ends - bend.length - math.abs(bend.begins - bend.stands)
     return function(s)
         local n = s / Corner.STEP
@@ -1279,7 +1285,7 @@ function Rows.isInside(E, p) return p.x >= E.x0 and p.x <= E.x1 and p.z >= E.z0 
 
 --- unloader k (its model: rig) is one of them
 function Rows:addUnit(k, rig)
-    local radius = Planner.limits({ tractor = rig.tractor, trailer = rig.trailer }).rigRadius
+    local radius = Planner.limits({ tractor = rig.tractor, trailer = rig.trailer }, function(n) Thinking.spend(n) end).rigRadius
     local half = max(rig.tractorWidth, rig.trailerWidth) / 2
     self.units[k] = { rig = rig, list = {}, at = {}, half = half, radius = radius, lateral = Beside.lateralOf(self.vehicle, rig),
                       -- how far its front comes out beyond its way in the bend

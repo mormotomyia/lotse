@@ -199,12 +199,20 @@ end
 --- the network and the first rows are worked out a little each frame (features/no_stutter.feature): the steps of Lua's machine
 --- counted as in test_no_stutter.lua, 200000 are about a millisecond without the compiler
 function TestFieldWork:testNothingTakesLong()
+    self:takesNotLong({ dt = 1 / 60 }, 0.01)
+    -- nothing cut: the headland worked out, the crew round its first corners through the maize (team.Corner)
+    self:takesNotLong({ dt = 1 / 60, across = 120, length = 130, roundsCut = 0, openAround = 20, fills = { 0, 0 },
+                        place = { x = 1056.25, z = -1464.5, yaw = 0 },
+                        starts = { { x = -56.25, z = 150, yaw = math.pi }, { x = -60.25, z = 172, yaw = math.pi }, { x = 28, z = -16, yaw = 0 } } }, 0.05)
+end
+
+function TestFieldWork:takesNotLong(q, share)
     -- (the user, 2026-12-15: 5 ms a frame for the whole mod at most, 3 wanted: the crew 2 at most)
     local EVERY, MOST = 500, 2 * 200000
     local over = 0
     jit.off()
     jit.flush()
-    local w = byTheRoad({ dt = 1 / 60 })
+    local w = byTheRoad(q)
     local steps, most, at, phase = 0, 0, 0, nil
     local update = w.work.update
     w.work.update = function(work, dt)
@@ -215,7 +223,7 @@ function TestFieldWork:testNothingTakesLong()
         if steps > most then most, at, phase = steps, work.time, work.phase end
         if steps > MOST then over = over + 1 end
     end
-    local ok, why = pcall(function() w:run(240, function() return w.work.phase == "work" and w.crop:share() > 0.01 end) end)
+    local ok, why = pcall(function() w:run(400, function() return w.work.phase == "work" and w.crop:share() > share end) end)
     jit.on()
     debug.sethook()
     assert(ok, why)
