@@ -268,12 +268,13 @@ function Traffic:project(r, from, to)
     return bestD
 end
 
---- its published way: from `back` m behind it to `horizon` m ahead (a vehicle at its course's end: its body only)
+--- its published way: from `back` m behind it to `horizon` m ahead (a vehicle at its course's end, or one whose way nobody
+--- knows: its body only)
 function Traffic:register(r)
     local run, grid, id, R = r.run, self.grid, r.id, r.R
     local xs, zs, ss, n = run.xs, run.zs, run.ss, run.n
     local backS = r.s - r.back - 1
-    local frontS = r.done and (r.s + r.front + 1) or (r.s + r.horizon)
+    local frontS = (r.done or r.unknown) and (r.s + r.front + 1) or (r.s + r.horizon)
     if r.lo == nil then
         local lo, hi = r.cur, r.cur
         while lo > 1 and ss[lo] > backS do lo = lo - 1 end
@@ -330,11 +331,13 @@ function Traffic:place(r, prepared)
     Junctions.setup(self, r)
 end
 
---- a vehicle and its driver; opts.route: its route on the road network (node ids, setNetwork first)
+--- a vehicle and its driver; opts.route: its route on the road network (node ids, setNetwork first); opts.unknown: nobody
+--- knows its way (the player's compactor in a bunker silo, features/bunker_silo.feature): the others see its body where it
+--- is, nothing of where it goes; its own cap is worked out as anyone's (in the lab: a player who keeps rule A)
 function Traffic:add(vehicle, driver, opts)
     local id = #self.vehicles + 1
     local r = { id = id, vehicle = vehicle, driver = driver, course = driver.course, params = self.params,
-                level = 0, levelSince = -huge, slot = id % self.params.checkFrames, due = true, done = false,
+                unknown = opts and opts.unknown or nil, level = 0, levelSince = -huge, slot = id % self.params.checkFrames, due = true, done = false,
                 corners = {}, nCorners = 0, shapeFrame = -1, stamp = 0, list = {}, nList = 0,
                 route = opts and opts.route, net = (opts and opts.route) and true or false }
     self.vehicles[id] = r
@@ -803,7 +806,7 @@ function Traffic:check(r, gather)
     for i = 1, nc do
         local o = cands[i]
         cands[i] = nil
-        if o and not o.done and not o.held and not (o.team and o.team == r.team and not (r.net and o.net)) then
+        if o and not o.done and not o.held and not o.unknown and not (o.team and o.team == r.team and not (r.net and o.net)) then
             -- a merge or crossing, unless I am ahead of it on its way
             local sA, sB = self:findConflict(r, o, hitS)
             if sA and self:corridorHit(o, r) then sA = nil end

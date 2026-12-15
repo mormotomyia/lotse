@@ -95,6 +95,14 @@ local challenges, runs = {}, {}
 for _, name in ipairs(names) do
     local c = Json.decode(read(LAB .. "/challenges/" .. name .. ".json"))
     local r = Lab.runMany(c, { compact = true })
+    if r.bunker then
+        -- (a bunker silo's walls drawn as the challenge's obstacles: the page draws those; the drops are left out, too many)
+        local list = {}
+        for _, p in ipairs(c.obstacles or {}) do list[#list + 1] = p end
+        for _, w in ipairs(r.bunker.walls) do list[#list + 1] = w end
+        c.obstacles = list
+        r.bunker.drops = nil
+    end
     for _, v in ipairs(r.vehicles) do
         for _, sec in ipairs(v.course.sections) do
             local pts = {}

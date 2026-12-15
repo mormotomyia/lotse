@@ -322,8 +322,24 @@ function Pipe:observe(t, dt)
     if not self.crop and self.leader.driver:isFinished() then return end
     if self.crop then
         -- in the yard: it unloads
-        if self.team:isInYard(self.number) and math.abs(self.rig.speed) < 0.01 and self.fill > 0 then
-            self.fill = math.max(0, self.fill - dt / self.crop.field.unload)
+        local trips = self.team.pool.trips
+        local unloads
+        if trips then unloads = trips:unloads(self.number) else unloads = self.team:isInYard(self.number) and math.abs(self.rig.speed) < 0.01 end
+        if unloads and self.fill > 0 then
+            local drop = trips and trips.bunker and self.rig.trailerSpec.drop
+            if drop then
+                -- tipping at its rear while it drives (a bunker silo): where the litres land
+                local before, cap = self.fill, self.rig.trailerSpec.load.capacity
+                self.fill = math.max(0, self.fill - dt * drop.rate / cap)
+                local r = self.rig
+                local x, z = r.tx - math.sin(r.trailerYaw) * r.trailerRear, r.tz - math.cos(r.trailerYaw) * r.trailerRear
+                if self.drops then
+                    table.insert(self.drops, { x = x, z = z, litres = (before - self.fill) * cap, k = self.number, t = t,
+                                               yaw = r.trailerYaw, width = drop.width })
+                end
+            else
+                self.fill = math.max(0, self.fill - dt / self.crop.field.unload)
+            end
             if self.fill == 0 then self.trips = self.trips + 1 end
         end
         -- (several unloaders: the pipe is turned to one of them, the mod says which)
@@ -678,8 +694,10 @@ function Lab.byRoad(g, challenge)
             if r > radius then rig, radius = v, r end
         end
     end
-    local road, why = Trips.connect(g, field, field.at or { x = 0, z = 0, yaw = 0 }, Lab.routeNode(g, field.silo), rig)
+    local bunker = field.bunker and { area = field.bunker.area, hitsItself = Lab.bunkerRay(field.bunker) }
+    local road, why = Trips.connect(g, field, field.at or { x = 0, z = 0, yaw = 0 }, Lab.routeNode(g, field.silo), rig, bunker)
     assert(road, "field and road: " .. tostring(why))
+    if field.bunker then road.silo3 = Lab.bunkerOnField(field) end
     local silo = road.g.byId[road.silo]
     road.siloAt = { name = tostring(field.silo), x = silo.x, z = silo.z }
     local CELL, NEAR, cells = 20, 6, {}
@@ -695,6 +713,7 @@ function Lab.byRoad(g, challenge)
         end
     end
     function road.isOnRoad(x, z)
+        if road.silo3 and road.silo3.isOnYard(x, z) then return true end
         for _, l in ipairs(cells[cellOf(x, z)] or {}) do
             local a, b = l[1], l[2]
             local dx, dz = b.x - a.x, b.z - a.z
@@ -704,6 +723,134 @@ function Lab.byRoad(g, challenge)
         return false
     end
     return road
+end
+
+--[[
+A bunker silo of a challenge (features/bunker_silo.feature): field.bunker = { area = the game's inner area on the map, its
+three corners { sx, sz, wx, wz, hx, hz }, open = { front, back } (the world: which ends have no wall; the mod does not
+read it, it looks by the game's rays: Lab.bunkerRay) }. Here, in the field's frame, worked out by the lab on its own (the
+mod has team.Bunker): its walls 0.5 m thick (obstacles: touching one fails), whether a point is inside, where a
+discharge line lies in it, its yard (30 m round its ends, 25 m beside it: there one may drive, off the road).
+-> { length, width, walls, inner (polygon), frame(x, z) -> along, across (from the middle), at(along, across) -> x, z,
+     isOnYard(x, z) }
+]]
+function Lab.bunkerOnField(field)
+    local b, at = field.bunker, field.at or { x = 0, z = 0, yaw = 0 }
+    local s, c = math.sin(at.yaw or 0), math.cos(at.yaw or 0)
+    local function f(x, z) local dx, dz = x - at.x, z - at.z; return dx * c - dz * s, dx * s + dz * c end
+    local sx, sz = f(b.area.sx, b.area.sz)
+    local wx, wz = f(b.area.wx, b.area.wz)
+    local hx, hz = f(b.area.hx, b.area.hz)
+    local L, W = sqrt((hx - sx) ^ 2 + (hz - sz) ^ 2), sqrt((wx - sx) ^ 2 + (wz - sz) ^ 2)
+    local ux, uz, vx, vz = (hx - sx) / L, (hz - sz) / L, (wx - sx) / W, (wz - sz) / W
+    local out = { length = L, width = W }
+    function out.at(along, across)
+        local q = across + W / 2
+        return sx + ux * along + vx * q, sz + uz * along + vz * q
+    end
+    function out.frame(x, z)
+        return (x - sx) * ux + (z - sz) * uz, (x - sx) * vx + (z - sz) * vz - W / 2
+    end
+    local function p(a, q) local x, z = out.at(a, q); return { x = x, z = z } end
+    local T, H = 0.5, W / 2
+    out.walls = { { p(0, -H - T), p(L, -H - T), p(L, -H), p(0, -H) }, { p(0, H), p(L, H), p(L, H + T), p(0, H + T) } }
+    if not b.open.back then out.walls[#out.walls + 1] = { p(L, -H - T), p(L + T, -H - T), p(L + T, H + T), p(L, H + T) } end
+    if not b.open.front then out.walls[#out.walls + 1] = { p(-T, -H - T), p(0, -H - T), p(0, H + T), p(-T, H + T) } end
+    out.inner = { p(0, -H), p(L, -H), p(L, H), p(0, H) }
+    function out.isOnYard(x, z)
+        local along, across = out.frame(x, z)
+        return along > -30 and along < L + 30 and abs(across) < H + 25
+    end
+    return out
+end
+
+--- what the game's raycast says of a bunker silo of a challenge (team.SiloEnds): does a ray hit the silo's own walls (on
+--- the map, 2 m above the ground: its walls stand higher). The world's silo has end walls where field.bunker.open says
+--- an end is not open. -> hitsItself(ray)
+function Lab.bunkerRay(bunker)
+    local silo = Lab.bunkerOnField({ bunker = bunker })
+    return function(ray)
+        local ax, az = ray.x, ray.z
+        local bx, bz = ray.x + ray.dx * ray.length, ray.z + ray.dz * ray.length
+        local function side(px, pz, qx, qz, rx, rz) return (qx - px) * (rz - pz) - (qz - pz) * (rx - px) end
+        for _, wall in ipairs(silo.walls) do
+            for i, p in ipairs(wall) do
+                local q = wall[i % #wall + 1]
+                if side(ax, az, bx, bz, p.x, p.z) * side(ax, az, bx, bz, q.x, q.z) <= 0
+                        and side(p.x, p.z, q.x, q.z, ax, az) * side(p.x, p.z, q.x, q.z, bx, bz) <= 0 then
+                    return true
+                end
+            end
+        end
+        return false
+    end
+end
+
+--- the player's compactor (a vehicle with compactor = { passes, speed }): to and fro in the bunker silo, as a player would,
+--- its way known to nobody but the lab. Forwards from where all of it is inside (its front axle 7 m in) to 5 m before the
+--- far end, shifting from one of its three lanes to the next on the way in, backwards straight on that lane to where it
+--- began; its lanes 1 m off the walls. It never leaves the silo.
+--- -> its course's sections, the lanes of each forward section (by section index: { a, b }, across)
+function Lab.compactorCourse(silo, spec)
+    local c = silo.width / 2 - 1 - Vehicles.CHOPPER.bodyWidth / 2
+    local lanes, order = { -c, 0, c }, { 1, 2, 3, 2 }
+    local function point(e, across)
+        local x, z = silo.at(e, across)
+        return { x = x, z = z }
+    end
+    local eIn, eFar, from, to = 7, silo.length - 5, 12, 30
+    local sections, passes = {}, {}
+    for n = 1, (spec.passes or 60) do
+        local a, b = lanes[order[(n - 1) % 4 + 1]], lanes[order[n % 4 + 1]]
+        local fwd = {}
+        for e = eIn, eFar do
+            local t = math.max(0, math.min(1, (e - from) / (to - from)))
+            fwd[#fwd + 1] = point(e, a + (b - a) * t * t * (3 - 2 * t))
+        end
+        sections[#sections + 1] = { reverse = false, points = fwd }
+        passes[#sections] = { a = a, b = b }
+        sections[#sections + 1] = { reverse = true, points = { point(eFar, b), point(eIn, b) } }
+    end
+    return sections, passes
+end
+
+--- what the mod sees of the others (Trips' bodies): everyone's outline but `but`'s, as polygons
+function Lab.bodiesBut(all, but)
+    local out = {}
+    for _, rec in ipairs(all) do
+        if rec ~= but and rec.shape then
+            for _, c in ipairs(rec.shape.corners) do
+                out[#out + 1] = { { x = c[1], z = c[2] }, { x = c[3], z = c[4] }, { x = c[5], z = c[6] }, { x = c[7], z = c[8] } }
+            end
+        end
+    end
+    return out
+end
+
+--- the player on the compactor is polite: while an unloader is in the silo he does not drive into its lane (he sees which
+--- one it takes): he waits before a pass that would, or stops on one that shifts towards it
+function Lab.politePlayerWaits(rec, road)
+    local trips = road and road.trips
+    local b = trips and trips.bunker
+    local k = b and b.inside
+    local tip = k and trips.trip[k] and trips.trip[k].tip
+    local pass = tip and rec.passes[rec.driver:sectionIndex()]
+    if not pass then return false end
+    local silo = road.silo3
+    local e = silo.frame(rec.v.x, rec.v.z)
+    -- (the unloader's lane as the mod has it: across from the middle towards the game's width corner, as here)
+    -- (his rear swings out while he shifts from lane to lane: he starts no pass near it, he stops on one shifting towards it)
+    local near, swing = Vehicles.CHOPPER.bodyWidth / 2 + 1.45 + 0.5 + 0.1, 1.5
+    local o = tip.place.offset
+    return abs(o - pass.b) < near or e < 9 and (abs(o - pass.a) < near + swing or abs(o - pass.b) < near + swing)
+end
+
+--- the result's bunker silo: walls, inner area, where the wagons tipped (drops: { x, z, litres, unloader, t }), the places
+--- of the mod and how often each was tipped on
+function Lab.bunkerResult(road)
+    local b = road.trips.bunker
+    return { walls = road.silo3.walls, inner = road.silo3.inner, length = road.silo3.length, width = road.silo3.width,
+             drops = road.drops, places = b and b.places, count = b and b.count }
 end
 
 --- the lanes of the network where somebody drove, and 150 m round that: { { x, z, x, z, flags }, ... }
@@ -825,6 +972,7 @@ function Lab.runMany(challenge, opts)
     local traffic = o.traffic ~= false and Traffic.new(o.trafficParams) or nil
     local fullJudge = o.judge ~= "light"
     local g, road
+    local all = {}
     if challenge.network then
         g = Lab.network(challenge.network)
         if challenge.field and challenge.field.silo then
@@ -836,6 +984,12 @@ function Lab.runMany(challenge, opts)
             for k, val in pairs(challenge.field) do like.field[k] = val end
             like.field.gate = road.gate
             challenge = like
+            if road.silo3 then
+                local list = {}
+                for _, p in ipairs(challenge.obstacles or {}) do list[#list + 1] = p end
+                for _, p in ipairs(road.silo3.walls) do list[#list + 1] = p end
+                obstacles = Obstacles.new(list)
+            end
         end
         if traffic then
             traffic:setNetwork(g, AD.junctionAreas(g, { mode = challenge.junctionMode or "area" }))
@@ -857,7 +1011,7 @@ function Lab.runMany(challenge, opts)
     if challenge.field then
         challenge.field.unload = challenge.field.unload or 20
         for i, spec in ipairs(challenge.vehicles) do
-            if spec.vehicle == "chopper" then
+            if spec.vehicle == "chopper" and not spec.compactor then
                 local crew = { name = spec.name or tostring(i), spec = spec, bed = spec.bed or #crews + 1, makeRigs = {}, fills = {},
                                how = {}, unloaders = {} }
                 crews[#crews + 1], crewOf[crew.name] = crew, crew
@@ -918,12 +1072,14 @@ function Lab.runMany(challenge, opts)
         if road then
             assert(traffic, "a field by a road needs the traffic")
             road.trips = Trips.new(crews[1].team.pool, road, { areas = traffic.network.areas, maxCut = challenge.maxCut,
-                    prepare = function(k, sec, nodes, tick) return traffic:prepareRoad(crews[1].unloaders[k].index, sec, nodes, tick) end })
+                    prepare = function(k, sec, nodes, tick) return traffic:prepareRoad(crews[1].unloaders[k].index, sec, nodes, tick) end,
+                    bodies = function(k) return Lab.bodiesBut(all, crews[1].unloaders[k]) end })
+            if road.silo3 then road.drops = {} end
         end
     end
     local drivenDown, outside = {}, 0
     local nDriven = 0
-    local all = {}
+    local compactorPasses
     for i, spec in ipairs(challenge.vehicles) do
         local kind = spec.vehicle or "rig"
         local params
@@ -965,6 +1121,10 @@ function Lab.runMany(challenge, opts)
             for _, p in ipairs(course.sections[1].points) do
                 if p.s <= s0 then start = { x = p.x, z = p.z, yaw = p.yaw } end
             end
+        elseif spec.compactor then
+            local sections, passes = Lab.compactorCourse(assert(road and road.silo3, "a compactor needs a bunker silo"), spec.compactor)
+            course = Course.new(sections)
+            compactorPasses = passes
         else
             course = Course.new(spec.sections, { roundCorners = spec.roundCorners })
         end
@@ -993,7 +1153,8 @@ function Lab.runMany(challenge, opts)
             assert(r, "vehicle " .. rec.name .. ": no route")
             route = r.nodes
         end
-        if traffic then traffic:add(v, driver, route and { route = route } or nil) end
+        if traffic then traffic:add(v, driver, route and { route = route } or { unknown = spec.compactor and true or nil }) end
+        if spec.compactor then rec.compactor, rec.passes = spec.compactor, compactorPasses end
         if leader then
             rec.pipe = newPipe(rec, leader, spec.beside)
             if crew then
@@ -1021,7 +1182,7 @@ function Lab.runMany(challenge, opts)
             return traffic:prepareWay(unloaders[k].index, course, nil, yield, every, section)
         end)
         for _, rec in ipairs(unloaders) do
-            if not rec.pipe.team then rec.pipe.crop, rec.pipe.team = crop, crew.team end
+            if not rec.pipe.team then rec.pipe.crop, rec.pipe.team, rec.pipe.drops = crop, crew.team, road and road.drops end
         end
         ids[#ids + 1] = leader.index
         if traffic then traffic:setTeam(ids) end
@@ -1074,6 +1235,8 @@ function Lab.runMany(challenge, opts)
             rec.idx, rec.q = rec:observe(obstacles)
             if rec.tour then
                 allDone = false
+            elseif rec.compactor then
+                -- (it works on as long as the others do)
             elseif rec.driver:isFinished() then
                 rec.finishedAt = rec.finishedAt or t
             elseif not rec.frozen then
@@ -1109,7 +1272,8 @@ function Lab.runMany(challenge, opts)
             local v = rec.v
             rec.gap, rec.ahead = nil, nil
             rec.required = requiredGap(v.speed, v.deceleration)
-            if fullJudge and rec.q and not rec.driver:isFinished() then
+            -- (the player's compactor is not the mod's: rule A is judged for the others towards it, not for it)
+            if fullJudge and rec.q and not rec.driver:isFinished() and not rec.compactor then
                 local sec = rec.course.sections[rec.idx]
                 local width, front = judgeGeometry(v, sec.reverse)
                 local hw = width / 2 + Lab.MANY.sideMargin
@@ -1298,6 +1462,7 @@ function Lab.runMany(challenge, opts)
         for i, rec in ipairs(all) do
             local cap = traffic and traffic:cap(i) or nil
             if rec.teamCap then cap = min(cap or huge, rec.teamCap) end
+            if rec.compactor and Lab.politePlayerWaits(rec, road) then cap = 0 end
             local h = rec.hold
             if t < rec.startDelay or (h and t >= h.from and t < h.to) then cap = 0 end
             states[i].speedCap = cap
@@ -1338,7 +1503,10 @@ function Lab.runMany(challenge, opts)
     end
 
     local failures, vehicles, minGapMargin, finished = {}, {}, nil, true
-    for _, rec in ipairs(all) do closeEpisode(rec) end
+    for _, rec in ipairs(all) do
+        closeEpisode(rec)
+        if rec.compactor and not rec.driver:isFinished() then rec.driver:finish(); rec.finishedAt = t end
+    end
     for _, f in ipairs(breachFailures) do table.insert(failures, f) end
     for _, f in ipairs(touchFailures) do table.insert(failures, f) end
     for i, rec in ipairs(all) do
@@ -1451,6 +1619,7 @@ function Lab.runMany(challenge, opts)
     if stuck then table.insert(failures, string.format("stuck: no one moved for %.0f s (t=%.1f s)", o.stuckTime, t)) end
     return { finished = finished, passed = #failures == 0, failures = failures, time = t, vehicles = vehicles,
              stuck = stuck, field = field, trips = road and road.trips.log, network = road and Lab.networkNear(road, all), stands = stands, deadlocks = deadlocks, longStands = longStands,
+             bunker = road and road.silo3 and Lab.bunkerResult(road),
              metrics = metrics }
 end
 

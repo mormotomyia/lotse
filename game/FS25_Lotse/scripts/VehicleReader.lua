@@ -28,6 +28,7 @@ Where the numbers come from (names as in the game's scripts):
   maxArticulation      how far that joint lets it swing (implement.jointRotLimit)
   trailer axles        its wheels; steered ones: wheel.steering, spec_attachable.steeringAxle...; castering ones not
   load                 spec_fillUnit: where the game aims a chopper's pipe
+  drop                 its discharge (Lotse.BunkerSilos.discharge): l/s and how wide, where it tips (a bunker silo)
   header               the attached cutter: its working width (getAIMarkers), its size
   roadSpeed            AutoDrive's speed limit for the vehicle, without AutoDrive its top speed
 Steering: the game turns every steered wheel in proportion to rotatedTime, so between straight ahead and full lock they
@@ -158,8 +159,10 @@ local function trailerOf(object)
                        -- (the game does not steer them backwards behind a helper, whatever the trailer's file says)
                        backwards = false, rate = spec.steeringAxleAngleSpeed * 1000 }
     if not spec.steeringAxleAngleScaleSpeedDependent then steering.endSpeed = steering.startSpeed end
+    local drop = Lotse.BunkerSilos.discharge(object)
     return { axles = axles, steering = steering, length = hitchZ - rear, width = wide, track = track,
-             tyreRadius = radius, tyreWidth = width, load = loadOf(object, body, hitchZ), hitchZ = hitchZ }
+             tyreRadius = radius, tyreWidth = width, load = loadOf(object, body, hitchZ), hitchZ = hitchZ,
+             drop = drop and { rate = drop.rate, width = drop.width } or nil }
 end
 
 ---------------------------------------------------------------------------------------------------------------------

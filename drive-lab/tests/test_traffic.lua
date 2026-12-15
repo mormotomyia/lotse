@@ -105,6 +105,37 @@ function TestTraffic:testTheStopLineStaysUntilTheFirstOneIsPast()
     lu.assertEquals(t:lineFor(waits, first, 70), 70)
 end
 
+-- Scenario: The compactor is in the silo, its way unknown (features/bunker_silo.feature)
+function TestTraffic:testAVehicleWhoseWayNobodyKnows()
+    -- a rig down x = 0 towards +z; another one, its way known to itself only, crosses 40 m ahead from -x
+    local function setup(at, unknown, reverse)
+        local a = Vehicles.rig({ x = 0, z = 0, yaw = 0 })
+        local c = Vehicles.rig({ x = at, z = reverse and -40 or 40, yaw = math.pi / 2 })
+        a.speed, c.speed = reverse and -2 or 3, 3
+        local t = Traffic.new()
+        local own = reverse and { { reverse = true, points = { { x = 0, z = a.tz }, { x = 0, z = -100 } } } } or straight(0, 0, 100)
+        t:add(a, Driver.new(a, Course.new(own), { speed = 3, reverseSpeed = 2 }))
+        t:add(c, Driver.new(c, Course.new({ { points = { { x = at, z = c.z }, { x = 80, z = c.z } } } }), { speed = 3 }),
+              { unknown = unknown })
+        t:update(0.05)
+        return t
+    end
+    -- known, their ways cross ahead: one of them waits for the other there
+    lu.assertEquals(setup(-20, false):yieldTo(1), 2)
+    -- unknown: only where it is counts, and it is not on the way yet
+    local t = setup(-20, true)
+    lu.assertNil(t:yieldTo(1))
+    lu.assertNil(t:ahead(1))
+    -- its body on the way ahead: rule A to it, front to rear
+    t = setup(0, true)
+    lu.assertEquals(t:ahead(1), 2)
+    lu.assertTrue(t:gap(1) > 30 and t:gap(1) < 40, t:gap(1))
+    -- backwards the same, from the wagon's rear on
+    t = setup(0, true, true)
+    lu.assertEquals(t:ahead(1), 2)
+    lu.assertTrue(t:gap(1) > 15 and t:gap(1) < 40, t:gap(1))
+end
+
 function TestTraffic:testItFindsWhoIsFirstOnItsWayAheadAndNotWhoIsBesideIt()
     local a = Vehicles.rig({ x = 0, z = 0, yaw = 0 })
     local b = Vehicles.rig({ x = 0, z = -40, yaw = 0 })

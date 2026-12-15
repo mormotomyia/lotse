@@ -183,6 +183,9 @@ Vehicles.TRAILERS = {
         -- cargos750.xml, fillUnit: capacity 44500; autoAimTargetNode startZ 2.2, endZ -5.15, startPercentage 25:
         -- where the game aims a chopper's pipe (hitch z +4.105)
         load = { first = 1.905, last = 9.255, startFill = 0.25, capacity = 44500 },
+        -- cargos750.xml dischargeNode: emptySpeed 3178 l/s (empty in 14 s), <info width="2.5"/> (the game halves it each side:
+        -- a line 2.5 m wide), at the very rear (cargos750.i3d dischargeNode01 z -6.05)
+        drop = { rate = 3178, width = 2.5 },
     },
     -- Claas Cargos 760 (cargos/cargos760.xml): 3 axles, front steered with the turn (scale 0.2, 20 deg), middle
     -- fixed, rear against it (-0.7, 15 deg); hitch z +5.251, wheels z -0.554, -2.101, -3.629, size 11.5 x 2.75
@@ -196,6 +199,8 @@ Vehicles.TRAILERS = {
         drawbar = { length = 1.81, width = 0.6 },
         -- cargos760.xml: capacity 51000; startZ 3.3, endZ -5.2 (hitch z +5.251)
         load = { first = 1.951, last = 10.451, startFill = 0.25, capacity = 51000 },
+        -- cargos760.xml dischargeNode: emptySpeed 3642 l/s (empty in 14 s), <info width="2.5"/>
+        drop = { rate = 3642, width = 2.5 },
     },
 }
 
@@ -225,6 +230,9 @@ function Vehicles.trailer(spec)
              towbarLength = bar, towbarWidth = t.drawbar and t.drawbar.width or 0.4,
              -- where the pipe is aimed at, m behind the hitch: `first` until it is startFill full, at `last` when full
              load = withBox(t.load or { first = bar + 1, last = pivot + rear - 1, startFill = 0.25, capacity = 40000 }),
+             -- where it tips at its rear (a bunker silo, team.Bunker): l/s, m wide; the game's defaults (Dischargeable.lua:86,
+             -- 91): its capacity a second, 1 m
+             drop = t.drop or { rate = t.load and t.load.capacity or 40000, width = 1 },
              track = t.track or 2.4, tyreRadius = t.tyreRadius or 0.6, tyreWidth = t.tyreWidth or 0.5,
              name = type(spec) == "string" and spec or t.name }
 end

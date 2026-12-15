@@ -103,7 +103,8 @@ end
 --- the specialization classes whose functions a vehicle with these specs has
 local CLASSES = { spec_wheels = "Wheels", spec_attacherJoints = "AttacherJoints", spec_attachable = "Attachable",
                   spec_aiJobVehicle = "AIJobVehicle", spec_aiDrivable = "AIDrivable", spec_drivable = "Drivable",
-                  spec_motorized = "Motorized", spec_fillUnit = "FillUnit", spec_aiImplement = "AIImplement" }
+                  spec_motorized = "Motorized", spec_fillUnit = "FillUnit", spec_aiImplement = "AIImplement",
+                  spec_dischargeable = "Dischargeable" }
 
 --- what other mods add to the game's vehicles and this one looks for: not there without them
 Vehicle.OF_OTHER_MODS = { ad = "AutoDrive" }
@@ -157,6 +158,44 @@ local function loadWheels(game, vehicle, xml, which)
         vehicle.spec_wheels.wheels[w + 1] = wheel
         w = w + 1
     end
+end
+
+--- its discharge nodes, as Dischargeable:onLoad and :loadDischargeNode read them (Dischargeable.lua:220-311, 722-765),
+--- its first configuration: spec_dischargeable = { dischargeNodes, currentDischargeNode, currentDischargeState,
+--- isDischargeAllowed }, each node { node, fillUnitIndex, emptySpeed (l/ms), info = { node, width, length, zOffset,
+--- yOffset } }. Rebuilt, as the zip leaves them out (Dischargeable.lua:14-39 are blank): DISCHARGE_STATE_OFF, _OBJECT,
+--- _GROUND (0, 1, 2 as in FS22's scripts); Platform.gameplay.dischargeSpeedFactor (the engine's; 1 assumed). -> is there one
+local function loadDischargeable(G, vehicle, xml, components, mappings)
+    local base = "vehicle.dischargeable.dischargeableConfigurations.dischargeableConfiguration(0)"
+    if not lookup(xml.doc, base) then base = "vehicle.dischargeable" end
+    if not lookup(xml.doc, base .. ".dischargeNode(0)") then return false end
+    local D = G.Dischargeable
+    D.DISCHARGE_STATE_OFF, D.DISCHARGE_STATE_OBJECT, D.DISCHARGE_STATE_GROUND = D.DISCHARGE_STATE_OFF or 0, D.DISCHARGE_STATE_OBJECT or 1, D.DISCHARGE_STATE_GROUND or 2
+    G.Platform.gameplay.dischargeSpeedFactor = G.Platform.gameplay.dischargeSpeedFactor or 1
+    local spec = { dischargeNodes = {}, currentDischargeState = D.DISCHARGE_STATE_OFF, isDischargeAllowed = true }
+    for n = 0, 20 do
+        local entry = lookup(xml.doc, base .. ".dischargeNode(" .. n .. ")")
+        if not entry then break end
+        local a = entry.attrs
+        local node = Scene.indexToObject(components, a.node, mappings)
+        local info = child(entry, "info")
+        local i = info and info.attrs or {}
+        local infoNode = i.node and Scene.indexToObject(components, i.node, mappings) or nil
+        if infoNode == nil then
+            infoNode = G.createTransformGroup("dischargeInfoNode")
+            G.link(node, infoNode)
+        end
+        local unit = lookup(xml.doc, "vehicle.fillUnit.fillUnitConfigurations.fillUnitConfiguration(0).fillUnits.fillUnit(" .. (tonumber(a.fillUnitIndex or 1) - 1) .. ")")
+        local capacity = unit and unit.attrs.capacity
+        table.insert(spec.dischargeNodes, {
+            node = node, fillUnitIndex = tonumber(a.fillUnitIndex),
+            emptySpeed = tonumber(a.emptySpeed or capacity) / 1000 * G.Platform.gameplay.dischargeSpeedFactor,
+            info = { node = infoNode, width = tonumber(i.width or 1) / 2, length = tonumber(i.length or 1) / 2,
+                     zOffset = tonumber(i.zOffset or 0), yOffset = tonumber(i.yOffset or 2) } })
+    end
+    spec.currentDischargeNode = spec.dischargeNodes[1]
+    rawset(vehicle, "spec_dischargeable", spec)
+    return true
 end
 
 function Vehicle.load(game, files)
@@ -234,6 +273,7 @@ function Vehicle.load(game, files)
     for _, spec in ipairs(files.specs or {}) do vehicle[spec] = {} end
 
     strictly(game, vehicle, specs)
+    if loadDischargeable(G, vehicle, xml, components, mappings) then specs[#specs + 1] = "spec_dischargeable" end
 
     -- the attacher joints
     local i = 0
