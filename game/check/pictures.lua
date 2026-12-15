@@ -127,6 +127,12 @@ window("5-pause", function(world, office)
     office.desk:press("first")
     office.desk:update(6.4)
 end)
+window("7-dazu-waehrend-es-laeuft", function(world, office)
+    with(office, world, "j1", "f1", "f2")
+    office.desk:press("start")
+    world.states = { j1 = "works", f1 = "works", f2 = "toSilo" }
+    world.sitsIn = "a1"
+end)
 
 do
     local world = example()
