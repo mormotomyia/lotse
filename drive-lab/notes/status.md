@@ -1,10 +1,17 @@
-# Where the Lotse stands (2026-12-15, evening)
+# Where the Lotse stands (2026-12-15, night)
 
 Current state: branch `plan-in-slices` (worktree `fs25-ai-perf-lanes`). Everything is local, nothing pushed, nothing installed.
 `main` is still the state of 2026-12-13 (710fa56). Merged into it today: `crews-in-game`, `order-window`, `bunker-silo`, and
-wired together. Not merged: `headland` (still worked on elsewhere).
-Suite at 15c02f5: 864 luaunit and 34 Pester tests green (luajit drive-lab/tests/run.lua); the touched ones (driver, field work, crews, bunker silo, order, silo trips, silo by road: 149) also with the modules as converted for the game (game/check/lab_in_game_lua.lua). The mod builds (`tools/build-lotse.ps1`, dist/FS25_Lotse.zip, not installed) and the mod as
-built passes all 84 `test_game_*` tests with the game's own scripts.
+wired together; then `headland` (897e389, merge 359906a) and wired into the game side.
+Suite at c11d68c: 890 luaunit and 34 Pester tests green (luajit drive-lab/tests/run.lua; the test_game_* ones there
+skipped without build/gamesource, run by the build). With the modules as converted for the game (game/check/lab_in_game_lua.lua),
+the touched ones (field work, field shape, headland, crews, silo trips, silo by road): 100 of 101; red there:
+TestFieldWork.testNothingTakesLong with nothing cut, one frame of 439000 steps (limit 400000) when the unloader that stood
+off the field comes onto the road (FieldWork:fetch, Trips:comesFrom: Traffic works out its whole way in that frame).
+The mod builds (`tools/build-lotse.ps1`, dist/FS25_Lotse.zip, not installed) and the mod as built passes all 84 `test_game_*`
+tests with the game's own scripts.
+Measured after the merge: the headland sweep (`notes/headland-tools/sweep.lua`) 90 of 90 clean; by road (`road.lua`) 7 of 7
+clean (120x200 with three: 2003 s, was red); `tools/sweep_several.lua` 60 of 60 clean (field 51 broke rule A after the merge: fixed, c11d68c).
 
 The first version in the game, agreed with the user: `features/orders.feature`. Status notes of the merged branches (kept for
 their details): `crews-in-game-status.md`, `order-window-status.md`, `bunker-silo-status.md`.
@@ -39,6 +46,17 @@ their details): `crews-in-game-status.md`, `order-window-status.md`, `bunker-sil
 - The crew sees every other vehicle within 150 m by its outline (`Crew.others`): rule A towards them, and a lane of the bunker
   silo is only taken when it is free of the player's compactor.
 
+- The headland (merged 2026-12-15, `headland-status.md`): a field with nothing cut; the chopper cuts the headland itself,
+  as wide as the rigs need to turn; a full one that cannot turn round leaves over the field's edge onto open ground or,
+  by a road, where a track joins it. In the game: `work.FieldShape` takes crop up to the edge (or the player's "no round
+  cut") as nothing cut, open ground where nothing stands 20 m beyond the strip (`game-assumptions.md` 6); a part of the
+  headland cut is refused. `work.FieldWork` makes the field with `team.Headland`; only the chopper and the one at its
+  pipe (by road) drive to their places, the others come by road (one that stands off the field is fetched onto the road);
+  the header is down round the corners through the maize; at the end the last full one leaves round the chopper.
+  `TestFieldWork.testNothingCutByRoad`. Fixed on the way: Corner.follow took up to 25 ms in one frame (now in the row's
+  job), one that comes in waited before the gate only while the chopper drove forwards (the red run by road), field 51 of
+  the sweep of several choppers (a full one left 4.7 m before the chopper's header at the end of its bed, since f900b31).
+
 ## Only assumed about the game (the zip of its scripts does not have it, or it never ran)
 - Nothing has run in the real game. `FieldReader` and `Machines` never ran on the game's code (fields, density maps, header,
   pipe, wagon are replaced in `test_game_crew.lua`); the crew was driven in the check only up to the first row, not by road.
@@ -53,18 +71,25 @@ their details): `crews-in-game-status.md`, `order-window-status.md`, `bunker-sil
 - Textures and key names of the GUI guessed.
 
 ## Left before a first build the user can try
-- Merge `headland`: the chopper cuts the headland itself. Without it the field's headland has to be cut already.
+- Where the gate is: the mod puts it (FieldAccess.find, the best way by road), the chopper and the one at its pipe have to
+  stand near it at the start (on the track beyond it in `testNothingCutByRoad`). From the far side of the field they find
+  no way round it (work.Approach plans locally). To decide: the gate nearest the chopper, or the rigs driven to it.
+- Preparing a field with nothing cut takes about 60 s of game time at 1 ms a frame (team.Headland drives the corner in
+  thought for each number of rounds); the crew stands meanwhile.
+- Frames over the crew's 2 ms on a field with nothing cut, after the start: 2.3 to 3.6 ms when an unloader's way by road
+  grows (traffic.Traffic:wayGrew, RowTeam's courses) and while a corner is worked out (team.Corner, sliced but heavy).
+  Only the start is checked by `testNothingTakesLong`; in the game's Lua the fetch onto the road at the start is over too
+  (above).
 - The marker of a bunker silo has to lie before one of its ends, outside it; ending the way by road before a marker inside is
   not built.
 - Frames: single frames of 7 to 14 ms in Luau were measured on a busy machine (`game/check/luau_times.lua`): to be measured
   again when it is idle (ceiling 5 ms for the whole mod, 3 wanted).
-- Rigs that stand elsewhere at the start (also after loading a savegame): only from the headland. Combines are not driven.
+- Rigs that stand elsewhere at the start (also after loading a savegame): on a cut headland, or near the gate. Combines are not driven.
 - Then: build, install only after the user's go, restart FS25 (the game keeps mods read at start).
 
 ## Still open from before
-- `headland` (0250ee7 when last seen here): red "no way off the field" in round 2 with an Axion 960 or a Fendt 930, gap breaches
-  with Fendt 930 and Cargos 760, `tests/test_headland.lua` not written. To ask the user: nobody can turn round in the first round,
-  so if it holds more than all the wagons there, the mod does not start and says so; is that all right?
+- The headland's own list (`headland-status.md`, next steps): a side closed by a building or fence (@wanted), several
+  choppers on one headland, some of the headland cut already, the challenge and the viewer of a whole field.
 - Gap breaches between other rigs at three junctions of the network (lesson 4, `features/silo_by_road.feature`).
 
 ## Noted by the user (2026-12-15), for later

@@ -86,3 +86,11 @@ FS25_AutoDrive.AutoDrive` (`Courseplay.lua:123`); `ADGraphManager` is a global o
 (`createNode`, `GraphManager.lua:984-996`; loaded so in `XML.lua:430-473`). `getMapMarkers()` returns
 `{ id, name, group, markerIndex }` (`GraphManager.lua:367-372`, `XML.lua:491`). The table only exists under the zip's
 own name `FS25_AutoDrive` (AutoDrive warns otherwise, `register.lua:363-378`); the user's zip has that name.
+
+## 6. Open ground round a field with nothing cut (2026-12-15, with the headland)
+
+**Assumed, not checked.** A full unloader that cannot turn round on the headland leaves the field over its edge
+(features/headland.feature; the user: a field is open to the outside nearly everywhere). `work.FieldShape.open` counts a
+field as open when `FieldReader`'s `isFree` (overlapBox: static objects, buildings, trees) finds nothing 20 m beyond
+the strip all round. Not seen there: a neighbour's crop, water, ditches, slopes, the edge of the map. Where something is
+in the way the field counts as closed and a full one goes round to the gate (as without open ground in the lab).

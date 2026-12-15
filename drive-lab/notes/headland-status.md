@@ -39,6 +39,11 @@ Decided by the user: the field is open outward by roads too. The road of the net
   ahead of the crew). Without open ground (OPEN=0) that run is clean (1710 s).
 - At (1056.25, -1512) 200x300 lies over 67 nodes of the network (a road through the field): the lab refuses that now.
 
+## Merged (2026-12-15, night)
+Into `plan-in-slices` (merge 359906a), wired into the game side (work.FieldShape, work.FieldWork): see status.md.
+There, 120x200 by road with three unloaders is clean (03898e4: the one that comes in waits before the gate while the
+chopper backs up in the corner by it); the sweep 90 of 90, by road 7 of 7.
+
 ## What is red
 Nothing in the sweep or the suite (705 tests on 0fbefd0, all green). By road: 120x200 with three unloaders.
 
