@@ -52,7 +52,9 @@ end
 
 function Behind:update(fill)
     local B, D, chopper, rig = Behind.DEFAULTS, self.D, self.chopper, self.rig
-    local behind = self.alongChopper() - self.distance - self.alongRig()
+    -- (self.extra: m further back than its place it keeps now, as far as the pipe reaches)
+    local extra = self.extra or 0
+    local behind = self.alongChopper() - self.distance - extra - self.alongRig()
     local vc, vr = math.max(0, chopper.speed), math.abs(rig.speed)
     local closing = behind > 0 and math.min(B.gain * behind, math.sqrt(2 * B.braking * behind)) or B.gain * behind
     local rigSpeed = math.max(0, math.min(B.catchUpSpeed, vc + closing))
@@ -60,7 +62,7 @@ function Behind:update(fill)
     local reached = Behind.reaches(chopper, rig, fill)
     local chopperSpeed = 0
     if reached then
-        local room = self.slack - behind + vr * vr / (2 * rig.deceleration)
+        local room = self.slack - behind - extra + vr * vr / (2 * rig.deceleration)
         chopperSpeed = Beside.stopWithin(room, chopper.deceleration, D.reactionTime)
         if fill >= D.fullFill then
             chopperSpeed = 0

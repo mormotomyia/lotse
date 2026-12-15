@@ -30,6 +30,11 @@ next to it, field.others(). pass.strip: how wide the harvested strip beside a pa
 pull out there); pass.opens: none at all. There the unloaders drive behind the chopper, each on its own side of the lane
 (row.slots), and a full one follows to the end.
 
+The headland first (field.outer: all of the maize, field.rounds: rounds of it, team.Headland; features/headland.feature):
+pass.opens in its first round, there they drive behind the chopper too, a full one follows round to the gate. Where a row
+begins in a bend through the maize (pass.through; team.Corner) the unloaders go round on the outside and nobody crosses
+another's way: one way, no order. The chopper stands at row.standAt, backed up, until the one at the pipe is in its place.
+
 There are several ways for each turn (Rows.attempts): team.RowTeam drives them in thought and takes one.
 
 Where the next one takes over (team.Changes; features/change_wagons.feature):
@@ -44,7 +49,7 @@ rows[i] = { pass (team.Pattern), course (the row for team.Beside), side, left (1
   (along the row), chopperSection, corner, ground (the polygons nobody may be on in the turn after it), and for the
   unloaders: crew (the one at the pipe, the next one, as they come into it), rigStart (along the row: where the one at
   the pipe comes in), rigSections, enters, lanes (by unloader: its section beside this row, where it comes onto
-  its lane, how far to the left that is);
+  its lane, how far to the left that is), bends (by unloader: the one through the maize it came in by, team.Corner);
   after Rows:turn: after (the crew of the turn after it), way (team.Beside's, of the one at the pipe at its end), rigEnd,
   change (team.Changes), wayOut (within the row: the full one's way), from (the chopper's place along the row where the
   change begins), leavesAt, bendFrom }
@@ -56,6 +61,7 @@ local Beside = require("team.Beside")
 local Behind = require("team.Behind")
 local Round = require("team.Round")
 local Pattern = require("team.Pattern")
+local Corner = require("team.Corner")
 local Thinking = require("team.Thinking")
 
 local Rows = {}
@@ -88,15 +94,52 @@ Rows.DEFAULTS = {
     runOn = 4,              -- m the full one drives straight on before its way off the field begins
     crosses = 6,            -- m past the row's end the full one may cross in front of the chopper
     settleOut = 18,         -- m it drives on out there before it turns off (pulled out at once, full)
+    byTheGate = 200,        -- m of its way to the yard at most if it turns off by the gate there (past it: once more round the field)
+    crewsRoom = 8,          -- m beside the maize, for the crew and whoever passes it
+    settleRound = 6,        -- m ... where it has to go round a corner of the headland
     runOut = 10,            -- m past the end of a row an unloader's way goes until the turn after it is planned
     laneBack = 60,          -- m back along that lane it keeps clear of it
     laneGap = 1,            -- m between the full one, pulled out, and the lane its way off the field keeps clear of
     slotAir = 0.4, slotMost = 2.2, -- m between an unloader in the lane between two beds and the maize; from the middle, at most
+    stopsRound = 48,        -- ... and on the headland's first round: from there it can still change to the other side of the lane
     stopsBefore = 22,       -- m before the end of the row one that is on its way alone stops at the latest
     parks = 45,             -- m back into its bed a chopper reverses when that is done
+    oneWay = { 4.5, 5.2, 3.8 },                     -- team.Round's, on the first rounds of the headland
+    sideMargin = 0.3,       -- m it keeps to the standing chopper on its way off from behind it (and team.Round's clear: rule A at the side)
+    roadAside = 2,          -- m beside the middle of the open ground round the field its way along it may be too (Rows:outward) ...
+    outwardOn = { 24, 34 }, -- ... and m further on than where it sets off it is on that way
+    exitsTried = 6,         -- by a road of the network: so many of the nearest places to leave over the edge are tried
+    pastPlace = 12, turnsRound = 60,    -- m beyond where a way back comes onto the lane ahead of the crew it keeps off that
+                                        -- lane, and so far
+    clearOfHeader = 1,      -- m its front stays behind the chopper's header, standing beside it in a corner through the maize
     with = { 10, 12, 14 }, against = { 3, 4.5 },    -- team.Round's, with several crews: two can always pass each other
     toMiddle = 24,          -- m before its end in which a full one comes to the middle of that lane
     opensIn = 5,            -- m straight before that lane, after the bend into it
+    throughRadius = 8.2,    -- m, the chopper's bend through the maize (wider: its header leaves a piece standing outside) ...
+    short = 0.1, ontoLine = 8, -- ... it ends so far short of its line (the steering lags: it comes out beyond), and m until it is on it
+    cutsOn = 0.2,           -- m the header goes on past the edge of the field before the chopper backs up, ...
+    cutsOver = 0.65,        -- ... further in past the end of the maize: what the bend on the round before has left there
+    pastHeader = 0.6,      -- m more than half the header and half itself an unloader is beside a chopper that backs up (rule A: 0.5)
+    toEdge = 0.4,           -- m of the grass that has to be left beside it
+    toGrass = 35,           -- m an unloader takes to come out onto the grass before a corner of the first round, at least ...
+    steeper = 5.5,          -- ... or so many times as far as it goes to the side
+    inReach = 0.8,          -- m of the pipe's reach kept in hand while the chopper backs up
+    wider = 1.05,           -- times the rig's tightest bend: round such a corner
+    fallsOver = 24,         -- m of the chopper's before the end of the row it falls back over
+    entersAt = 0,           -- m: they come in so far beside the middle of the gate, to where the chopper drives on
+    outerRadius = 15,       -- m
+    tighterBends = { 1, 0.95, 0.9 },    -- times its bend round a corner through the maize, where there is no room for that
+    roomAhead = 6.2,        -- m from its front to the chopper's header, standing or nearly: rule A
+    stopsWithin = 0.3,      -- m past the end of its work the chopper stops
+    besideThem = 40,        -- m on from where a full one is out beside the others its wagon may cut in over their lane: it is ahead of them
+    behindIt = 7,           -- m from its front to a chopper's rear an unloader is out on the grass where it goes past it
+    pastFull = 12,          -- m from where a full one stands in their lane to where the next one changes to the other side before it
+    toSide = 22,            -- m to change from one side of the lane to the other on the headland's first round
+    straightOn = 8,         -- m it drives straight on out there, at least
+    ontoGrass = 75, slotShort = 2.5, -- m: is the first row shorter, the one at the pipe drives so far beside the chopper's way there
+    twoLanes = 80,          -- m of the first row, at least, for them to drive beside each other there
+    startBehind = 2,        -- m more than its place the one at the pipe sets off behind the chopper: rule A's gap, standing
+    startGap = 24,          -- m from one to the next that set off by the gate
 }
 
 local sin, cos, pi, min, max = math.sin, math.cos, math.pi, math.min, math.max
@@ -116,10 +159,13 @@ local CORNER = { { corner = "loop" }, { corner = "loop", tighter = 0.92 } }
 for _, from in ipairs({ -9, -4, 0, 5, 10 }) do
     for _, settle in ipairs({ 5, 8 }) do CORNER[#CORNER + 1] = { corner = "shortest", from = from, settleRig = settle } end
 end
+local THROUGH = { { through = true } }
 --- round a corner from one pass to the next (or back the other way)
 function Rows.isCorner(pass, nextPass) return math.cos(nextPass.yaw - pass.yaw) > -0.7 end
 
-function Rows.attempts(corner)
+--- through: the next row begins in a bend through the maize
+function Rows.attempts(corner, through)
+    if through then return THROUGH, 1 end
     local out = {}
     for _, list in ipairs({ corner and CORNER or BACK, PLANNED }) do
         for _, t in ipairs(list) do out[#out + 1] = t end
@@ -145,6 +191,15 @@ function Rows.block(field)
 end
 
 function Rows.passes(field)
+    if field.outer then
+        local passes = Pattern.headland(field.outer, field.width, { rounds = field.rounds, gate = field.gate, radius = Rows.DEFAULTS.throughRadius,
+                over = Rows.DEFAULTS.ontoLine, front = field.front, pattern = field.pattern, passes = field.rows })
+        for i, p in ipairs(passes) do
+            p.number = i
+            p.strip = p.opens and 0 or p.round <= field.rounds and (p.round - 1) * field.width + field.strip or math.huge
+        end
+        return passes
+    end
     local passes = Pattern[field.pattern or "rows"](Rows.block(field), field.width, field.rows)
     for i, p in ipairs(passes) do
         -- (a bed: up its left side, down its right one; what stands next to it is cut by its chopper in turn with this one:
@@ -187,9 +242,57 @@ local function othersOf(field, j)
     return out
 end
 
+--- what of the headland's first round still stands when the chopper has cut `cut` m of row i: polygons
+function Rows:uncut(i, cut)
+    local out, pass, w = {}, self.passes[i], self.field.width / 2
+    if not pass.round or pass.round > 1 then return out end
+    for j = i, #self.passes do
+        local p = self.passes[j]
+        if p.round > 1 then break end
+        if p.maize then
+            -- (in the row it is in: what is left of it from where it has cut to)
+            local cx, cz = Pattern.at(p, j == i and cut or -math.huge, 0)
+            local fx, fz = math.sin(p.yaw), math.cos(p.yaw)
+            for _, o in ipairs(p.others) do
+                local x0, x1, z0, z1 = o.x0, o.x1, o.z0, o.z1
+                if j == i and math.abs(fz) > 0.5 then
+                    if fz > 0 then z0 = max(z0, cz) else z1 = min(z1, cz) end
+                elseif j == i then
+                    if fx > 0 then x0 = max(x0, cx) else x1 = min(x1, cx) end
+                end
+                if x1 > x0 and z1 > z0 then out[#out + 1] = polygon(x0, x1, z0, z1) end
+            end
+        else
+            local x0, z0 = Pattern.at(p, j == i and min(cut or 0, p.length - 1) or 0, -w)
+            local x1, z1 = Pattern.at(p, p.length, w)
+            out[#out + 1] = polygon(min(x0, x1), max(x0, x1), min(z0, z1), max(z0, z1))
+        end
+    end
+    return out
+end
+
+--- the block of maize that stands (with Rows:uncut) while the chopper is in row i: on the headland's first round they drive
+--- in what it has cut of its row already
+function Rows:standingIn(i, standing)
+    local pass = self.passes[i]
+    return pass.round == 1 and not pass.maize and self.passes[i + 1].standing or standing or pass.standing
+end
+
+--- along row i: where unloader k is at the pipe of the chopper standing there, `cut` m of it cut
+function Rows:atPipe(i, k, fill, cut)
+    if self.passes[i].round == 1 then return cut - self.headerFront - Behind.distance(self.vehicle, self.units[k].rig) end
+    return self:place(k, fill, cut - self.headerFront)
+end
+
+--- the same, the chopper standing `along` row i, as far as it drives up to it (team.Beside's place)
+function Rows:standsAtPipe(i, k, fill, along)
+    if self.passes[i].round == 1 then return self:atPipe(i, k, fill, along + self.headerFront) end
+    return self:place(k, fill, along - Beside.DEFAULTS.back)
+end
+
 --- the outer edge of what may be driven on
 function Rows.edge(field)
-    local b, out = field.whole or Rows.block(field), field.headland + field.strip
+    local b, out = field.whole or Rows.block(field), (field.headland or 0) + field.strip
     return { x0 = b.x0 - out, x1 = b.x1 + out, z0 = b.z0 - out, z1 = b.z1 + out }
 end
 
@@ -201,6 +304,7 @@ function Rows.ground(field, pass)
     local all = { polygon(open and x0 or s.x0, s.x1, s.z0, s.z1), polygon(x0, x1 + 5, z1, z1 + 5),
                   polygon(x0, x1 + 5, z0 - 5, z0), polygon(x1, x1 + 5, z0, z1) }
     if not open then all[#all + 1] = polygon(x0 - 5, x0, z0, z1) end
+    for _, o in ipairs(pass.others or {}) do all[#all + 1] = polygon(o.x0, o.x1, o.z0, o.z1) end
     for _, p in ipairs(othersOf(field, pass.number)) do all[#all + 1] = p end
     return all
 end
@@ -311,15 +415,36 @@ function Rows:chopperWay()
         local function at(along, aside) return Pattern.at(pass, along, aside) end
         local x0, z0 = at(-20)
         local x1, z1 = at(L + 20)
+        local nextPass = self.passes[i + 1]
+        local through = nextPass and nextPass.through
         local row = { number = i, pass = pass, side = pass.side, left = pass.side == "left" and 1 or -1, length = L,
                       course = Course.new({ { points = { { x = x0, z = z0 }, { x = x1, z = z1 } } } }, Thinking.SLICED),
                       workFrom = -self.headerFront, workTo = L - self.headerBack, standAt = self.stand,
                       chopperSection = #self.chopper, crew = {}, rigSections = {}, enters = {}, lanes = {},
-                      slots = {}, nextSlot = 1 }
+                      slots = {}, nextSlot = 1, bends = {}, maize = pass.maize or L }
         self.rows[i] = row
-        add(cs, at(i == 1 and self.stand or self.stand - D.settleLeast))
-        add(cs, at(L - self.headerBack + 0.5))
-        local nextPass = self.passes[i + 1]
+        if pass.maize then
+            -- (the rest of it is cut already: on to the next corner)
+            row.workTo = pass.works - self.headerFront
+        elseif through or pass.round and not nextPass then
+            row.workTo = L - self.headerFront + (pass.round == 1 and D.cutsOn or D.cutsOver)
+        end
+        if pass.through then
+            local C = Corner.chopper(self.field.width, D.throughRadius, pass.entry and 1 or -1,
+                    pass.entry and Corner.strip(self.vehicle, D.throughRadius) or -D.short, D.ontoLine)
+            row.curve, row.standAt = C, C.line
+            for s = -D.settleLeast, C.length + C.over, 0.5 do add(cs, at(Corner.at(C, s))) end
+            local points = {}
+            for s = -20, C.length + C.over, 0.5 do
+                local x, z = at(Corner.at(C, s))
+                points[#points + 1] = { x = x, z = z }
+            end
+            points[#points + 1] = { x = x1, z = z1 }
+            row.course, row.curveAt = Course.new({ { points = points } }), 20
+        else
+            add(cs, at(i == 1 and self.stand or self.stand - D.settleLeast))
+        end
+        add(cs, at(min(L, row.workTo + (row.workTo < L - self.headerBack and through and D.stopsWithin or 0.5))))
         if not nextPass and self.field.whole then
             -- (its bed is done: back into it, out of everybody's way)
             add(cs, at(L - 1))
@@ -328,7 +453,10 @@ function Rows:chopperWay()
             add(cs, at(max(L - D.parks, 5)))
             break
         end
-        if not nextPass then add(cs, at(L + self.over)); break end
+        if not nextPass then
+            if not (pass.round and pass.round <= self.field.rounds) then add(cs, at(L + self.over)) end
+            break
+        end
 
         -- the turn, seen from the end of the maize: u m towards the next row, v m on
         row.corner = Rows.isCorner(pass, nextPass)
@@ -339,7 +467,18 @@ function Rows:chopperWay()
         local function to(u, v) return at(L + v, t * u) end
         row.t, row.uNext, row.vNext = t, uNext, vNext
         row.ground = Rows.ground(self.field, nextPass)
-        if row.corner then
+        if through then
+            -- (on to where its bend begins, or back to there)
+            local begins = L + vNext - D.throughRadius - D.settleLeast
+            local isAhead = begins > row.workTo
+            if not isAhead then
+                cs = newSection(self.chopper, true)
+                add(cs, at(row.workTo + D.stopsWithin))
+            end
+            add(cs, at(begins))
+            cs = newSection(self.chopper)
+            row.comesOut = -self.headerFront
+        elseif row.corner then
             local top = max(vNext + R, 0)
             for v = 0, top, 0.5 do add(cs, to(0, v)) end
             add(cs, to(0, top))
@@ -405,8 +544,8 @@ end
 --- may unloader k wait beside its lane there for the crew to come by
 function Rows:canWait(i, k)
     local u = self.units[k]
-    -- (in the strip between two beds the neighbours come by too)
-    return self.rows[i].pass.strip > self.D.sharedBy and self.rows[i].pass.strip
+    -- (in the strip between two beds the neighbours come by too; on the first rounds of the headland full ones have to get past)
+    return (self.rows[i].pass.strip > self.D.sharedBy or not self.field.next) and not self:oneWay(i) and self.rows[i].pass.strip
             > u.lateral - self.vehicle.headerWidth / 2 + u.half + self.D.waitsBeside + 0.5
 end
 
@@ -463,7 +602,7 @@ local function copy(t)
     for k, v in pairs(t) do out[k] = v end
     return out
 end
-local BY_UNLOADER = { "enters", "lanes", "rigSections", "slots" }      -- (of a row)
+local BY_UNLOADER = { "enters", "lanes", "rigSections", "slots", "bends" }      -- (of a row)
 
 --- these rows as they are now, to be changed for the unloaders `who` in row i and the next one (nil: in none)
 function Rows:draft(i, who)
@@ -505,13 +644,283 @@ end
 function Rows:straight(i, lead, second)
     local row = self.rows[i]
     row.after = { lead, second }
-    if not row.pass.opens then row.way = Beside.way(row.course, self.vehicle, self.units[lead].rig, { side = row.side }) end
+    if not row.pass.opens then row.way = self:wayBeside(i, lead) end
+end
+
+---------------------------------------------------------------------------------------------------------------------
+-- the headland: corners through the maize (team.Corner)
+
+--- how far to the left of the chopper's way unloader k drives on the grass, where the chopper backs up past it; nil: no room
+function Rows:onGrass(k)
+    local u, D = self.units[k], self.D
+    -- (close to the header: the rear end of its wagon swings out a little as it goes into the corner)
+    local aside = self.vehicle.headerWidth / 2 + D.pastHeader + u.half
+    return aside + u.half + D.toEdge <= self.field.width / 2 + self.field.strip and aside or nil
+end
+
+--- the way of unloader k beside the chopper in row i (team.Beside's): straight, or from the lane of the row before round the bend
+--- it came in by. way.first: the first point's place along the row, as the way goes
+function Rows:wayBeside(i, k)
+    local row, rig = self.rows[i], self.units[k].rig
+    if not row.curve then
+        local way, why = Beside.way(row.course, self.vehicle, rig, { side = row.side })
+        if way then way.first = (Pattern.along(row.pass, way.sections[1].points[1].x, way.sections[1].points[1].z)) end
+        return way, why
+    end
+    local C, lateral = row.curve, self.units[k].lateral
+    local bend = row.bends[k] or Corner.rig(C.line - lateral, lateral, max(self.units[k].radius, C.radius + lateral), C.from)
+    local points, chopS, rigS, s = {}, {}, {}, 0
+    local function put(along, aside)
+        local x, z = Pattern.at(row.pass, along, aside)
+        local l = points[#points]
+        if l then
+            local d = math.sqrt((l.x - x) ^ 2 + (l.z - z) ^ 2)
+            if d < 1e-3 then return end
+            s = s + d
+        end
+        points[#points + 1] = { x = x, z = z }
+        chopS[#points], rigS[#points] = row.curveAt + Corner.along(C, along, aside), s
+    end
+    for d = 45, 0.5, -0.5 do put(bend.line, bend.begins + bend.from * d) end
+    for _, p in ipairs(Corner.points(bend, 0.5)) do put(p[1], p[2]) end
+    local first = bend.ends - s
+    for along = bend.ends + 0.5, row.length + 34, 0.5 do put(along, bend.lane) end
+    return { sections = { { reverse = false, points = points } }, lateral = lateral, side = row.side, chopS = chopS, rigS = rigS,
+             first = first, round = true }
+end
+
+--- where the one at the pipe is (along row i) when the chopper is about to go into the next one, its wagon so full
+function Rows:standsAt(i, k, fill)
+    local D, row, u, chopper = self.D, self.rows[i], self.units[k], self.vehicle
+    if self.passes[i + 1].opens then return row.workTo - Behind.distance(chopper, u.rig) end
+    local from = row.length + row.vNext - D.throughRadius
+    if row.pass.opens then return self:place(k, fill, from) end
+    -- (it does not move while the chopper backs up: the pipe reaches it before and after)
+    local B = Beside.DEFAULTS
+    local reach = chopper.pipe.reach - B.reachMargin
+    local back = math.sqrt(max(0, reach * reach - u.lateral * u.lateral)) - D.inReach
+    local least = row.workTo + D.stopsWithin - from - back
+    local most = u.lateral * math.tan(chopper.pipe.maxAngle - B.angleMargin - pi / 2) - 0.5
+    if least > most then return nil, "the pipe does not reach that far while the chopper backs up" end
+    -- (as far back as the pipe reaches: a full one's front is that much ahead, and the chopper's header goes to the end of the row)
+    local at = from + min(most, least + 0.3)
+    -- (nothing flows while the chopper backs up: the pipe may aim further forward into its wagon than its fill has it, so
+    -- that it stands further back, its front `clearOfHeader` m behind the header: its way round the outside bends towards
+    -- the chopper right there, rule A; else nearly full it stood level with the header)
+    local front = row.workTo + chopper.headerAhead - D.clearOfHeader - u.rig.tractorFront
+    if self:place(k, fill, at) <= front then return self:place(k, fill, at) end
+    local lo, hi = 0, fill
+    for _ = 1, 12 do
+        local m = (lo + hi) / 2
+        if self:place(k, m, at) <= front then lo = m else hi = m end
+    end
+    return self:place(k, lo, at)
+end
+
+--- unloader k's bend on the outside of the chopper's into the next row, from its line beside row i onto its lane there; stands: where it is
+--- (from the next row's middle) while the chopper harvests up to the end of row i and backs up, nil: somewhere behind that
+--- As little further out as it takes: its wagon clear of the chopper in the bend, the chopper's header not on its way round.
+--- ahead: it goes before the chopper, round all that still stands there: where along the next row that begins
+function Rows:outerBend(i, k, line, radius, stands, ahead)
+    local D, row, next, u, nextPass = self.D, self.rows[i], self.rows[i + 1], self.units[k], self.passes[i + 1]
+    local C, onto, base = next.curve, next.left * self.units[k].lateral, row.length + row.vNext
+    for _, times in ipairs(D.tighterBends) do
+        local r = radius * times
+        local most = nextPass.strip - (onto - self.vehicle.headerWidth / 2) - math.sqrt((r + u.half) ^ 2 + u.rig.tractorFront ^ 2) + r - D.toEdge / 2
+        local wide = Corner.wide(C, onto, { chopper = self.vehicle, pivot = u.rig.drawbarLength, half = u.half }, r)
+        -- (its wagon's inner side round the corner of the maize)
+        local inner = math.sqrt(max(0, r * r - u.rig.drawbarLength ^ 2)) - u.half - D.gap
+        local function isPast()
+            local beyond = onto + wide - r - self.field.width / 2
+            return beyond >= 0 or (C.line - line + r - ahead) ^ 2 + beyond ^ 2 <= inner * inner
+        end
+        while ahead and wide <= most and not isPast() do wide = wide + 0.25 end
+        while wide <= most do
+            local bend = Corner.rig(C.line - line, onto, r, C.from, wide)
+            -- (beside no row it cuts: the chopper stands before its bend already as it comes past)
+            local at = row.pass.opens and C.from * (C.radius + D.settleLeast) or row.workTo + D.stopsWithin - base
+            if not stands or Corner.room(C, self.vehicle, u.rig, u.half + 0.55, bend, row.pass.opens and at - 20 or stands, at)
+                    > (row.pass.opens and 1000 or D.roomAhead) then return bend end
+            wide = wide + 0.25
+        end
+    end
+    return nil, "no room on the outside of the bend"
+end
+
+--- the full one round that corner too, ahead of the others, then off the field; now: along the row, where it is (nil: when the row
+--- ends, its wagon so full)
+function Rows:leavesRound(i, k, now, fill)
+    local D, row, u, nextPass = self.D, self.rows[i], self.units[k], self.passes[i + 1]
+    local sec, lane, base = u.list[#u.list], row.left * u.lateral, row.length + row.vNext
+    local from, why = now, nil
+    if not now then
+        from, why = self:standsAt(i, k, fill)
+        if not from then return nil, why end
+    end
+    local bend
+    -- (does it go now, the row it is in stands up to its end)
+    bend, why = self:outerBend(i, k, lane, u.radius * D.wider, from - base, now and -self.field.width or 0)
+    if not bend then return nil, why end
+    if now and base + bend.begins < now then return nil, "too near the corner for the full one" end
+    if not now then self:fallsBack(i, k, from, bend, fill) end
+    add(sec, Pattern.at(row.pass, base + bend.begins, lane))
+    for _, p in ipairs(Corner.points(bend, D.step)) do add(sec, Pattern.at(nextPass, p[1], p[2])) end
+    return self:leave(k, i + 1, bend.ends, bend.lane, now and row.pass.standing or nextPass.standing)
+end
+
+--- unloader k's way on round the corner through the maize after row i and onto its lane beside the next one. first: it is the one
+--- at the pipe there; atPipe: in this row too; fill: how full it is at the end of this one; here: along row i, it is there already
+--- -> true or nil, reason
+function Rows:roundThrough(i, k, first, atPipe, fill, here)
+    local D, row, next, u = self.D, self.rows[i], self.rows[i + 1], self.units[k]
+    local pass, nextPass, C, sec = row.pass, self.passes[i + 1], next.curve, u.list[#u.list]
+    local lane, half = self:laneOf(i, k), self.vehicle.headerWidth / 2
+    local side = min(D.slotMost, half - u.half - D.slotAir)
+    local line, why = lane, nil
+    if pass.opens then
+        line = (first or not nextPass.opens) and self:onGrass(k) or side
+        if not line then return nil, "the strip round the field is too narrow" end
+    end
+    local radius, onto, bend = u.radius * D.wider, self:laneOf(i + 1, k), nil
+    local shifts = nextPass.opens and onto < 0 and onto or nil
+    if nextPass.opens then onto = side end
+    local base = row.length + row.vNext             -- (the next row's middle, along this one)
+    local stands
+    if first then
+        stands, why = self:standsAt(i, k, fill)
+        if not stands then return nil, why end
+    end
+    -- (at the edge of the field as wide a bend as there is room for: the less its wagon's end swings out)
+    if pass.opens then radius = max(radius, min(D.outerRadius, first and nextPass.opens and base + onto - stands - 1 or math.huge)) end
+    if nextPass.opens then
+        bend = Corner.rig(C.line - line, onto, radius, C.from)
+    else
+        bend, why = self:outerBend(i, k, line, radius, first and (atPipe or pass.opens) and stands - base)
+        if not bend then return nil, why end
+    end
+    local begins = base + bend.begins
+    stands = stands or begins
+    -- (behind a chopper that goes straight on into its bend: not in its own already, its front would be in the chopper's way)
+    if pass.opens and not nextPass.opens then stands = min(stands, begins) end
+    local from = begins
+    if math.abs(line - lane) > 0.01 then
+        -- (out beside the chopper's way before it stands there)
+        local to = min(stands, begins) - D.straightOn
+        if not nextPass.opens then
+            -- (the chopper stands before its bend already: past it only out there)
+            to = min(to, base - D.throughRadius - self.vehicle.bodyRear - u.rig.tractorFront - D.behindIt)
+        end
+        -- (not before it is well past a full one that stands there now)
+        local past = max(row.enters[k] + 1, here or 0, row.fullAt and row.fullAt + D.pastFull or 0)
+        local over = min(max(D.toGrass, D.steeper * math.abs(line - lane)), to - past)
+        if over < 3 * math.abs(line - lane) then return nil, "the row is too short to come out onto the grass" end
+        from = to - over
+        for m = 0, 1, 0.04 do add(sec, Pattern.at(pass, from + over * m, lane + (line - lane) * m * m * (3 - 2 * m))) end
+    elseif from < row.enters[k] + 1 then
+        return nil, "the row is too short for the bend"
+    end
+    for _, p in ipairs(Corner.points(bend, D.step)) do add(sec, Pattern.at(nextPass, p[1], p[2])) end
+    local enters, rest = bend.ends, bend.length - (stands - begins)
+    if shifts then
+        for m = 0, 1, 0.04 do add(sec, Pattern.at(nextPass, bend.ends + D.toSide * m, onto + (shifts - onto) * m * m * (3 - 2 * m))) end
+        local over = math.sqrt(D.toSide ^ 2 + (shifts - onto) ^ 2)
+        enters, rest = bend.ends + D.toSide, rest + over
+    end
+    next.bends[k] = bend
+    bend.stands = stands - base
+    self:enter(i + 1, k, enters)
+    if first then next.rigStart = enters - rest end
+    if not atPipe then return true end
+    row.bendFrom = from
+    if not pass.opens then self:fallsBack(i, k, stands, bend, fill) end
+    return true
+end
+
+--- the way of the one at the pipe beside row i (row.way, for team.Beside) goes round its bend too; by the end of the row it has
+--- fallen back to where it stands then (stands, along the row)
+function Rows:fallsBack(i, k, stands, bend, fill)
+    local D, row, nextPass, way = self.D, self.rows[i], self.passes[i + 1], self.rows[i].way
+    local begins, points = row.length + row.vNext + bend.begins, Corner.points(bend, D.step)
+    local aim = row.workTo - Beside.DEFAULTS.back
+    local fallen = aim - (stands - self:place(k, fill, 0))
+    local falls = aim - D.fallsOver
+    local slower = (D.fallsOver - fallen) / D.fallsOver
+    local wp, on, s = way.sections[1].points, 1, { 0 }
+    for m = 2, #points do
+        s[m] = s[m - 1] + math.sqrt((points[m][1] - points[m - 1][1]) ^ 2 + (points[m][2] - points[m - 1][2]) ^ 2)
+    end
+    for m = 1, #wp do
+        local along = way.first + way.rigS[m]
+        local into = along - begins
+        if into > 0 then
+            while on < #points - 1 and s[on + 1] < into do on = on + 1 end
+            local f = min(1, (into - s[on]) / max(1e-9, s[on + 1] - s[on]))
+            local a, b = points[on], points[on + 1]
+            wp[m].x, wp[m].z = Pattern.at(nextPass, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f)
+        end
+        if along > falls then way.chopS[m] = way.chopS[m] + (along - falls) * (1 / slower - 1) end
+    end
+    row.rigEnd = max(row.enters[k], row.rigEnd - fallen)
+    row.bendFrom = min(begins, falls)
+end
+
+--- how far behind the chopper unloader k may be all through the bend into row i, in which it drives behind it (team.Corner.follow):
+--- -> a function: the chopper's way since the beginning of its bend (m) -> the unloader's place, along the row as its way goes
+function Rows:follows(i, k)
+    local row, u = self.rows[i], self.units[k]
+    local bend = row.bends[k]
+    if not bend then return nil end
+    local list = Corner.follow(row.curve, self.vehicle, u.rig, u.half + 0.3, bend, bend.stands, Behind.DEFAULTS.gap)
+    local from = bend.ends - bend.length - math.abs(bend.begins - bend.stands)
+    return function(s)
+        local n = s / Corner.STEP
+        local a = math.floor(n)
+        if a < 0 then return from + list[1] end
+        if a + 2 > #list then return nil end
+        return from + list[a + 1] + (list[a + 2] - list[a + 1]) * (n - a)
+    end
 end
 
 --- where they set off: the first one at the pipe (filled to `fill`), the second one on the harvested ground beside the
 --- first one's lane, coming in behind it
 function Rows:setOff(lead, second, fill)
     local D, row = self.D, self.rows[1]
+    if row.pass.entry then
+        -- behind the chopper, in by the gate one after the other; a little on the inside of its bend: there the pipe reaches them
+        row.crew = { lead, second }
+        local C, gate = row.curve, self.field.gate
+        local line, out = Pattern.along(row.pass, gate.x, gate.z)
+        line = line + D.entersAt
+        local from = max(C.radius + D.settleLeast + Behind.distance(self.vehicle, self.units[lead].rig) + D.startBehind,
+                         out + (gate.road or 0))
+        for n, k in ipairs(row.crew) do
+            local u = self.units[k]
+            u.waitsAtGate = gate.road ~= nil or nil
+            -- (side by side only where the row is long enough to change lanes twice)
+            row.slots[k], row.nextSlot = 1, -1
+            if n == 1 and row.length < D.ontoGrass then
+                -- (the next corner is so near: some of the way out onto the grass at once)
+                row.slots[k] = D.slotShort / self:laneOf(1, k)
+            end
+            local lane = self:laneOf(1, k)
+            local bend, ends = Corner.rig(line, lane, u.radius * D.wider, C.from), nil
+            local sec = newSection(u.list)
+            bend.stands = from
+            add(sec, Pattern.at(row.pass, line, from + 1))
+            add(sec, Pattern.at(row.pass, line, from))
+            for _, p in ipairs(Corner.points(bend, D.step)) do add(sec, Pattern.at(row.pass, p[1], p[2])) end
+            row.bends[k], ends = bend, bend.ends
+            if n > 1 and row.length - bend.ends > D.twoLanes then
+                for m = 0, 1, 0.04 do add(sec, Pattern.at(row.pass, ends + D.toSide * m, lane * (1 - 2 * m * m * (3 - 2 * m)))) end
+                row.slots[k], ends = -1, ends + D.toSide
+            end
+            self:enter(1, k, ends)
+            self:runOut(1, k)
+            if n == 1 then row.rigStart = bend.ends - bend.length - (from - bend.begins) end
+            from = from + D.startGap
+        end
+        return
+    end
     if row.pass.opens then
         -- behind the chopper: round into the lane from the headland, one after the other
         row.crew = { lead, second }
@@ -570,14 +979,69 @@ function Rows:drive(k, i, from, to, obstacles, gap)
     return true
 end
 
---- unloader k's way goes on off the field, to the yard
-function Rows:leave(k, i, along, aside, standingThen, lane, ahead, withOnly)
+--- the lanes round the field (m from its edge) while so little of the headland is cut in row i that everybody drives the same way round
+function Rows:oneWay(i)
+    local round = self.passes[i] and self.passes[i].round
+    return round and round <= 2 and self.D.oneWay or nil
+end
+
+--- how far from the edge of the field a lane round it may be at most in row i, clear of the crew beside its maize; nil: no limit
+function Rows:within(i)
+    local pass = self.passes[i]
+    if not pass or not pass.round or pass.round ~= 3 then return nil end
+    return pass.strip - self.D.crewsRoom
+end
+
+--- the same request to team.Round, but outward over the edge of the field and on along the field road on the open ground
+--- round it (field.openAround), to the gate's road beyond the gate; by a road of the network to the straight piece of track
+--- beyond one of the places where a track joins the road (exit: one of field.exits, team.Trips); nil where there is no
+--- open ground (or by a road, no exit given)
+function Rows:outward(q, exit)
+    local o, G, E = self.field.openAround, q.gate, q.edge
+    if not o or G.road and not exit then return nil end
+    local out = {}
+    for key, v in pairs(q) do out[key] = v end
+    out.edge = { x0 = E.x0 - o, x1 = E.x1 + o, z0 = E.z0 - o, z1 = E.z1 + o }
+    out.gate = self:outwardGate()
+    if exit then
+        -- (that gate moved out onto the open ground, its straight piece the shorter)
+        local X = exit.gate
+        out.gate = { x = X.x + math.sin(X.yaw) * o, z = X.z + math.cos(X.yaw) * o, yaw = X.yaw, width = X.width, road = X.road - o }
+    end
+    out.oneWay = { o / 2, o / 2 - self.D.roadAside, o / 2 + self.D.roadAside }
+    out.with, out.against, out.within, out.withOnly, out.out = nil, nil, nil, nil, self.D.outwardOn
+    return out
+end
+
+--- may a full one leave the field outward over its edge: open ground round it, by a road of the network a place where a
+--- track joins the road too
+function Rows:isOpen()
+    local G = self.field.gate
+    return self.field.openAround ~= nil and G ~= nil and (not G.road or self.field.exits ~= nil and #self.field.exits > 0)
+end
+
+--- where a way outward over the edge of the field joins the gate's road: the gate moved out onto the open ground round
+--- the field (from there on its road is the same, so is the yard); nil: the field is not open round it, or by a road
+function Rows:outwardGate()
+    local o, G = self.field.openAround, self.field.gate
+    if not o or not G or G.road then return nil end
+    return { x = G.x + math.sin(G.yaw) * o, z = G.z + math.cos(G.yaw) * o, yaw = G.yaw, width = G.width,
+             yard = Round.DEFAULTS.yard - o, opens = Round.DEFAULTS.road - o }
+end
+
+--- unloader k's way goes on off the field, to the yard. Where there is no way inside, it leaves the field outward over its
+--- edge (Rows:outward), if the field is open round it; by a road of the network over its edge where a track joins the road
+--- (field.exits: team.Trips), the nearest first (u.exit: which one).
+--- most: m it may be at most on the field (nil: any). more = { around = polygons (more to keep clear of), outward = true
+--- (only outward: nobody can turn round inside) }
+function Rows:leave(k, i, along, aside, standingThen, lane, ahead, withOnly, most, more)
     local D, u, row, G = self.D, self.units[k], self.rows[i], self.field.gate
     if not G then return nil, "the field has no gate" end
     local x, z = Pattern.at(row.pass, along, aside)
     -- (others: who is on a way then: RowTeam:plan)
     local others = self.others or {}
-    local key = string.format("off %d %d %.2f %.2f %s %s", k, i, x, z, tostring(ahead), tostring(self.bothWays))
+    local key = string.format("off %d %d %.2f %.2f %s %s %s %s", k, i, x, z, tostring(ahead), tostring(self.bothWays),
+            tostring(most), tostring(more and more.outward))
     local known = #others > 0 and others or self.known
     local w = known[key]
     if w == nil then
@@ -585,22 +1049,52 @@ function Rows:leave(k, i, along, aside, standingThen, lane, ahead, withOnly)
                     standing = standingThen, around = { lane }, ahead = ahead, others = others,
                     with = self.field.whole and D.with, against = self.field.whole and D.against,
                     -- (bothWays: nobody comes into that strip any more, RowTeam:plan)
-                    withOnly = withOnly and self.field.whole and not self.bothWays and true or nil }
+                    withOnly = withOnly and self.field.whole and not self.bothWays and true or nil, oneWay = self:oneWay(i), within = self:within(i) }
         -- (what stands there now: its way may lead past it before the neighbour has cut it)
         for _, p in ipairs(othersOf(self.field, 0)) do q.around[#q.around + 1] = p end
-        local points, _, _, trace = Round.off(u.rig, q)
-        if not points and #others > 0 then
-            -- (they meet somewhere, whichever way: traffic.Traffic has to see to it)
-            q.others = nil
-            points, _, _, trace = Round.off(u.rig, q)
+        for _, p in ipairs(more and more.around or {}) do q.around[#q.around + 1] = p end
+        local function find(q)
+            local points, length, _, trace = Round.off(u.rig, q)
+            if not points and #others > 0 then
+                -- (they meet somewhere, whichever way: traffic.Traffic has to see to it)
+                q.others = nil
+                points, length, _, trace = Round.off(u.rig, q)
+            end
+            return points and { points = points, trace = trace, length = length } or false
         end
-        w = points and { points = points, trace = trace } or false
+        w = not (more and more.outward) and find(q) or false
+        if w and most and w.length > most then w = false end
+        if not w then
+            local out = self:outward(q)
+            w = out and find(out) or false
+            if w then w.outward = true end
+        end
+        if not w and G.road and self.field.exits then
+            local exits = {}
+            for _, e in ipairs(self.field.exits) do exits[#exits + 1] = e end
+            table.sort(exits, function(a, b)
+                return (a.gate.x - x) ^ 2 + (a.gate.z - z) ^ 2 < (b.gate.x - x) ^ 2 + (b.gate.z - z) ^ 2
+            end)
+            for n = 1, math.min(D.exitsTried, #exits) do
+                local e = self:outward(q, exits[n])
+                if not e then
+                    -- (no open ground round it: straight out over the edge there)
+                    e = {}
+                    for key2, v in pairs(q) do e[key2] = v end
+                    e.gate = exits[n].gate
+                end
+                w = find(e)
+                if w and most and w.length > most then w = false end
+                if w then w.exit, w.outward = exits[n], true; break end
+            end
+        end
         known[key] = w
     end
     if not w then return nil, "no way off the field" end
+    u.exit = w.exit
     for _, q in ipairs(w.points) do add(u.list[#u.list], q.x, q.z) end
     u.trace, u.traceAt = w.trace, 1
-    return true
+    return true, nil, w.outward
 end
 
 --- unloader k's way goes on from its end beside a row (the bed is done), off the field
@@ -633,12 +1127,31 @@ function Rows:wayBack(k, i, along, standingNow, waits, others)
     u.lateral = Beside.lateralOf(self.vehicle, u.rig)
     local to = self:waitingPlace(k, i, waits and along - self.D.waitsStraight or along)
     if not waits then
-        to.x, to.z = Pattern.at(row.pass, along, self:laneOf(i, k))
+        -- (the headland's first round: onto the lane by the grass first, there is more room to come round the corner)
+        local lane = self:laneOf(i, k)
+        to.x, to.z = Pattern.at(row.pass, along, row.pass.round == 1 and math.abs(lane) or lane)
     end
+    local now, cut = i, 0                           -- (the row the crew is in yet)
+    if self.atRow then now, cut = self.atRow() end
+    now = min(i, now)
+    local around = othersOf(self.field, 0)
+    for _, p in ipairs(self:uncut(now, cut)) do around[#around + 1] = p end
+    -- (where it comes onto the lane of the one at the pipe ahead of the crew, it does not turn round to it on that lane
+    -- beyond its place: the crew comes along there meanwhile)
+    local crewRow = self.rows[now]
+    if self.atRow and crewRow and not crewRow.pass.opens and i == now and along > cut then
+        local from, to = along + self.D.pastPlace, min(crewRow.length, along + self.D.pastPlace + self.D.turnsRound)
+        local wide, half, s = 0, self.vehicle.headerWidth / 2, crewRow.left
+        for _, v in pairs(self.units) do wide = max(wide, v.lateral + v.half) end
+        if from < to then
+            around[#around + 1] = area(crewRow.pass, { { from, s * half }, { to, s * half }, { to, s * (wide + 1) }, { from, s * (wide + 1) } })
+        end
+    end
+    standingNow = self:standingIn(now, standingNow)
     local points, met, seconds, trace = Round.back(u.rig, { edge = Rows.edge(self.field), gate = self.field.gate, to = to,
             standing = standingNow, from = u.stands and not u.stands.road and u.stands.pose or nil,
-            onRoad = u.stands and u.stands.road and u.stands.pose or nil, place = k, others = others, around = othersOf(self.field, 0),
-            with = self.field.whole and self.D.with, against = self.field.whole and self.D.against })
+            onRoad = u.stands and u.stands.road and u.stands.pose or nil, place = k, others = others, around = around,
+            with = self.field.whole and self.D.with, against = self.field.whole and self.D.against, oneWay = self:oneWay(now), within = self:within(now) })
     if not points then return nil, met end
     return { points = points, seconds = seconds, trace = trace, row = i, along = along, waits = waits }
 end
@@ -671,7 +1184,7 @@ function Rows:goesHomeFrom(k)
     local D, u = self.D, self.units[k]
     local points, _, _, trace = Round.off(u.rig, { edge = Rows.edge(self.field), gate = self.field.gate, from = u.stands.pose,
             place = k, standing = self.now and self.now() or nil, around = othersOf(self.field, 0),
-            with = self.field.whole and D.with, against = self.field.whole and D.against })
+            with = self.field.whole and D.with, against = self.field.whole and D.against, oneWay = self.atRow and self:oneWay(self.atRow()), within = self.atRow and self:within(self.atRow()) })
     if not points then return false end
     local sec = self:goesOnHere(u)
     for _, q in ipairs(points) do add(sec, q.x, q.z) end
@@ -681,7 +1194,41 @@ end
 
 --- straight on along row i, to before its end: one that does not belong to the crew is not in the way of the turn there
 function Rows:runTo(i, k)
-    self:runOut(i, k, self.rows[i].length - self.D.stopsBefore)
+    local row = self.rows[i]
+    self:runOut(i, k, row.length - (row.pass.round == 1 and not row.pass.maize and self.D.stopsRound or self.D.stopsBefore))
+end
+
+--- unloader k, alone on its way behind the crew on the headland's first round, on round the corners from row i, where it is `here`, into
+--- row j, where the crew is now; arrived: it stands at the end of its way -> has it a way (if not, its way is as it was: too
+--- far on to come out onto the grass before a corner, the rest of its way would begin behind it)
+function Rows:comesRound(k, i, j, here, arrived)
+    local u = self.units[k]
+    local list, ends, at, enters = {}, u.ends, {}, {}
+    for s, sec in ipairs(u.list) do list[s] = { sec = sec, points = #sec.points } end
+    for n = i, j do at[n], enters[n] = u.at[n], self.rows[n].enters[k] end
+    local function asItWas()
+        for s = #u.list, #list + 1, -1 do u.list[s] = nil end
+        for s, w in ipairs(list) do
+            u.list[s] = w.sec
+            for p = #w.sec.points, w.points + 1, -1 do w.sec.points[p] = nil end
+        end
+        u.ends = ends
+        for n = i, j do u.at[n], self.rows[n].enters[k] = at[n], enters[n] end
+        return false
+    end
+    if arrived then
+        -- (what it has driven is the same: a section of its own from there on)
+        newSection(self.units[k].list)
+        self:enter(i, k, self.units[k].ends.along)
+    else
+        self:backTo(i, k)
+    end
+    for n = i, j - 1 do
+        local ok = self:roundThrough(n, k, false, false, 0, n == i and here + 2 or nil)
+        if not ok then return asItWas() end
+    end
+    self:runTo(j, k)
+    return true
 end
 
 --- unloader k is needed at the pipe, at `along` beside row i, but its way ends before that: on to there. arrived: it has
@@ -704,7 +1251,7 @@ end
 function Rows:takeBack(k, w)
     local D, u, row = self.D, self.units[k], self.rows[w.row]
     local sec = u.stands and self:goesOnHere(u) or newSection(u.list)
-    u.spot = nil
+    u.spot, u.exit = nil, nil
     for _, q in ipairs(w.points) do add(sec, q.x, q.z) end
     u.trace, u.traceAt, u.toRow, u.field = w.trace, 1, w.row, self.field
     -- (where it was before it left does not count any more)
@@ -715,6 +1262,10 @@ function Rows:takeBack(k, w)
         add(sec, p.x, p.z)
         u.spot = { section = #u.list, points = #sec.points, pose = self:waitingPlace(k, w.row, along) }
         along = self:comeIn(k, row, sec, along + D.waitsOn, D.waitsBeside, D.waitsIn)
+    elseif row.pass.round == 1 and self:laneOf(w.row, k) < 0 then
+        local lane = self:laneOf(w.row, k)
+        for m = 0, 1, 0.04 do add(sec, Pattern.at(row.pass, along + D.toSide * m, -lane * (1 - 2 * m * m * (3 - 2 * m)))) end
+        along = along + D.toSide
     end
     self:enter(w.row, k, along + 0.5)
     self:runTo(w.row, k)
@@ -733,7 +1284,7 @@ function Rows:addUnit(k, rig)
 end
 
 --- unloader k's way begins where it stands now (pose): a short piece up to there
-function Rows:standsAt(k, pose)
+function Rows:beginsAt(k, pose)
     local sec = newSection(self.units[k].list)
     add(sec, pose.x - 2 * sin(pose.yaw), pose.z - 2 * cos(pose.yaw))
     add(sec, pose.x, pose.z)
@@ -757,12 +1308,14 @@ end
 
 --- unloader k's way on through the turn after row i, onto its lane beside the next one. T: the attempt with the
 --- defaults; role 1: the one at the pipe. -> true (aim, from: for the row's way) or nil, reason
-function Rows:bend(i, k, T, try, role, alone)
+--- q (through the maize): Rows:roundThrough's first, fill
+function Rows:bend(i, k, T, try, role, alone, q)
     local D, row, u = self.D, self.rows[i], self.units[k]
     local pass, nextPass, next = row.pass, self.passes[i + 1], self.rows[i + 1]
     local L, left, t, vNext, out = row.length, row.left, row.t, row.vNext, self.out
     local function at(along, aside) return Pattern.at(pass, along, aside) end
     local function to(u_, v) return at(L + v, t * u_) end
+    if try.through then return self:roundThrough(i, k, q.first, role == 1, q.fill) end
     local lane, arrived, before = self:laneOf(i, k), next.rigStart, row.enters[k]
     local aim = row.workTo - Beside.DEFAULTS.back       -- (along: where the wagon's loading point is when the row ends)
     if pass.opens then aim = row.rigEnd end
@@ -831,14 +1384,14 @@ function Rows:bend(i, k, T, try, role, alone)
         s[m] = s[m - 1] + math.sqrt((pts[m].x - pts[m - 1].x) ^ 2 + (pts[m].z - pts[m - 1].z) ^ 2)
     end
     local wp = way.sections[1].points
-    local first = Pattern.along(pass, wp[1].x, wp[1].z)
+    local first = way.first
     -- further out than the pipe reaches when the row ends: it falls back on its way out, as much as that is too far
     -- (evenly, from a little before the bend to the end of the row)
     local fallen = max(T.lag, aim - from - D.outWith)
     local begins = min(from, aim - T.lag) - D.fallBack
     local slower = (aim - begins) / (aim - fallen - begins)
     for m = 1, #wp do
-        local along = first + way.rigS[m] - way.rigS[1]
+        local along = first + way.rigS[m]
         local into = along - from
         if into > 0 then
             while on < #pts - 1 and s[on + 1] < into do on = on + 1 end
@@ -867,7 +1420,9 @@ function Rows:pullsOut(i, k, nextOne, begins, over, ahead)
     add(u.list[#u.list], Pattern.at(row.pass, over, left * (u.lateral + aside)))
     -- (off the field beside the lane the others go on in)
     local edge, half = left * (u.lateral + aside - u.half - D.laneGap), chopper.headerWidth / 2
-    local lane = area(row.pass, { { over - D.laneBack, -left * half }, { L, -left * half }, { L, edge }, { over - D.laneBack, edge } })
+    -- (round a corner through the maize it goes long before them: its wagon cuts in a little before the end of the row)
+    local to = self.rows[i + 1] and self.rows[i + 1].curve and min(L, over + D.besideThem) or L
+    local lane = area(row.pass, { { over - D.laneBack, -left * half }, { to, -left * half }, { to, edge }, { over - D.laneBack, edge } })
     -- (out of the strip between two beds only the way the next crew does not come from)
     local ok, why = self:leave(k, i, over, left * (u.lateral + aside), row.pass.standing, lane, ahead,
             row.pass.strip < math.huge)
@@ -876,8 +1431,53 @@ function Rows:pullsOut(i, k, nextOne, begins, over, ahead)
     return out
 end
 
+--- the full one on the first round of the headland: where the field is open round it, it leaves it outward over its edge
+--- from where it is (once the others are by); else it follows them round to its last row, and leaves by the gate there
+function Rows:followsRound(i, k, now)
+    local D, u = self.D, self.units[k]
+    local sec, lane = u.list[#u.list], self:laneOf(i, k)
+    if self:isOpen() then
+        -- (alone, close behind the standing chopper: from where it stands)
+        local alone = not (self.rows[i].change and self.rows[i].change.to)
+        local at = alone and now - 1 or now + 1
+        add(sec, Pattern.at(self.passes[i], at, lane))
+        -- (what stands of the first round; with nobody to take over the chopper stands meanwhile: it too)
+        local _, cut = i, 0
+        if self.atRow then _, cut = self.atRow() end
+        local around, C = self:uncut(i, cut), self.vehicle
+        if alone then
+            local body, header, axle = C.bodyWidth / 2 + D.sideMargin, C.headerWidth / 2 + D.sideMargin, cut - self.headerFront
+            around[#around + 1] = area(self.passes[i], { { axle - C.bodyRear - D.sideMargin, -body }, { axle + C.headerAhead, -body },
+                                                         { axle + C.headerAhead, body }, { axle - C.bodyRear - D.sideMargin, body } })
+            around[#around + 1] = area(self.passes[i], { { axle + C.headerAhead, -header }, { cut + 1, -header }, { cut + 1, header },
+                                                         { axle + C.headerAhead, header } })
+        end
+        return self:leave(k, i, at, lane, self:standingIn(i), nil, nil, nil, nil, { around = around, outward = true })
+    end
+    local side = min(D.slotMost, self.vehicle.headerWidth / 2 - u.half - D.slotAir)
+    local radius = u.radius * D.wider
+    local at = now + 1
+    while not self.passes[i].maize do
+        local pass, nextPass = self.passes[i], self.passes[i + 1]
+        local bend = Corner.rig(-self.field.width / 2 - side, side, radius, -1)
+        local begins = self.rows[i].length + self.rows[i].vNext + bend.begins
+        if lane ~= side then
+            local over = min(25, begins - at)
+            if over < 3 * math.abs(side - lane) then return nil, "too near the corner for the full one" end
+            for m = 0, 1, 0.04 do add(sec, Pattern.at(pass, at + over * m, lane + (side - lane) * m * m * (3 - 2 * m))) end
+            at = at + over
+        end
+        add(sec, Pattern.at(pass, max(at, begins), side))
+        for _, p in ipairs(Corner.points(bend, D.step)) do add(sec, Pattern.at(nextPass, p[1], p[2])) end
+        i, at, lane = i + 1, bend.ends, side
+    end
+    add(sec, Pattern.at(self.passes[i], at + 1, lane))
+    return self:leave(k, i, at + 1, lane, self.passes[i].standing)
+end
+
 --- the full one in the lane between two beds follows the others to its end and leaves there
 function Rows:followsOut(i, k, now)
+    if self.rows[i].pass.round == 1 then return self:followsRound(i, k, now) end
     local row = self.rows[i]
     local on, nextPass = max(now + 1, row.length + 1), self.passes[i + 1]
     local sec, lane = self.units[k].list[#self.units[k].list], self:laneOf(i, k)
@@ -897,6 +1497,13 @@ end
 function Rows:runsOn(i, k, on, ahead)
     local D, row, u = self.D, self.rows[i], self.units[k]
     local left, half = row.left, self.vehicle.headerWidth / 2
+    if row.pass.opens then
+        -- (the last row of the headland's first round: straight out by the gate)
+        local lane = self:laneOf(i, k)
+        on = on - D.runOn + 0.5
+        add(u.list[#u.list], Pattern.at(row.pass, on, lane))
+        return self:leave(k, i, on, lane, row.pass.standing, nil, ahead, nil, D.byTheGate)
+    end
     add(u.list[#u.list], Pattern.at(row.pass, on, left * u.lateral))
     local edge = left * (u.lateral - u.half - D.laneGap)
     -- round where the chopper drives on past the end; the other way round it may cross in front of the chopper:
@@ -927,7 +1534,7 @@ function Rows:turn(i, q)
         row.rigEnd = max(row.enters[atEnd], row.workTo - Behind.distance(self.vehicle, self.units[atEnd].rig))
         row.atEnd = row.rigEnd
     elseif atEnd then
-        row.way, why = Beside.way(row.course, self.vehicle, self.units[atEnd].rig, { side = row.side })
+        row.way, why = self:wayBeside(i, atEnd)
         if not row.way then return nil, "the pipe's lane: " .. tostring(why.radius) end
         row.atEnd = self:place(atEnd, q.fillAt(atEnd, L), row.workTo - Beside.DEFAULTS.back)
         row.rigEnd = max(row.enters[atEnd], row.atEnd)
@@ -941,25 +1548,32 @@ function Rows:turn(i, q)
         local out
         out, why = self:pullsOut(i, c.from, c.to, begins, over, q.ahead)
         if not out then return nil, why, true end
-        row.wayOut = Beside.way(row.course, self.vehicle, full.rig, { side = row.side })
+        row.wayOut = self:wayBeside(i, c.from)
         for _, p in ipairs(row.wayOut.sections[1].points) do
             local along = Pattern.along(row.pass, p.x, p.z)
-            p.x, p.z = Pattern.at(row.pass, along, left * out(along))
+            if along > begins - 1 then p.x, p.z = Pattern.at(row.pass, along, left * out(along)) end
         end
     elseif c and c.now and row.pass.opens then
         local ok
-        c.follows, row.leavesAt = true, c.now
-        ok, why = self:followsOut(i, c.from, c.now)
+        c.follows, row.leavesAt, row.fullAt = true, c.now, c.now
+        local outward
+        ok, why, outward = self:followsOut(i, c.from, c.now)
         if not ok then return nil, why, true end
-    elseif c and c.now and c.now + D.pullOutOver + D.settleOut < L and not self:isNarrow(i, c.from)
+        -- (over the edge: it waits only until the next one is by, if there is one)
+        if outward then c.follows, c.outward = c.to ~= nil, true end
+    elseif c and c.now and c.now + D.pullOutOver + (next and next.curve and D.settleRound or D.settleOut) < L and not self:isNarrow(i, c.from)
             and not self:isWaitedAt(i, c.now, c.from) then
         local ok
-        ok, why = self:pullsOut(i, c.from, c.to, c.now, c.now + D.pullOutOver + D.settleOut, q.ahead)
+        ok, why = self:pullsOut(i, c.from, c.to, c.now, c.now + D.pullOutOver + (next and next.curve and D.settleRound or D.settleOut), q.ahead)
         if not ok then return nil, why, true end
     elseif c then
         local ok
         row.leavesAt = c.now or row.rigEnd
-        ok, why = self:runsOn(i, c.from, c.now and max(c.now + 1, L) or row.atEnd + D.runOn, q.ahead)
+        if next and next.curve and not row.pass.opens then
+            ok, why = self:leavesRound(i, c.from, c.now and c.now + 1, q.fillAt(c.from, L))
+        else
+            ok, why = self:runsOn(i, c.from, c.now and max(c.now + 1, L) or row.atEnd + D.runOn, q.ahead)
+        end
         if not ok then return nil, why, true end
     end
     if not next then
@@ -967,7 +1581,7 @@ function Rows:turn(i, q)
         return true
     end
 
-    local attempts = Rows.attempts(row.corner)
+    local attempts = Rows.attempts(row.corner, next.curve ~= nil)
     local try = attempts[q.try or 1]
     local T = setmetatable({}, { __index = function(_, key)
         local v = try[key]
@@ -975,12 +1589,15 @@ function Rows:turn(i, q)
         return v
     end })
     next.crew = after
+    -- (nobody is in there yet: the one at the pipe on the side of the grass again)
+    if next.curve and next.pass.opens then next.slots, next.nextSlot = {}, 1 end
     next.rigStart = self:place(after[1] or 1, after[1] and q.fillAt(after[1], L) or 0, self.stand + T.arriveAhead)
     for role, k in ipairs(after) do
         local ok
-        ok, why = self:bend(i, k, T, try, role == 1 and atEnd == k and 1 or 2, #after == 1)
+        ok, why = self:bend(i, k, T, try, role == 1 and atEnd == k and 1 or 2, #after == 1,
+                next.curve and { first = role == 1, fill = q.fillAt(k, L) })
         if not ok then return nil, why end
-        self:enter(i + 1, k, next.rigStart)
+        if not next.curve then self:enter(i + 1, k, next.rigStart) end
         self:runOut(i + 1, k)
     end
     return true

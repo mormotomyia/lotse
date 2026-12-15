@@ -21,6 +21,7 @@ Every challenge the user gives must be solved, within that challenge's own limit
 | `lua/team/Beside.lua` | The unloader beside its chopper: its way beside the chopper's course, and how fast each of the two may drive so the pipe stays over the wagon. |
 | `lua/team/Pattern.lua` | In which order a chopper cuts a field: a spiral, a bed; the field split into beds. |
 | `lua/team/Rows.lua`, `RowTeam.lua`, `TurnOrder.lua` | Row by row over a field with one unloader or more: the ways with the turns, all speeds, who goes first where in a turn, and where an empty one waits for the crew. |
+| `lua/team/Headland.lua`, `Corner.lua` | A field with nothing cut (`features/headland.feature`): how many rounds of headland the rigs need to turn, and the chopper's corner through the maize there. |
 | `lua/team/Crews.lua`, `Ends.lua`, `Behind.lua` | Several choppers, a bed each: one pool of unloaders, who may go where at the ends of the field, and the unloader behind its chopper at the first cut between two beds. |
 | `lua/team/Thinking.lua` | What takes long to work out (a row with its turn, a way back to the crew), a little each frame: one queue for all crews. |
 | `lua/team/Changes.lua`, `Round.lua` | Where the next unloader takes over from the full one; the ways off the field to the yard and back, clear of whoever else is on its way. |
@@ -30,6 +31,7 @@ Every challenge the user gives must be solved, within that challenge's own limit
 | `lua/work/Crews.lua`, `Silos.lua` | The table of calls the order window has for whoever drives (`Lotse.crews`); where and how the crews unload at the order's silo: the only place that knows the kind of silo. |
 | `lua/team/Bunker.lua` | A bunker silo the full ones tip into while they drive: its lanes and places, the ways in and out, one in it at a time (`features/bunker_silo.feature`, `notes/bunker-silo.md`). |
 | `lua/world/CropField.lua` | The standing maize (simulation). |
+| `notes/headland-tools/` | One run of a field with nothing cut (`yard.lua`, `road.lua`) and the sweep of 90 of them (`sweep.lua`). |
 | `tools/sweep_several.lua` | How often several choppers on one field get stuck or break a rule: 60 different fields, and six big ones (`big`); `one <n or name> why` explains a standstill. |
 | `tools/make_viewer.lua` | One HTML file with finished runs, to watch without the server. |
 | `lua/Lab.lua` | One run of a challenge. It records the run, measures it against the limits, and adds the swept path of the steering held, forwards and backwards. |

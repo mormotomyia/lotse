@@ -11,7 +11,8 @@ team.Pattern), across (m; rows: rows x width), rows (how many
 passes are cut; nil: all), length (m), width (m, of a row: the header's), headland (m), strip (m outside that may be
 driven on), litresPerSquareMetre (what stands), expected (what the mod reckons with; nil: the same), gate = { x, z, yaw
 (out of the field), width (20) }: at the outer edge of the strip, a road leads on from it to the yard,
-unload = s a full wagon takes there }
+unload = s a full wagon takes there, openAround (m of open ground beyond the strip all round, with a field road on it
+that leads to the gate's road: features/headland.feature; nil: none) }
 ]]
 local CropField = {}
 CropField.__index = CropField
@@ -82,8 +83,9 @@ function CropField:outside(x, z)
         local on, aside = dx * sin(G.yaw) + dz * cos(G.yaw), dx * cos(G.yaw) - dz * sin(G.yaw)
         if on > -1 and math.abs(aside) <= (G.width or 20) / 2 or on > CropField.ROAD then return 0 end
     end
-    return max(0, x - (self.left + F.headland), -z - F.headland, z - F.length - F.headland,
-               self.open and 0 or self.right - F.headland - x)
+    -- (open ground round the field, openAround m beyond the strip: driven on as the strip)
+    return max(0, max(x - (self.left + F.headland), -z - F.headland, z - F.length - F.headland,
+               self.open and 0 or self.right - F.headland - x) - (F.openAround or 0))
 end
 
 return CropField

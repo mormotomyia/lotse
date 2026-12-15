@@ -14,7 +14,8 @@ FieldAccess.inFrame(g, at) -> the network seen from the field: at = { x, z, yaw 
   how it is turned (the field's logic has its first row along +z from (0, 0) on); ids, markers and flags stay
 FieldAccess.find(g (in the field's frame), q) -> access, or nil, why
   q = { edge = { x0, x1, z0, z1 } (the field's outer edge), gate = { x, z, yaw, width } (nil: anywhere along the edge), silo =
-  node id (the marker to unload at), radius = m (the tightest bend it can drive steadily: drive.RouteCourse), back = m (from
+  node id (the marker to unload at), ahead = m (a gate looked for is so far at least from the next corner, driving
+  with the field on the right: nothing is cut yet, team.Headland), radius = m (the tightest bend it can drive steadily: drive.RouteCourse), back = m (from
   the point of it that is on its way to its rear end) }
   access = { gate (with road = m of straight track beyond it: team.Round), out, back = { node (of the network: where it joins
   the road, or leaves it), points = { x, z } (from the end of the straight piece on, or to it), length, route (m from there to the
@@ -23,6 +24,11 @@ FieldAccess.join(g, access) -> a copy of the network with the track in it; acces
   ends at the straight piece
 FieldAccess.near(g, ways = { { from, to (ids) }, ... }, within) -> what of the network lies within so many m of these ways by road (the
   way AutoDrive would take): a whole map's junctions take long to work out, and only those on the ways count; nil: there is no way
+FieldAccess.exits(g, q (as for find, without gate; least = m of straight track beyond the edge at least)) -> { exit, ... }: the other places along the edge where a full one may leave
+  the field over it onto the road (features/headland.feature), at both ends of each side: exit = { gate (with road), out = { node,
+  points, length, route } }; only out, it comes back by the gate
+FieldAccess.joinExits(g, exits) -> a copy of the network with their tracks in it; exit.out.first: the id of its end at the
+  straight piece
 What takes long hands on by team.Thinking.
 ]]
 local AD = require("network.ADNetwork")
@@ -45,6 +51,8 @@ FieldAccess.DEFAULTS = {
     detour = 1.8,               -- times the straight line: longer ones are loops
     track = 1.3,                -- a metre of track counts as that many of road
     groups = 3,                 -- for so many gates the ways by road are looked at
+    exitCorner = 6,             -- m from a corner: there a full one may leave over the edge onto the road, straight on out
+                                -- over the end of a side (each a junction more on the road: only there)
 }
 
 local sin, cos, sqrt, min, max, huge, pi = math.sin, math.cos, math.sqrt, math.min, math.max, math.huge, math.pi
@@ -203,13 +211,18 @@ local function byRoad(g, t, silo, way)
     return job.result and job.result.length
 end
 
-local function gatesOf(q)
+local function gatesOf(q, every, corner)
     if q.gate then return { q.gate } end
     local D, E, out = FieldAccess.DEFAULTS, q.edge, {}
-    for _, s in ipairs({ { "x", "z0", pi }, { "x", "z1", 0 }, { "z", "x0", -pi / 2 }, { "z", "x1", pi / 2 } }) do
+    -- (the last: which way one drives along that side with the field on the right)
+    for _, s in ipairs({ { "x", "z0", pi, 1 }, { "x", "z1", 0, -1 }, { "z", "x0", -pi / 2, -1 }, { "z", "x1", pi / 2, 1 } }) do
         local along, other = s[1], s[1] == "x" and "z" or "x"
-        for at = E[along .. "0"] + D.corner, E[along .. "1"] - D.corner, D.everyGate do
-            out[#out + 1] = { [along] = at, [other] = E[s[2]], yaw = s[3] }
+        -- (with `corner`: evenly from that near one corner to that near the other one)
+        local from, to, step = E[along .. "0"] + (corner or D.corner), E[along .. "1"] - (corner or D.corner), every or D.everyGate
+        if corner then step, to = (to - from) / math.max(1, math.floor((to - from) / step + 0.5)), to + 0.01 end
+        for at = from, to, step do
+            local ahead = s[4] > 0 and E[along .. "1"] - at or at - E[along .. "0"]
+            if ahead >= (q.ahead or 0) then out[#out + 1] = { [along] = at, [other] = E[s[2]], yaw = s[3] } end
         end
     end
     return out
@@ -256,6 +269,71 @@ function FieldAccess.find(g, q)
     end
     if not best then return nil, "no way by road between the field and the silo" end
     return best
+end
+
+function FieldAccess.exits(g, q)
+    local D, E = FieldAccess.DEFAULTS, q.edge
+    local lanes = lanesNear(g, E)
+    local out = {}
+    for _, gate in ipairs(gatesOf({ edge = E }, huge, D.exitCorner)) do
+        for _, straight in ipairs(D.straight) do
+            -- (q.least: m of straight piece at least; open ground round the field, the way over it comes onto the piece there)
+            if straight < (q.least or 0) then break end
+            local G = { x = gate.x, z = gate.z, yaw = gate.yaw, width = gate.width, road = straight }
+            local best
+            for _, t in ipairs(tracks(lanes, E, G, q, 1)) do
+                if not best or t.cost < best.cost then best = t end
+            end
+            if best then
+                best.route = byRoad(g, best, q.silo, 1)
+                if best.route then out[#out + 1] = { gate = G, out = best } end
+                break
+            end
+        end
+    end
+    return out
+end
+
+--- a copy of the network (as `join` makes it) with a track: from the end of the straight piece onto the road
+local function copyOf(g)
+    local J = { nodes = {}, byId = {}, markers = g.markers, mapName = g.mapName, version = g.version, last = 0 }
+    for i, n in ipairs(g.nodes) do
+        J.nodes[i], J.byId[n.id], J.last = n, n, max(J.last, n.id)
+    end
+    return J
+end
+
+function FieldAccess.joinExits(g, exits)
+    local J = copyOf(g)
+    local last = J.last
+    local function own(id)
+        local n = J.byId[id]
+        if g.byId[id] ~= n then return n end
+        local m = { id = n.id, x = n.x, y = n.y, z = n.z, out = { unpack(n.out) }, incoming = { unpack(n.incoming) }, flags = n.flags }
+        for i, o in ipairs(J.nodes) do if o == n then J.nodes[i] = m end end
+        J.byId[id] = m
+        return m
+    end
+    for _, e in ipairs(exits) do
+        local road, prev = own(e.out.node), nil
+        for i = 1, #e.out.points - 1 do
+            last = last + 1
+            local p = e.out.points[i]
+            local n = { id = last, x = p.x, y = road.y, z = p.z, out = {}, incoming = {}, flags = 0 }
+            J.nodes[#J.nodes + 1], J.byId[last] = n, n
+            if prev then
+                prev.out[#prev.out + 1] = n.id
+                n.incoming[#n.incoming + 1] = prev.id
+            else
+                e.out.first = n.id
+            end
+            prev = n
+        end
+        prev.out[#prev.out + 1] = road.id
+        road.incoming[#road.incoming + 1] = prev.id
+    end
+    J.last = nil
+    return J
 end
 
 function FieldAccess.join(g, access)

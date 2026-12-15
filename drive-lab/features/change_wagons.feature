@@ -45,6 +45,11 @@ Feature: The wagon at the pipe is full, the next one takes over (lesson 5: drivi
     Then they change further back in the same row
     And where a row is too short to change in it, they change at the end of a row
 
+  # (2026-12-15: 230x180, Axion 960 + Cargos 760: it turned with 99 % and was full right after the turn, the crew stood)
+  Scenario: At the end of the row where there is no room in it  [TestRowsChanges.testAtTheEndOfTheRowWhereThereIsNoRoomInIt]
+    Given the wagon would be 98 percent full at the end of a row, and the row is too short to change in where it is
+    Then the next one takes over at the end of that row, the full one does not turn into the next one
+
   Scenario: No change where one wagon is enough  [TestRowsChanges.testNoChangeWhereOneWagonIsEnough]
     Given the first wagon holds the whole field
     Then nobody changes
@@ -54,5 +59,11 @@ Feature: The wagon at the pipe is full, the next one takes over (lesson 5: drivi
     When the first wagon is full before the next one is at the pipe
     Then it drives off at once, and the chopper waits until the next one is there
     And none of the maize is lost
+
+  # (2026-12-15: reckoned 99.85 % full at the end of a row it was full 0.5 m before it, the crew stood in its turn)
+  Scenario: Not full just before the end of a row  [TestChangeWagons.testNotFullJustBeforeTheEndOfARow, TestHeadland.testOutOverTheEdgeOnTheSecondRound]
+    Given nobody is behind the one at the pipe, and as reckoned its wagon would be all but full at the end of the row
+    Then it counts as full where it begins to fall back into its bend, and the next one takes over there
+    And it is not full a few metres before the end of the row, with the crew already turning
 
   # The full one unloads and comes back, the places worked out again on the way: silo_trips.feature

@@ -39,10 +39,12 @@ local Fleet = require("traffic.Fleet")
 local Beside = require("team.Beside")
 local RowTeam = require("team.RowTeam")
 local Trips = require("team.Trips")
+local FieldAccess = require("network.FieldAccess")
 local RouteCourse = require("drive.RouteCourse")
 local Crews = require("team.Crews")
 local Pattern = require("team.Pattern")
 local Rows = require("team.Rows")
+local Headland = require("team.Headland")
 local CropField = require("world.CropField")
 local AD = require("network.ADNetwork")
 
@@ -169,7 +171,8 @@ function Recorder:observe(obstacles)
     local q
     if sec then
         local p = refPoint(v, sec)
-        q = Course.project(sec, p.x, p.z, self.hints[idx] or 1)
+        -- (the hint no further than the section goes: a way planned anew may be shorter than before)
+        q = Course.project(sec, p.x, p.z, math.min(self.hints[idx] or 1, #sec.points))
         self.hints[idx] = q.index
         if q.s > 1 and q.s < sec.length - 0.5 then
             local l = abs(q.lateral)
@@ -694,8 +697,14 @@ function Lab.byRoad(g, challenge)
             if r > radius then rig, radius = v, r end
         end
     end
+    -- (a road of the network through the field: no field to set up like that)
+    local E, at = Rows.edge(field), field.at or { x = 0, z = 0, yaw = 0 }
+    for _, n in ipairs(FieldAccess.inFrame(g, at).nodes) do
+        assert(not (n.x > E.x0 and n.x < E.x1 and n.z > E.z0 and n.z < E.z1),
+                string.format("field and road: the field lies over the road network (node %d)", n.id))
+    end
     local bunker = field.bunker and { area = field.bunker.area, hitsItself = Lab.bunkerRay(field.bunker) }
-    local road, why = Trips.connect(g, field, field.at or { x = 0, z = 0, yaw = 0 }, Lab.routeNode(g, field.silo), rig, bunker)
+    local road, why = Trips.connect(g, field, at, Lab.routeNode(g, field.silo), rig, bunker)
     assert(road, "field and road: " .. tostring(why))
     if field.bunker then road.silo3 = Lab.bunkerOnField(field) end
     local silo = road.g.byId[road.silo]
@@ -712,8 +721,16 @@ function Lab.byRoad(g, challenge)
             end
         end
     end
+    -- (the straight pieces of track beyond the places where a full one may leave over the edge: team.Trips)
+    local straights = {}
+    for _, e in ipairs(road.exits or {}) do straights[#straights + 1] = e.gate end
     function road.isOnRoad(x, z)
         if road.silo3 and road.silo3.isOnYard(x, z) then return true end
+        for _, G in ipairs(straights) do
+            local on = (x - G.x) * math.sin(G.yaw) + (z - G.z) * math.cos(G.yaw)
+            local aside = (x - G.x) * math.cos(G.yaw) - (z - G.z) * math.sin(G.yaw)
+            if on > -1 and on < G.road + 2 and math.abs(aside) < (G.width or 20) / 2 then return true end
+        end
         for _, l in ipairs(cells[cellOf(x, z)] or {}) do
             local a, b = l[1], l[2]
             local dx, dz = b.x - a.x, b.z - a.z
@@ -983,6 +1000,7 @@ function Lab.runMany(challenge, opts)
             for k, val in pairs(challenge) do if k ~= "field" then like[k] = val end end
             for k, val in pairs(challenge.field) do like.field[k] = val end
             like.field.gate = road.gate
+            like.field.exits = road.exits
             challenge = like
             if road.silo3 then
                 local list = {}
@@ -1017,6 +1035,19 @@ function Lab.runMany(challenge, opts)
                 crews[#crews + 1], crewOf[crew.name] = crew, crew
             end
         end
+        if challenge.field.roundsCut then
+            -- (nothing is cut yet: the mod says how wide the headland is; the challenge stays as it is)
+            assert(#crews == 1 and not challenge.field.beds, "the headland is cut by one chopper (several: later)")
+            local makeRigs, why = {}, nil
+            for _, spec in ipairs(challenge.vehicles) do
+                if spec.beside then makeRigs[#makeRigs + 1] = function(p) return makeVehicle("rig", p, spec.trailer, spec.tractor) end end
+            end
+            local like = {}
+            for k, val in pairs(challenge) do like[k] = val end
+            like.field, why = Headland.field(challenge.field, function(p) return Vehicles.chopper(p, { headerWidth = crews[1].spec.headerWidth }) end, makeRigs)
+            assert(like.field, "the headland: " .. tostring(why))
+            challenge = like
+        end
         if challenge.field.beds then pool = { makeRigs = {}, fills = {}, how = {}, unloaders = {} } end
         for _, spec in ipairs(challenge.vehicles) do
             if spec.beside then
@@ -1046,9 +1077,15 @@ function Lab.runMany(challenge, opts)
         local toCut = 0
         for _, crew in ipairs(crews) do
             crew.field = assert(beds[crew.bed], "no bed for " .. crew.name)
-            for _, p in ipairs(Rows.passes(crew.field)) do toCut = toCut + p.length * p.width end
+            for _, p in ipairs(Rows.passes(crew.field)) do toCut = toCut + (p.maize or p.length) * p.width end
         end
-        crop = CropField.new(challenge.field, toCut)
+        local stands = challenge.field
+        if stands.outer then
+            -- (its headland stands too)
+            stands = setmetatable({ headland = 0 }, { __index = challenge.field })
+            if not stands.rows then toCut = nil end
+        end
+        crop = CropField.new(stands, toCut)
         if pool then pool.shared = RowTeam.newPool(pool.makeRigs, { fill = pool.fills, rigs = pool.how }) end
         for _, crew in ipairs(crews) do
             local h = crew.spec
@@ -1570,12 +1607,12 @@ function Lab.runMany(challenge, opts)
         for c, crew in ipairs(crews) do
             local own = {}
             for i, p in ipairs(crew.team.rows.passes) do
-                own[i] = { x = p.x, z = p.z, yaw = p.yaw, length = p.length, width = p.width }
+                own[i] = { x = p.x, z = p.z, yaw = p.yaw, length = p.maize or p.length, width = p.width, round = p.round }
                 passes[#passes + 1] = own[i]
             end
             beds[c] = { chopper = crew.name, passes = own }
         end
-        field = { rows = #passes, passes = passes, beds = beds, block = Rows.block(F), open = crop.open, length = F.length, width = F.width,
+        field = { rows = #passes, passes = passes, beds = beds, block = Rows.block(F), outer = F.outer, rounds = F.rounds, open = crop.open, length = F.length, width = F.width,
                   headland = F.headland, strip = F.strip, gate = F.gate,
                   at = F.at, road = F.gate and F.gate.road, silo = road and road.siloAt,
                   harvested = crop:share(), drivenDown = nDriven * CropField.CELL ^ 2, outside = outside }

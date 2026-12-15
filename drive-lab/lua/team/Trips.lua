@@ -32,9 +32,13 @@ end, and joins the road where the way back from the marker has left the silo beh
 The ways into and through the silo, one for each lane, are worked out with the ways by road.
 
 Trips.connect(network, field, at, silo, rig (a model)) -> { g (the network in the field's frame, the track in it), gate (for the
-  field), out, back (node ids of the track's ends), silo }, or nil, why
+  field), out, back (node ids of the track's ends), silo, exits (network.FieldAccess.exits: where a full one may leave over the
+  edge onto the road elsewhere, field.exits; their tracks in g too) }, or nil, why
+A full one that has left over the edge (its unit's `exit`, team.Rows:leave) goes by road from there; its way there is worked
+out when it sets off (Trips:exitWay), it comes back by the gate.
 Trips.new(pool (RowTeam.newPool's), q (what connect gave), { areas, maxCut, prepare })      prepare(k, course section, route,
                                  tick) -> { routeS, wide }: what the traffic needs of a way for rigs like k (Traffic:prepareRoad)
+                                 (pool.atSilo: empty unloaders that begin at the silo)
 trips:update(dt, fills)          each frame, before the crews decide
 trips:parks(k, t)                the work is done: on from the silo to a place to rest, nearest the silo ("parked")
 trips:isOff(k)                   it is on its way off the field: its way by road comes yet
@@ -54,6 +58,7 @@ Trips.new(..., { bodies })       bodies(k) -> polygons of everyone but unloader 
 Trips.siloKind(q) -> { kind = "trigger" / "bunker", unloads(trips, k) }
 trips:unloads(k)                 it unloads (tips) now
 ]]
+local AD = require("network.ADNetwork")
 local Bunker = require("team.Bunker")
 local SiloEnds = require("team.SiloEnds")
 local Course = require("drive.Course")
@@ -75,6 +80,7 @@ Trips.DEFAULTS = {
     acceleration = 1,           -- m/s^2 reckoned with, speeding up and braking
     unit = 2.5,                 -- units of team.Thinking one of traffic.Fleet's is, without a compiler
     distances = 10,             -- so many distances worked out are one
+    aheadOfGate = 60,           -- m from the gate to the next corner where the chopper begins with the headland
     pastGate = 1,               -- m beyond the gate its way by road is added
     gap = 6,                    -- m between two that rest one behind the other, and to who unloads
     beforeJunction = 25,        -- m one that rests keeps to the next junction
@@ -82,6 +88,7 @@ Trips.DEFAULTS = {
     wider = 1.3, detour = 1.4,  -- ... forwards: in bends this much wider than its tightest, at most this
                                 -- times the straight line (a shorter one it reaches only backing)
     aroundSilo = 3,             -- m round a bunker silo where the road is not joined
+    onPiece = 4,                -- m of the straight piece beyond a place to leave over the edge, past the open ground round the field
 }
 
 local sin, cos, sqrt, min, max, abs, huge = math.sin, math.cos, math.sqrt, math.min, math.max, math.abs, math.huge
@@ -104,10 +111,14 @@ function Trips.connect(network, field, at, silo, rig, bunker)
         if not q.entry then return nil, why end
     end
     local access, why = FieldAccess.find(g, { edge = Rows.edge(field), gate = field.gate, silo = silo, radius = RouteCourse.minRadius(rig),
-                                              back = backOf(rig) })
+                                              back = backOf(rig), ahead = field.roundsCut == 0 and Trips.DEFAULTS.aheadOfGate or nil })
     if not access then return nil, why end
     g = FieldAccess.join(g, access)
-    q.g, q.gate, q.out, q.back, q.access = g, access.gate, access.out.first, access.back.last, access
+    -- (open ground round the field: a way over it comes onto the straight piece beyond it, Rows:outward)
+    local exits = FieldAccess.exits(g, { edge = Rows.edge(field), silo = silo, radius = RouteCourse.minRadius(rig), back = backOf(rig),
+                                         least = field.openAround and field.openAround + Trips.DEFAULTS.onPiece })
+    g = FieldAccess.joinExits(g, exits)
+    q.g, q.gate, q.out, q.back, q.access, q.exits = g, access.gate, access.out.first, access.back.last, access, exits
     return q
 end
 
@@ -132,6 +143,7 @@ function Trips.new(pool, q, opts)
     self.fleet = Fleet.new(q.g, nil, { areas = self.areas, maxCut = opts and opts.maxCut })
     for k in ipairs(pool.models) do self:adds(k) end
     pool.trips = self
+    if next(pool.atSilo) then self:beginAtSilo(pool.atSilo) end
     return self
 end
 
@@ -147,6 +159,29 @@ function Trips:adds(k)
         ways.job = self.pool.thinking:start(function() self:plan(ways, k, rig, radius) end)
     end
     self.ways[k] = self.ways[key]
+end
+
+--- these empty ones stand at the silo before they set off, one behind the other on the way there
+function Trips:beginAtSilo(who)
+    local route = AD.route(self.g, self.q.out, self.q.silo)
+    local before = 0
+    for _, k in ipairs(who) do
+        local points, left = {}, before + 2             -- (back from the silo, so far)
+        for i = route and #route.nodes or 0, 1, -1 do
+            local n, l = self.g.byId[route.nodes[i] ], points[1]
+            local d = l and sqrt((n.x - l.x) ^ 2 + (n.z - l.z) ^ 2) or 0
+            local u = d > left and left / d or 1
+            table.insert(points, 1, l and { x = l.x + (n.x - l.x) * u, z = l.z + (n.z - l.z) * u } or { x = n.x, z = n.z })
+            left = left - d
+            if left <= 0 then break end
+        end
+        local rig = self.pool.models[k]
+        before = before + rig.tractorFront + backOf(rig) + self.D.gap
+        local list = self.pool.units[k].list
+        list[#list + 1] = { reverse = false, points = points }
+        self.pool.owner[k]:newWay(k)
+        self.trip[k] = { k = k, off = 0, silo = 0 }
+    end
 end
 
 ---------------------------------------------------------------------------------------------------------------------
@@ -367,6 +402,28 @@ function Trips:intoTheSilo(ways, k, rig, m, out, back)
     return back
 end
 
+--- the way by road to the silo from where a full one left over the edge, for rigs like k: the leg, or nil while it is worked
+--- out (a little each frame), false if there is none
+function Trips:exitWay(k, exit)
+    local ways = self.ways[k]
+    ways.exits = ways.exits or {}
+    local e = ways.exits[exit]
+    if e == nil then
+        e = { }
+        ways.exits[exit] = e
+        local rig = self.pool.models[k]
+        e.job = self.pool.thinking:start(function()
+            local radius = RouteCourse.minRadius(rig)
+            local m = { id = 0, at = exit.out.first, radius = radius,
+                        steerRadius = max(rig.minTurningRadius + 1, self.fleet.p.steerShare * radius) }
+            local leg = self:leg(k, m, self.q.silo, ways.speed)
+            if leg then leg.parts = cutUp(leg, {}) end
+            e.leg = leg or false
+        end)
+    end
+    return e.leg
+end
+
 ---------------------------------------------------------------------------------------------------------------------
 -- who is where
 
@@ -392,15 +449,15 @@ function Trips:add(k, leg, first, last)
     team:newWay(k, { road = road })
 end
 
---- m beyond the gate, along the track
-function Trips:beyondGate(v)
-    local G = self.gate
+--- m beyond the gate (or another one: G), along the track
+function Trips:beyondGate(v, G)
+    G = G or self.gate
     return (v.x - G.x) * sin(G.yaw) + (v.z - G.z) * cos(G.yaw)
 end
 
---- does unloader k's way lead off the field to where the road begins
-function Trips:leadsOff(k)
-    local list, e = self.pool.units[k].list, Round.yard(self.gate)
+--- does unloader k's way lead off the field to where the road begins (of the gate, or of another one: G)
+function Trips:leadsOff(k, G)
+    local list, e = self.pool.units[k].list, Round.yard(G or self.gate)
     local p = list[#list].points[#list[#list].points]
     return (p.x - e.x) ^ 2 + (p.z - e.z) ^ 2 < 1
 end
@@ -455,11 +512,17 @@ function Trips:update(dt, fills)
             if t.section and d:sectionIndex() >= t.section or not t.section and d:isFinished() then self.bunker:left(k) end
         end
         if state == "leaving" and not t then
-            if ways.out and self:beyondGate(rig) > self.D.pastGate and self:leadsOff(k) then
-                self.trip[k] = { k = k, off = self.time }
+            -- (over the edge elsewhere: from there; its way by road is worked out as it sets off)
+            local exit = pool.units[k].exit
+            local out = ways.out
+            if exit then out = self:exitWay(k, exit) end
+            local G = exit and exit.gate or self.gate
+            if out and self:beyondGate(rig, G) > self.D.pastGate and self:leadsOff(k, G) then
+                self.trip[k] = { k = k, off = self.time, exit = exit }
                 self.log[#self.log + 1] = self.trip[k]
+                pool.units[k].exit = nil
                 owner.free[k] = nil             -- (nobody turning waits for it any more)
-                self:add(k, ways.out, 1, 1)
+                self:add(k, out, 1, 1)
             end
         elseif state == "yard" and t and self.bunker then
             t.silo = t.silo or self.time
@@ -471,7 +534,7 @@ function Trips:update(dt, fills)
                 if owner and owner.over then
                     -- (the work is done: it rests by the silo, also when another one comes after it: that is room for it)
                     if not t.parks then self:parks(k, t) end
-                elseif self:setsOff(k) then
+                elseif ways.back and self:setsOff(k) then
                     t.sets, t.reckoned = self.time, ways.back.times[#ways.back.times]
                     self:goesOn(k, ways.back, t)
                     pool.state[k] = "road"
