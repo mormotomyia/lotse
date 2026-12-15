@@ -1542,8 +1542,9 @@ function RowTeam:update(fills, dt)
         -- standing chopper on its way out over the edge of the field, Rows:followsRound)
         -- (once it is on its lane, and nearly full)
         local perMetre = r.pass.width * self.litres / rig.trailerSpec.load.capacity
-        T.extra = fills[lead] > D.fallsFrom and r.enters[lead] and self:alongRow(lead, i) > r.enters[lead] + D.fallsAfter
-                and fills[lead] + (r.maize - self.cut) * perMetre > Beside.DEFAULTS.fullFill
+        T.extra = r.enters[lead] and self:alongRow(lead, i) > r.enters[lead] + D.fallsAfter
+                and (fills[lead] > D.fallsFrom and fills[lead] + (r.maize - self.cut) * perMetre > Beside.DEFAULTS.fullFill
+                     or not self:canTurn())
                 and math.min(D.fallsBehind, T.slack - D.fallsBehindSlack) or nil
     end
     local cc, cr = T:update(fills[lead])
