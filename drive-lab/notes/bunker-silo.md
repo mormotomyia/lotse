@@ -40,7 +40,7 @@ The game's scripts: `build/gamesource/dataS/scripts` (sdk/debugger/gameSource.zi
   (`BunkerSilo.lua:147`): grass and dry grass tipped there turn into chaff. Accepted by default: "chaff grass_windrow
   dryGrass_windrow" (`BunkerSilo.lua:121`).
 - Tipping to the ground: `Dischargeable:dischargeToGround` (`Dischargeable.lua:1014-1060`) drops along a line across the
-  discharge node (`info.width` each side: `localToWorld(info.node, -info.width, ...)` to `+info.width`,
+  discharge node (half of `info#width` each side, `Dischargeable.lua:764`: `localToWorld(info.node, -info.width, ...)` to `+info.width`,
   `DensityMapHeightUtil.tipToGroundAroundLine`, line 1046). Each frame `emptySpeed * emptyFactor * dt` litres
   (`Dischargeable.lua:651`); `emptySpeed` is l/s in the XML (`Dischargeable.lua:86, 749`, times
   `Platform.gameplay.dischargeSpeedFactor`, set by the engine, not in the scripts).
@@ -54,7 +54,7 @@ The game's scripts: `build/gamesource/dataS/scripts` (sdk/debugger/gameSource.zi
 
 ### The loader wagons (FS25_claasFlieglTrailerPack)
 - Cargos 750 (`cargos/cargos750.xml`): 44,500 l (line 346), `emptySpeed="3178"` l/s (line 450): empty in 14 s; the
-  discharge line `info width="2.5"` (line 451), so 5 m wide; the node at the very rear (cargos750.i3d `dischargeNode01`
+  discharge line `info width="2.5"` (line 451), so 2.5 m wide (halved when read, `Dischargeable.lua:764`); the node at the very rear (cargos750.i3d `dischargeNode01`
   z -6.05, the body ends at -6.1). Tip side back only (line 405), animation parts: the empty factor rises from 0 at 0.5 s
   to 1 at 2 s of the animation (lines 278-279).
 - Cargos 760 (`cargos/cargos760.xml`): 51,000 l (line 389), `emptySpeed="3642"` l/s (line 493): also 14 s; the same line.
@@ -94,9 +94,10 @@ The game's scripts: `build/gamesource/dataS/scripts` (sdk/debugger/gameSource.zi
   place where the next one waits. The way back by road starts there, as it does from a marker.
 
 ### Where it tips: lanes across, pieces along
-- Lanes across the inner width: the rig keeps 0.5 m to each wall (as Courseplay). As many lanes as the wagon's discharge
-  line (5 m on the Cargos) needs to cover the width between the outermost lane middles; one in the middle if only one fits
-  (a small silo, 5.5 m inside: one lane).
+- Lanes across the inner width: the rig keeps 0.5 m to each wall (as Courseplay), the outer lanes right there, the others
+  evenly between them: as many as the wagon's discharge line (2.5 m on the Cargos) needs to cover the width less the two
+  0.5 m (medium silo: 3 lanes 1.8 m apart, large: 5 lanes 1.9 m apart, small: 2 lanes 1.6 m apart); one in the middle if
+  the rig has no room beside it.
 - Along the lane: the discharge node is at the wagon's rear, so driving forwards it reaches only so far into the silo:
   with one open end the last part before the back wall (tractor and wagon, some 16 m) is out of its reach; the user pushes
   it there. What it reaches is cut into equal pieces, each no longer than what one load covers at the tipping speed

@@ -26,6 +26,7 @@ Every challenge the user gives must be solved, within that challenge's own limit
 | `lua/team/Changes.lua`, `Round.lua` | Where the next unloader takes over from the full one; the ways off the field to the yard and back, clear of whoever else is on its way. |
 | `lua/network/FieldAccess.lua` | Where a field and the road network meet: the gate, the track to the road and in from it. |
 | `lua/team/Trips.lua` | The full ones by road to a silo of the network and back, where the empty ones rest (`features/silo_by_road.feature`). |
+| `lua/team/Bunker.lua` | A bunker silo the full ones tip into while they drive: its lanes and places, the ways in and out, one in it at a time (`features/bunker_silo.feature`, `notes/bunker-silo.md`). |
 | `lua/world/CropField.lua` | The standing maize (simulation). |
 | `tools/sweep_several.lua` | How often several choppers on one field get stuck or break a rule: 60 different fields, and six big ones (`big`); `one <n or name> why` explains a standstill. |
 | `tools/make_viewer.lua` | One HTML file with finished runs, to watch without the server. |
