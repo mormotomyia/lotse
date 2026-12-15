@@ -64,7 +64,8 @@ local function crews(Lotse)
     return said
 end
 
---- the game with the mod, a map loaded: field 12 with ripe maize, a bunker silo and a biogas plant, and the player's
+--- the game with the mod, a map loaded: field 12 with ripe maize, a bunker silo open at both ends and one closed at its
+--- back (nearer: the Lotse does not use it, features/bunker_silo_ends.feature), a biogas plant, and the player's
 --- vehicles: a Jaguar 990, two Fendt 1050 with a Cargos 750 each, a Fendt 1050 alone.
 --- q: language ("en"), saved (files of a savegame, as gui.saved has them), savegame (its folder)
 local function play(q)
@@ -82,6 +83,7 @@ local function play(q)
 
     farm:field(12, { x = 0, z = 0, size = 200, fruit = "MAIZE" })
     farm:bunker("bunker", "Fahrsilo Hof", { x = 400, z = 0 })
+    farm:bunker("closed", "Fahrsilo Alt", { x = 380, z = 0, closed = "back" })
     farm:silo("biogas", "Biogasanlage", { x = -800, z = 0, fills = "CHAFF" })
     farm:silo("grain", "Getreidesilo", { x = 300, z = 0, fills = "WHEAT MAIZE" })
     local lab = { game = game, env = env, farm = farm, G = game.G, Office = env.Lotse.Office, said = crews(env.Lotse) }
@@ -191,9 +193,19 @@ function TestGameWindows:testWhatItReadsOfTheGame()
     lu.assertEquals(#fields, 1)
     lu.assertEquals({ fields[1].id, fields[1].crop.name, fields[1].crop.chopped, fields[1].crop.threshed }, { 12, "MAIZE", "CHAFF", "MAIZE" })
     local silos = {}
+    lab.farm.rays = {}
     for _, silo in ipairs(lab.env.Lotse.Places.silos(1)) do silos[silo.name] = silo end
     lu.assertTrue(silos["Fahrsilo Hof"].takes("CHAFF"))
     lu.assertFalse(silos["Fahrsilo Hof"].takes("WHEAT"))
+    lu.assertNil(silos["Fahrsilo Alt"], "a bunker silo closed at one end is not among them")
+    -- (the game's rays along their middles, two each, 2 m above the ground: one hit the back wall of the closed one)
+    lu.assertEquals(#lab.farm.rays, 4)
+    local hit = {}
+    for _, ray in ipairs(lab.farm.rays) do
+        lu.assertAlmostEquals(ray.y, 2, 1e-9)
+        if ray.hit then hit[#hit + 1] = ray.hit end
+    end
+    lu.assertEquals(hit, { "closed" })
     lu.assertTrue(silos["Biogasanlage"].takes("CHAFF"))
     lu.assertFalse(silos["Getreidesilo"].takes("CHAFF"))
     -- a bunker silo that is closed takes nothing
@@ -318,7 +330,7 @@ function TestGameWindows:testChoosingTheSilo()
     press(lab, "MENU_ACCEPT")
     local option = w.siloOption
     lu.assertTrue(visible(option))
-    -- the bunker silo, the nearest, and the plant; not the grain silo
+    -- the bunker silo, the nearest, and the plant; not the grain silo, nor the bunker silo closed at one end (nearer still)
     lu.assertEquals(#option.texts, 2)
     lu.assertEquals(option.texts[1], "Fahrsilo Hof - 400 m")
     lu.assertEquals(option.texts[2], "Biogasanlage - 800 m")

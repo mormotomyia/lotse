@@ -5,14 +5,20 @@ fields with a crop, silos, and the player's vehicles with the abilities their ty
   Farm.install(game, folder of the installed game)
       game.farm:field(id, { x, z, size, fruit, growth, owner, contract })        a square one; growth: a state, "ripe" (default)
       game.farm:silo(id, name, { x, z, fills = "CHAFF WHEAT", owner })           one to unload at
-      game.farm:bunker(id, name, { x, z, owner, full })                          a bunker silo; full: it ferments
+      game.farm:bunker(id, name, { x, z, owner, full, closed, width, length })   a bunker silo (inner area width x length,
+                                              11.5 x 58 m, its start corner's end across (x, z), along +z); full: it
+                                              ferments; closed = "back" / "front": a wall across that end
+      game.farm.rays                          what raycastAll was asked: { x, y, z, dx, dz, distance, hit (id of the bunker
+                                              silo whose wall it hit first) } ...
       game.farm:vehicle(id, vehicle, owner)                                      the player's; vehicle: Vehicle.load's
       game.farm:abilities(vehicle, xml)       spec_combine, spec_trailer, spec_pipe by its type, as the game sets them
       game.farm.entered                       the vehicle the player asked to get into
 
 Rebuilt, as the zip leaves it out: Field, FieldState:update, how far a fruit has grown (the foliage files are not read:
 ripe is state 7, ready for chopping 6, cut 9), UnloadingStation, AccessHandler (a farm gets to its own things and to
-those of nobody).
+those of nobody). Of the engine: a flat terrain (getTerrainHeightAtWorldPos: 0), raycastAll (synchronous, level rays: it
+hits the end walls of bunker silos only, the nearest first; the callback returns true to go on to the next hit, as the
+game's PushHandTool:playerRaycastCallback has it), g_currentMission:getNodeObject (the placeable of a wall).
 ]]
 
 local GiantsXml = require("giants_xml")
@@ -96,6 +102,29 @@ function Farm.install(game, folder)
     end }
     mission.storageSystem = { getUnloadingStations = function() return self.stations end }
     mission.placeableSystem = { getBunkerSilos = function() return self.bunkers end }
+    self.walls, self.rays, self.nodeObjects = {}, {}, {}
+    mission.getNodeObject = function(_, node) return self.nodeObjects[node] end
+    G.getTerrainHeightAtWorldPos = function() return 0 end
+    G.raycastAll = function(x, y, z, dx, dy, dz, distance, callback, target)
+        local hits = {}
+        for _, wall in ipairs(self.walls) do
+            -- (a wall across the silo at z = wall.z, from x0 to x1; the ray level)
+            if math.abs(dy) < 1e-9 and math.abs(dz) > 1e-9 then
+                local t = (wall.z - z) / dz
+                local hx = x + dx * t
+                if t >= 0 and t <= distance and hx >= wall.x0 and hx <= wall.x1 then hits[#hits + 1] = { t = t, wall = wall } end
+            end
+        end
+        table.sort(hits, function(a, b) return a.t < b.t end)
+        local ray = { x = x, y = y, z = z, dx = dx, dz = dz, distance = distance }
+        self.rays[#self.rays + 1] = ray
+        for i, h in ipairs(hits) do
+            ray.hit = ray.hit or h.wall.id
+            if not target[callback](target, h.wall.node, x + dx * h.t, y, z + dz * h.t, h.t, 0, 0, -1, 0, h.wall.node, i == #hits) then
+                break
+            end
+        end
+    end
     G.g_localPlayer.requestToEnterVehicle = function(_, vehicle) self.entered = vehicle end
 
     local function fieldAt(x, z)
@@ -158,7 +187,17 @@ end
 function Farm:bunker(id, name, q)
     local p = placeable(self, id, name, q)
     local fills = self.G.FillType
-    p.spec_bunkerSilo = { bunkerSilo = { state = q.full and 1 or 0, acceptedFillTypes = { [fills.CHAFF] = true, [fills.GRASS_WINDROW] = true } } }
+    local w, l = q.width or 11.5, q.length or 58
+    -- (BunkerSilo.lua:88-113: the corners' world positions)
+    local inner = { sx = q.x + w / 2, sz = q.z, wx = q.x - w / 2, wz = q.z, hx = q.x + w / 2, hz = q.z + l }
+    p.spec_bunkerSilo = { bunkerSilo = { state = q.full and 1 or 0, acceptedFillTypes = { [fills.CHAFF] = true, [fills.GRASS_WINDROW] = true },
+                                         bunkerSiloArea = { inner = inner } } }
+    if q.closed then
+        local wall = { id = id, node = self.G.createTransformGroup(name .. " wall"), x0 = q.x - w / 2 - 0.5, x1 = q.x + w / 2 + 0.5,
+                       z = q.closed == "back" and q.z + l + 0.25 or q.z - 0.25 }
+        self.nodeObjects[wall.node] = p
+        self.walls[#self.walls + 1] = wall
+    end
     self.bunkers[#self.bunkers + 1] = p
     return p
 end

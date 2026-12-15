@@ -45,9 +45,11 @@ Feature: An order: a field, what is to be done there, and the vehicles for it
     And a tractor alone is none
 
   # (the user, 2026-12-15: bunker silos in the first version too; he compacts himself, the Lotse only tips)
-  Scenario: The silo  [TestPlaces.testTheNearestSiloThatTakesIt, TestDesk.testTheSilo, TestGameWindows.testChoosingTheSilo]
+  # (the user, 2026-12-15 later: only bunker silos open at both ends; one closed at one end is not wanted at all)
+  Scenario: The silo  [TestPlaces.testTheNearestSiloThatTakesIt, TestDesk.testTheSilo, TestGameWindows.testChoosingTheSilo, TestGameWindows.testWhatItReadsOfTheGame]
     Then the order has the nearest silo that takes the crop and that one gets to, and the player can choose another one
     And bunker silos open for filling are among them, as well as the places that take the crop
+    And a bunker silo closed at one end is not among them, however near (bunker_silo_ends.feature)
 
   Scenario: A rig that cannot be used says why  [TestDesk.testARigThatCannotBeUsed, TestDeskTexts.testEveryReasonOfTheReader]
     Given the player sits in a rig the Lotse cannot drive

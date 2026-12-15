@@ -30,6 +30,24 @@
 - Bunker silos are in the first version: the silo choice lists bunker silos open for filling and the places that take the
   crop, each with its distance from the field ("Fahrsilo Hof - 420 m", as the crow flies, in tens of metres). The player
   compacts himself; the tipping is the driving part's (branch bunker-silo).
+- Later the same day: only bunker silos open at both ends (the unloaders drive through); one closed at one end is not
+  wanted at all ("das ist dumm"). Built: the silo choice leaves such a silo out, however near it is.
+
+## A bunker silo closed at one end (2026-12-15, built)
+- The rule is `drive-lab/lua/team/SiloEnds.lua`, a shared module: the same file, byte for byte, with its test
+  (`tests/test_silo_ends.lua`) and feature (`features/bunker_silo_ends.feature`), is in the branch bunker-silo, so the
+  merge makes it one without a conflict. As Courseplay: a ray along the silo's middle from 2 m inside each end towards the
+  other, 2 m above the ground, `length + 2` m; a hit on the silo's own placeable closes the far end.
+- The game part casts the rays: a few lines in `game/FS25_Lotse/scripts/Places.lua` (raycastAll, getNodeObject,
+  getTerrainHeightAtWorldPos). The branch bunker-silo has the same lines in its `scripts/BunkerSilos.lua`: on merging,
+  Places should ask `Lotse.BunkerSilos` instead (a copy, noted in both files).
+- Checked outside the game: `game/check/farm.lua` has one bunker silo open at both ends ("Fahrsilo Hof", 400 m) and one
+  closed at its back ("Fahrsilo Alt", 380 m, nearer); the engine's raycastAll is rebuilt there (level rays, end walls of
+  bunker silos only, synchronous, the callback's true goes on to the next hit as in the game's PushHandTool). Tests:
+  `TestGameWindows.testWhatItReadsOfTheGame` (not among the silos; the four rays, one hit the back wall),
+  `TestGameWindows.testChoosingTheSilo` (two choices as before). The pictures do not change (they use example silos).
+- Assumed, not checked: that raycastAll without a collision mask hits a placeable's walls and calls back before it
+  returns (Courseplay relies on both); the engine is not in the zip of the game's scripts.
 
 ## Fixed today
 - The row of buttons of a paused rig was 70 px wider than the window (with the guessed long names of keys): the window is
