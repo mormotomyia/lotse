@@ -109,6 +109,8 @@ Rows.DEFAULTS = {
     roadAside = 2,          -- m beside the middle of the open ground round the field its way along it may be too (Rows:outward) ...
     outwardOn = { 24, 34 }, -- ... and m further on than where it sets off it is on that way
     exitsTried = 6,         -- by a road of the network: so many of the nearest places to leave over the edge are tried
+    pastPlace = 12, turnsRound = 60,    -- m beyond where a way back comes onto the lane ahead of the crew it keeps off that
+                                        -- lane, and so far
     clearOfHeader = 1,      -- m its front stays behind the chopper's header, standing beside it in a corner through the maize
     with = { 10, 12, 14 }, against = { 3, 4.5 },    -- team.Round's, with several crews: two can always pass each other
     toMiddle = 24,          -- m before its end in which a full one comes to the middle of that lane
@@ -1140,6 +1142,17 @@ function Rows:wayBack(k, i, along, standingNow, waits, others)
     now = min(i, now)
     local around = othersOf(self.field, 0)
     for _, p in ipairs(self:uncut(now, cut)) do around[#around + 1] = p end
+    -- (where it comes onto the lane of the one at the pipe ahead of the crew, it does not turn round to it on that lane
+    -- beyond its place: the crew comes along there meanwhile)
+    local crewRow = self.rows[now]
+    if self.atRow and crewRow and not crewRow.pass.opens and i == now and along > cut then
+        local from, to = along + self.D.pastPlace, min(crewRow.length, along + self.D.pastPlace + self.D.turnsRound)
+        local wide, half, s = 0, self.vehicle.headerWidth / 2, crewRow.left
+        for _, v in pairs(self.units) do wide = max(wide, v.lateral + v.half) end
+        if from < to then
+            around[#around + 1] = area(crewRow.pass, { { from, s * half }, { to, s * half }, { to, s * (wide + 1) }, { from, s * (wide + 1) } })
+        end
+    end
     standingNow = self:standingIn(now, standingNow)
     local points, met, seconds, trace = Round.back(u.rig, { edge = Rows.edge(self.field), gate = self.field.gate, to = to,
             standing = standingNow, from = u.stands and not u.stands.road and u.stands.pose or nil,
