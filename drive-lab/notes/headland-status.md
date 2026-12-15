@@ -17,30 +17,30 @@ the corner inside) leaves the field outward over its edge, to the way round it, 
 - Headland.field no longer refuses a field whose first round holds more than the wagons.
 - Later case (not built, @wanted in the feature): a side closed by a building, a fence, no ground outside. Without open ground
   the full one on the first round still follows the others round to the gate, as before.
-- Not built either: by a road of the network (gate.road, team.Trips) there is no way outward yet.
+- By a road of the network (gate.road, team.Trips): where no way goes off inside, a full one leaves over the edge at the
+  nearest place where a track joins the road (FieldAccess.exits: both ends of each side, 6 m from the corners), by road to
+  the silo from there (Trips:exitWay), back by the gate.
 
-## Measured: the sweep (notes/headland-tools/sweep.lua, 90 runs, on f900b31)
+## Measured: the sweep (notes/headland-tools/sweep.lua, 90 runs, on d736407)
 5 fields (120x130, 120x200, 160x220, 200x300, 230x180) x gate in the long side, the near and the far short side x
 { 2 unloaders with Fendt 1050 + Cargos 750, Fendt 930 + Cargos 760, Axion 960 + Cargos 750, Axion 960 + Cargos 760;
 1 and 3 unloaders with Fendt 1050 + Cargos 750 }, open ground 20 m, yard 80 m off, 20 s to unload.
-- 88 of 90 clean (on 39e94ed: 79): all in the wagons, no maize driven down, nobody touched, no breach of rule A, nobody off
-  the field but by the gate or over its edge onto the open ground. Nobody stuck, every run harvests all of it.
-- Whole field, gate in the long side, Fendt 1050 + Cargos 750, unloaders 1 / 2 / 3: 120x130 1716 / 1338 / 1338 s,
-  120x200 2501 / 1798 / 1770 s, 160x220 3846 / 2672 / 2607 s, 200x300 6759 / 4420 / 4131 s, 230x180 4508 / 2976 / 2980 s.
+- 90 of 90 clean (39e94ed: 79, f900b31: 88): all in the wagons, no maize driven down, nobody touched, no breach of rule A,
+  nobody off the field but by the gate or over its edge onto the open ground.
+- Whole field, gate in the long side, Fendt 1050 + Cargos 750, unloaders 1 / 2 / 3: 120x130 1717 / 1338 / 1338 s,
+  120x200 2502 / 1798 / 1770 s, 160x220 3846 / 2673 / 2607 s, 200x300 6759 / 4420 / 4133 s, 230x180 4508 / 2976 / 2983 s.
+
+## By road (notes/headland-tools/road.lua, the field at 1056.25, -1512 on networks/savegame3-snapshot.xml, Fendt 1050 + Cargos 750, 60 s to unload)
+The road runs along the far side only (and past the far ends of the long sides).
+- Clean: 120x200 with 2 (1933 s) and with 3 (1710 s), 160x220 with 2 (2903 s); 120x130 at -1464.5 (TestHeadland.testByARoad).
+- Red, as on 39e94ed: 120x200 with one unloader (round 1: alone behind the standing chopper, no way past it to a place to
+  leave; @wanted "One unloader on a big field"); 230x180 (full at the near right corner, no road near there, and with no
+  open ground round the field no other way: the user's "open nearly everywhere" would need open ground by road fields too);
+  200x300 (the gate in the left side: the second one drives into the maize at t = 31 s, 461 m^2: not looked into).
+- 120x130 at -1512 has no road within 90 m.
 
 ## What is red
-1. 160x220 near/far with Axion 960 + Cargos 760 (sweep only): one breach of rule A at t = 877 s, gap -0.08 m. In a corner
-   through the maize of round 3 the one at the pipe falls back to where it stands while the chopper backs up
-   (Rows:standsAt). 98 % full, the pipe aims at the rear of its wagon, so its tractor stands level with the header, 0.75 m
-   beside it, and its way round the outside bends towards the chopper right there. Its place is held by the pipe's reach
-   (least -1.84, most 1.64 m): it cannot stand further back. Tried: standing where the pipe would aim at a wagon 60 % full
-   (nothing flows while the chopper backs up) made the run clean; at 30 % other runs broke. Not committed; needs a place
-   checked against rule A to the chopper, or a change before such a corner when that nearly full.
-2. The seven runs by road: not done. `road.lua 120 200 2 60 1056.25 -1512 0` stands still in round 2: "no way off the field"
-   (by a road there is no open ground round the field yet). To build (step 4 of the task): where no way goes off inside, a
-   full one leaves over the edge to a nearby point of the network: FieldAccess.find with gate = nil already looks along
-   the edge; that access joined to the network (FieldAccess.join), and team.Trips planning the trip from its node.
-3. Suite on f900b31: 701 tests, all green (TestHeadland.testThreeUnloadersOnBiggerFields too).
+Nothing in the sweep or the suite (703 tests on d736407, all green). By road: the three runs above.
 
 ## Fixed on 2026-12-15, second helper (TDD, one commit each)
 - 25bf366 The wagon at the pipe is not full just before the end of a row: it counted as lasting below 99.9 % reckoned,
@@ -52,6 +52,11 @@ the corner inside) leaves the field outward over its edge, to the way round it, 
   (RowTeam.DEFAULTS.crewComes): it stood on their lanes in front of the one at the pipe (230x180, Axion + Cargos 750).
 - f900b31 Where a row has no room to change in and the wagon would be 95..99.5 % full at its end, the next one takes over
   at the end (team.Changes); before, nothing was planned and the full one turned with 99 % (230x180, Axion + Cargos 760).
+- f65944a By road: out over the edge where a track joins the road (above).
+- 5c3bd4d, replaced by d736407: nearly full in a corner through the maize (160x220, Axion 960 + Cargos 760, 98 %: front
+  level with the header, gap -0.08 m). Changing before the corner (5c3bd4d) halted the chopper before many corners and
+  turned 10 sweep runs red; instead, while the chopper backs up nothing flows, so the pipe aims further forward into the
+  wagon and it stands with its front 1 m behind the header (Rows:standsAt, clearOfHeader).
 
 ## Fixed on the way (2026-12-15, first helper)
 - Rows:uncut took the whole last row of the first round as standing, also what was cut of it already.
@@ -63,8 +68,8 @@ the corner inside) leaves the field outward over its edge, to the way round it, 
 - The lab: a way planned anew shorter than before no longer crashes the measuring (Course.project with a hint past its end).
 
 ## Next steps
-1. Red 1 (the corner stand of a nearly full Cargos 760).
-2. Out over the edge by a road of the network (red 2), then the seven runs by road; test_game_loader-level checks.
+1. By road: the three red runs above (open ground round road fields? the second one into the maize at a side gate).
+2. test_game_loader-level checks of the new code (Trips is not in the game yet).
 3. The challenge in tools/make_beside.lua and the viewer of one whole field (tools/make_viewer.lua): not made.
 4. Squash the "wip" commits before merging.
 
