@@ -8,12 +8,14 @@ the mod. An order of order.Order (with field, crop, fill, silo as order.Places h
 as many unloaders as are put in. Not team.Crews, which is several crews on one field.
 
 Crews.new(game) -> crews        game: what only the game part can do (game/FS25_Lotse/scripts; a test's simulated world)
-   game.rig(id) -> rig as work.FieldWork takes it ({ id, name, vehicle, make, state, reads, speed }), or nil, why
+   game.rig(id, order) -> rig as work.FieldWork takes it ({ id, name, vehicle, make, state, reads, speed }), or nil, why
+   game.hire(rig) -> true, or false, why   optional: a helper of the game takes it over (at the start, let go on, put in)
+   game.pauses(rig)                optional: its helper goes, the player may drive it (it stays in the order)
    game.field(order, chopper rig) -> map (what work.FieldShape.of takes), or nil, why
    game.network() -> AutoDrive's graph (network.ADNetwork), or nil, why
    game.seenFrom(order, at)        from now on the order's rigs are read in the field's frame
    game.letGo(id)                  optional: the rig is free again (its helper goes)
-   game.read(rig), game.apply(rig) optional: each frame before and after the crews decide (else whoever runs them does it)
+   game.read(rig, dt), game.apply(rig, dt)   optional: each frame before and after the crews decide (else whoever runs them does)
 crews.update(dt)                 each frame, all orders at work
 The calls of order.Desk, each a function of its own (crews.start(order) ...):
    start(order) -> true, or false, why (a key of order.Desk.TEXTS, or words)     also after a savegame is loaded: from where
@@ -73,7 +75,7 @@ function Crews.new(game)
             if not silo then return false, why end
         end
         local function rigOf(id)
-            local r, because = game.rig(id)
+            local r, because = game.rig(id, order)
             if not r then return nil, string.format("%s: %s", tostring(id), tostring(because)) end
             return r
         end
@@ -89,7 +91,18 @@ function Crews.new(game)
         if not map then return false, why end
         local work = FieldWork.new({ map = map, chopper = chopper, unloaders = unloaders, network = network, silo = silo and silo.node,
                                      seenFrom = function(at) game.seenFrom(order, at) end })
-        running[order] = { work = work, order = order, silo = order.silo }
+        local entry = { work = work, order = order, silo = order.silo }
+        if game.hire then
+            for _, r in ipairs(work.rigs) do
+                local ok, because = game.hire(r)
+                if not ok then
+                    work:stop()
+                    letGo(entry)
+                    return false, string.format("%s: %s", tostring(r.name or r.id), tostring(because))
+                end
+            end
+        end
+        running[order] = entry
         return true
     end
 
@@ -97,9 +110,9 @@ function Crews.new(game)
         for _, entry in pairs(running) do
             if not entry.free then
                 local work = entry.work
-                if game.read then for _, r in ipairs(work.rigs) do game.read(r) end end
+                if game.read then for _, r in ipairs(work.rigs) do game.read(r, dt) end end
                 work:update(dt)
-                if game.apply then for _, r in ipairs(work.rigs) do game.apply(r) end end
+                if game.apply then for _, r in ipairs(work.rigs) do game.apply(r, dt) end end
                 if work.trips and not work.trips.why and entry.silo then found[entry.silo.id] = true end
                 if work.phase == "done" then letGo(entry) end
             end
@@ -123,7 +136,9 @@ function Crews.new(game)
     function crews.pause(order, id)
         local work = workOf(order)
         if not work then return false, "notRunning" end
-        return work:pause(id)
+        local ok, why = work:pause(id)
+        if ok and game.pauses then game.pauses(work:rig(id)) end
+        return ok, why
     end
 
     function crews.replace(order, id)
@@ -135,7 +150,9 @@ function Crews.new(game)
     function crews.goOn(order, id, how)
         local work = workOf(order)
         if not work then return false, "notRunning" end
-        return work:goOn(id, how)
+        local ok, why = work:goOn(id, how)
+        if ok and game.hire then ok, why = game.hire(work:rig(id)) end
+        return ok, why
     end
 
     function crews.add(order, id)
@@ -143,9 +160,12 @@ function Crews.new(game)
         if not work then return false, "notRunning" end
         if order:roleOf(id) ~= "haul" then return false, "only unloaders can join a crew at work so far" end
         if work:rig(id) then return true end
-        local rig, why = game.rig(id)
+        local rig, why = game.rig(id, order)
         if not rig then return false, string.format("%s: %s", tostring(id), tostring(why)) end
-        return work:add(rig)
+        local ok
+        ok, why = work:add(rig)
+        if ok and game.hire then ok, why = game.hire(rig) end
+        return ok, why
     end
 
     function crews.stateOf(order, id)

@@ -7,6 +7,8 @@ License: GNU General Public License v3.0 or later, see LICENSE.
      a helper of the game takes the vehicle over and drives it along the sections: { { reverse, points = { {x, z} ... }
      } ... } as drive.Course takes them (world coordinates; where two sections meet it stops and changes direction).
      options: what drive.Driver takes (speed (m/s), ...) and roundCorners (m, drive.Course). Single player or host.
+  Lotse.crews   the table of calls of the order window (work.Crews): an order's chopper and unloaders driven by helpers of the
+     game (LotseCrewJob), each frame in Main:update.
 There is no user interface yet. For trying it out the developer console (game.xml: <development><controls>) has
   lotseShow     what VehicleReader reads of the vehicle one sits in
   lotseDrive    drives that vehicle along an example: straight on, a bend to each side, then straight backwards
@@ -79,8 +81,17 @@ local Main = {}
 
 function Main:loadMap()
     g_currentMission.aiJobTypeManager:registerJobType(LotseCourseJob.NAME, g_i18n:getText("lotse_jobTitle"), LotseCourseJob)
+    g_currentMission.aiJobTypeManager:registerJobType(LotseCrewJob.NAME, g_i18n:getText("lotse_crewTitle"), LotseCrewJob)
+    -- the crews (work.Crews), with what only the game can do for them (Crew)
+    Lotse.crewGame = Lotse.Crew.new()
+    Lotse.crews = Lotse.require("work.Crews").new(Lotse.crewGame)
     addConsoleCommand("lotseShow", "What FS25_Lotse reads of the vehicle you sit in", "show", self)
     addConsoleCommand("lotseDrive", "A helper drives the vehicle you sit in along an example course", "driveExample", self)
+end
+
+--- each frame, on the server: the crews decide, their helpers (LotseCrewTask) drive
+function Main:update(dt)
+    if g_server ~= nil and Lotse.crews ~= nil then Lotse.crews.update(dt / 1000) end
 end
 
 function Main:deleteMap()

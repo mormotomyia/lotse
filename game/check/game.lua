@@ -305,6 +305,8 @@ function Game.new(source)
                                       activeJobVehicles = {}, activeAgents = {} }, { __index = G.AISystem })
     mission.aiJobTypeManager = G.AIJobTypeManager.new(true)
     mission.aiJobTypeManager:loadMapData()
+    -- (the vehicles of the map: vehicle.lua's Vehicle.load puts each one in)
+    mission.vehicleSystem = { vehicles = {} }
 
     --- loads a mod as the game does: its modDesc.xml, the files it names, in a table of globals of its own that falls
     --- through to the game's; files: { [path in the mod] = text }. Its Lua library is the game's (luau.lua); reading a

@@ -108,3 +108,11 @@ Feature: The link to the game: the lab's decisions drive a real vehicle
     Given AutoDrive holds the player's network in memory
     Then the mod reads its waypoints and markers as the lab reads AutoDrive's file, and finds the silo by its marker
     And without AutoDrive it says so
+
+  Scenario: An order's crew drives real vehicles through the game's helpers  [TestGameCrew]
+    Given a Claas Jaguar 990 and the user's Fendt 1050 with his Cargos 750 on the headland of a field, in an order
+    When the order is started through Lotse.crews
+    Then a helper of the game is hired for each, the crew decides each frame, and each helper steers and drives its vehicle
+    And they drive to their places and the chopper harvests
+    And the player sends a helper away: that rig is paused in its order; stopped, every helper goes
+    # (header, pipe and wagon, and the field, are put in place in the check: the game's scripts for them are not in its zip)

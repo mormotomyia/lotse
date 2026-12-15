@@ -26,7 +26,13 @@ local function world(q)
     q = q or {}
     local at = { x = -700, z = 400, yaw = 2 }
     local w = Work.new({ across = 45, length = 60, unloaders = q.unloaders or 2, later = true, place = at })
-    local game = { let = {} }
+    local game = { let = {}, hired = {}, paused = {} }
+    function game.hire(r)
+        if q.hireFails == r.id then return false, "as many helpers as the game allows are at work" end
+        game.hired[#game.hired + 1] = r.id
+        return true
+    end
+    function game.pauses(r) game.paused[#game.paused + 1] = r.id end
     function game.rig(id)
         if id == "X" then return nil, "it is not a vehicle that drives itself" end
         return w.byId[id]
@@ -66,7 +72,19 @@ function TestCrewsCalls:testStartedItWorksTheField()
     lu.assertEquals(said, { waits = true, toField = true, works = true, ["nil"] = true })
     w:run(1)
     lu.assertEquals(game.let, { "H", "A", "B" })
+    lu.assertEquals(game.hired, { "H", "A", "B" })
     lu.assertNil(crews.stateOf(order, "A"))
+end
+
+--- a helper of the game for each rig: one that cannot be hired, and none is
+function TestCrewsCalls:testAHelperCannotBeHired()
+    local _, order, crews, game = world({ hireFails = "B" })
+    lu.assertTrue(order:start())
+    local ok, why = crews.start(order)
+    lu.assertFalse(ok)
+    lu.assertEquals(why, "B: as many helpers as the game allows are at work")
+    lu.assertEquals(game.let, { "H", "A", "B" })
+    lu.assertFalse(crews.isDone(order))
 end
 
 function TestCrewsCalls:testWhatItDoesNotStart()
@@ -93,12 +111,14 @@ function TestCrewsCalls:testPauseGoOnReplaceStop()
     lu.assertFalse(ok)
     lu.assertEquals(why, "the chopper cannot be paused yet")
     lu.assertTrue(crews.pause(order, "B"))
+    lu.assertEquals(game.paused, { "B" })
     lu.assertNil(crews.stateOf(order, "B"))
     lu.assertEquals(crews.stateOf(order, "A"), "works")
     -- (no silo: nobody can take over; it keeps its place)
     crews.replace(order, "B")
     w:run(20)
     lu.assertTrue(crews.goOn(order, "B", "asBefore"))
+    lu.assertEquals(game.hired, { "H", "A", "B", "B" })
     w:run(20)
     lu.assertNotNil(crews.stateOf(order, "B"))
     crews.stop(order)

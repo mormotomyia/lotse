@@ -94,12 +94,13 @@ Feature: A chopper and its unloaders on a real field, from where they stand to t
     But one that stands far from those roads is not fetched, and it says so
 
   # The table of calls the order window has for whoever drives (order.Desk on branch order-window): work.Crews
-  Scenario: An order is driven through the table of calls  [TestCrewsCalls.testStartedItWorksTheField, TestCrewsCalls.testPauseGoOnReplaceStop]
+  Scenario: An order is driven through the table of calls  [TestCrewsCalls.testStartedItWorksTheField, TestCrewsCalls.testPauseGoOnReplaceStop, TestCrewsCalls.testAHelperCannotBeHired]
     Given an order with a chopper and two unloaders
     When it is started
     Then each rig says what it does: to the field, waits, works, to the silo, unloads, comes back
     And at the end the field is done and the rigs are let go
-    And pause, go on, replace and stop are passed on to the crew
+    And pause, go on, replace and stop are passed on to the crew; each rig is driven by a helper of the game, a paused one is not
+    And if a helper cannot be hired, the order does not start and says why
 
   Scenario: What an order does not start with, and why  [TestCrewsCalls.testWhatItDoesNotStart]
     Then without a forage harvester (a combine is not driven yet), without an unloader, with a rig that does not drive itself, or

@@ -20,6 +20,9 @@
         <sourceFile filename="scripts/FieldReader.lua" />
         <sourceFile filename="scripts/Network.lua" />
         <sourceFile filename="scripts/Machines.lua" />
+        <sourceFile filename="scripts/Crew.lua" />
+        <sourceFile filename="scripts/CrewTask.lua" />
+        <sourceFile filename="scripts/CrewJob.lua" />
         <sourceFile filename="scripts/CourseTask.lua" />
         <sourceFile filename="scripts/CourseJob.lua" />
         <sourceFile filename="scripts/Main.lua" />
@@ -28,6 +31,10 @@
         <text name="lotse_jobTitle">
             <en>Drive a course</en>
             <de>Kurs fahren</de>
+        </text>
+        <text name="lotse_crewTitle">
+            <en>Lotse crew</en>
+            <de>Lotse-Kolonne</de>
         </text>
     </l10n>
 </modDesc>
