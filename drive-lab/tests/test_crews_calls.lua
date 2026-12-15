@@ -29,6 +29,19 @@ local function theNetwork()
     return userNetwork
 end
 
+--- the silo of lesson 6 (a bunker silo open at both ends beyond the marker "Silage-2" of the user's network), or the user's
+--- unloading trigger at the marker "Silage-1"
+local function theSilo(kind)
+    local AD = require("network.ADNetwork")
+    if kind == "bunker" then
+        local Lab = require("Lab")
+        local world6 = { area = { sx = 895, sz = -1137.25, wx = 895, wz = -1148.75, hx = 940, hz = -1137.25 }, open = { front = true, back = true } }
+        return { id = "b", name = "Fahrsilo", x = 917.5, z = -1143, kind = "bunker", bunker = { area = world6.area, hitsItself = Lab.bunkerRay(world6) } }
+    end
+    local n = theNetwork().byId[AD.markerByName(theNetwork(), "Silage-1").id]
+    return { id = "s", name = "Silage", x = n.x, z = n.z, kind = "trigger" }
+end
+
 --- the field of the fixture as the map has it (TestFieldWork.testAFieldOfTheMap)
 local function mapOf(at)
     local points = {}
@@ -205,13 +218,7 @@ end
 --- an order whose silo is a bunker silo open at both ends: the full ones drive through it and tip while they drive; meanwhile the
 --- window says they unload (the lab's silo of lesson 6, beyond the marker "Silage-2" of the user's network)
 function TestCrewsCalls:testAnOrderWithABunkerSilo()
-    local Lab = require("Lab")
-    local world6 = { area = { sx = 895, sz = -1137.25, wx = 895, wz = -1148.75, hx = 940, hz = -1137.25 }, open = { front = true, back = true } }
-    local silo = { id = "b", name = "Fahrsilo", x = 917.5, z = -1143, kind = "bunker",
-                   bunker = { area = world6.area, hitsItself = Lab.bunkerRay(world6) } }
-    -- (both have crop in their wagons when the last is cut: an empty one sent off the field at the end of an order drives in
-    -- circles there, with an unloading trigger too: notes/status.md)
-    local w, order, crews = world({ network = theNetwork(), silo = silo, place = { x = 1026.25, z = -1424.5, yaw = 0 }, fills = { 0.8, 0.1 } })
+    local w, order, crews = world({ network = theNetwork(), silo = theSilo("bunker"), place = { x = 1026.25, z = -1424.5, yaw = 0 } })
     started(w, order, crews)
     local tipped, said = 0, {}
     w:run(1500, function()
@@ -250,4 +257,35 @@ function TestCrewsCalls:testWhyItStands()
     lu.assertEquals(crews.why(order, "H"), "the field and the road: no way")
     crews.stop(order)
     lu.assertNil(crews.why(order, "H"))
+end
+
+-- Scenario: An empty unloader still on the field at the end of an order
+function TestCrewsCalls:testAnEmptyOneOnTheFieldAtTheEnd()
+    for _, kind in ipairs({ "trigger", "bunker" }) do
+        -- (the last is cut while the one behind the chopper is empty: it is still on the field)
+        local w, order, crews = world({ network = theNetwork(), silo = theSilo(kind), place = { x = 1026.25, z = -1424.5, yaw = 0 } })
+        started(w, order, crews)
+        local onField
+        w:run(1500, function()
+            local team = w.work.team
+            if team and team.over and not onField then
+                for k, u in ipairs(w.unloaders) do
+                    local Rows = require("team.Rows")
+                    if (u.reads.fill or 0) == 0 and Rows.isInside(Rows.edge(w.work.field), u.vehicle) then onField = k end
+                end
+            end
+            return crews.isDone(order)
+        end)
+        lu.assertNotNil(onField, kind .. ": an empty one is on the field when the last is cut")
+        lu.assertTrue(crews.isDone(order), kind .. "\n" .. w:explain())
+        -- both rest by the silo, beside the way in, off the field
+        local Rows = require("team.Rows")
+        for k, u in ipairs(w.unloaders) do
+            lu.assertEquals(w.work.team.state[k], "parked", kind .. " " .. u.id .. "\n" .. w:explain())
+            lu.assertEquals(u.reads.fill, 0)
+            lu.assertFalse(Rows.isInside(Rows.edge(w.work.field), u.vehicle), kind .. " " .. u.id)
+        end
+        lu.assertNil(w.touched, kind)
+        lu.assertEquals(w.lost, 0)
+    end
 end

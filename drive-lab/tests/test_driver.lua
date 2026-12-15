@@ -338,3 +338,30 @@ function TestDriver:testAWayThatHasBecomeShorterWhereItStands()
     lu.assertTrue(driver:isFinished())
     lu.assertTrue(math.abs(rig.x) < 0.2)
 end
+
+-- Scenario: An empty unloader still on the field at the end of an order
+function TestDriver:testAWayOnFromWhereItWasFinishedIsDrivenFromItsStart()
+    -- (an unloader beside its chopper is finished where it stands when the chopper is at its end; its way off the field then
+    -- goes on from there: south, round, and back north 25 m beside where it came. It must not take up its old place on the
+    -- new section: it drove in circles there, notes/status.md 2026-12-15)
+    local Dubins = require("plan.Dubins")
+    local rig = Vehicles.rig({ x = 0, z = 0, yaw = math.pi }, { tractor = "fendt1050", trailer = "cargos750" })
+    local driver = Driver.new(rig, Course.new({ { points = { { x = 0, z = 400 }, { x = 0, z = 0 } } } }), { speed = 5 })
+    for _ = 1, 20 do rig:step(DT, driver:update(DT, { pose = rig:pose(), trailer = rig:trailerPose(), speedCap = 0 })) end
+    driver:finish()
+    lu.assertTrue(driver:isFinished())
+    local pts = { { x = 0, z = 0 }, { x = 0, z = -20 } }
+    local path = Dubins.solve({ x = 0, y = -20, t = -math.pi / 2 }, { x = -25, y = -20, t = math.pi / 2 }, 12.5)
+    for i, q in ipairs(Dubins.sampleMany(path, 0.5)) do if i > 1 then pts[#pts + 1] = { x = q.x, z = q.y } end end
+    pts[#pts + 1] = { x = -25, z = 80 }
+    driver:extend(Course.new({ { points = { { x = 0, z = 400 }, { x = 0, z = 0 } } }, { points = pts } }))
+    lu.assertFalse(driver:isFinished())
+    local t = 0
+    while t < 120 and not driver:isFinished() do
+        rig:step(DT, driver:update(DT, { pose = rig:pose(), trailer = rig:trailerPose() }))
+        t = t + DT
+    end
+    lu.assertTrue(driver:isFinished(), string.format("at %.1f, %.1f after %.0f s", rig.x, rig.z, t))
+    lu.assertAlmostEquals(rig.x, -25, 0.5)
+    lu.assertAlmostEquals(rig.z, 80, 1)
+end

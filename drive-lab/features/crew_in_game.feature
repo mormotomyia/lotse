@@ -149,3 +149,11 @@ Feature: A chopper and its unloaders on a real field, from where they stand to t
     And then the chopper folds and drives to the edge of the field, along the side nearest to it, not before the gate
     And the work is done, and the rigs are let go
     But without a silo the unloaders stay where their ways end
+
+  # (a bug found 2026-12-15: the empty one sent off the field drove in circles there; agreed end: the user, 2026-12-14)
+  Scenario: An empty unloader still on the field at the end of an order  [TestCrewsCalls.testAnEmptyOneOnTheFieldAtTheEnd, TestDriver.testAWayOnFromWhereItWasFinishedIsDrivenFromItsStart]
+    Given an order whose silo is an unloading trigger, or a bunker silo open at both ends
+    When the last of the crop is cut while an unloader is empty and still on the field
+    Then it drives off the field to the silo, with nothing to unload there, and rests by it beside the way in
+    And one that has just unloaded at the silo rests there too, even though the empty one comes after it
+    And the order is done, and nobody is left on the field but the chopper at its edge

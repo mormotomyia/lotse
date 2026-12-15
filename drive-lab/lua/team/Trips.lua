@@ -468,12 +468,13 @@ function Trips:update(dt, fills)
             t.silo = t.silo or self.time
             if fills[k] <= 0 and abs(rig.speed) < 0.01 then
                 t.empty = t.empty or self.time
-                if self:setsOff(k) then
+                if owner and owner.over then
+                    -- (the work is done: it rests by the silo, also when another one comes after it: that is room for it)
+                    if not t.parks then self:parks(k, t) end
+                elseif self:setsOff(k) then
                     t.sets, t.reckoned = self.time, ways.back.times[#ways.back.times]
                     self:goesOn(k, ways.back, t)
                     pool.state[k] = "road"
-                elseif owner and owner.over and not t.parks then
-                    self:parks(k, t)
                 end
             end
         elseif t and t.sets and not t.parks then

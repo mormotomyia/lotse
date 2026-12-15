@@ -159,7 +159,9 @@ end
 
 --- it is done where it stands (an unloader beside its chopper: when the chopper is at its end)
 function Driver:finish()
-    self.index = #self.course.sections + 1
+    -- (as after the end of a section: a way that goes on from here is driven from its start, not from where it was on the
+    -- old one; it drove in circles once, trapped on a part of its new way that comes back beside it)
+    self.index, self.hint, self.arrived, self.projected = #self.course.sections + 1, 1, false, false
 end
 
 function Driver:sectionIndex()
