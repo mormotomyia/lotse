@@ -104,7 +104,7 @@ Feature: A chopper and its unloaders on a real field, from where they stand to t
 
   Scenario: What an order does not start with, and why  [TestCrewsCalls.testWhatItDoesNotStart]
     Then without a forage harvester (a combine is not driven yet), without an unloader, with a rig that does not drive itself, or
-      with a bunker silo, it does not start, and says why
+      with a bunker silo whose walls are not known or that is closed at one end, it does not start, and says why
 
   # (the user, 2026-12-15: more than two is usual with long ways to the silo)
   Scenario: As many unloaders as the player puts in  [TestFieldWork.testThreeUnloadersByRoad, TestFieldWork.testFourUnloadersByRoad, TestFieldWork.testThreeUnloadersWithoutASilo]
@@ -114,11 +114,30 @@ Feature: A chopper and its unloaders on a real field, from where they stand to t
       nobody's way (team.Trips)
     And without a road they wait where they stand, and the crew calls one when it needs it
 
-  # Bunker silos are needed in the first version (the user, 2026-12-15); how they are driven is still open
+  # Bunker silos are in the first version, only those open at both ends (the user, 2026-12-15)
   Scenario: Which silos it reaches  [TestSilos, TestCrewsCalls.testWhichSilosItReaches]
     Given the player's AutoDrive network
     Then a silo with a marker near it may be reached, one without is not
-    And a bunker silo is known as one, and not driven yet
+    And a bunker silo open at both ends with a marker before one of its ends may be reached; one closed at one end is not
+
+  # The silo's kind is known in one place only (work.Silos); team.Trips and team.Bunker drive it (bunker_silo.feature)
+  Scenario: Into a bunker silo open at both ends  [TestFieldWork.testThroughABunkerSilo, TestCrewsCalls.testAnOrderWithABunkerSilo]
+    Given a field by the road of the player's network, and a bunker silo open at both ends beyond the marker of his silo
+    When a wagon is full
+    Then it drives there by road, into the silo on its lane, tips at its rear while it drives, and out of the other end
+    And it never backs in the silo, nor touches its walls, and comes back by road
+    And meanwhile the window says it unloads
+
+  Scenario: The end of an order with a bunker silo  [TestFieldWork.testTheEndOfAnOrderWithABunkerSilo]
+    When the last of the crop is cut
+    Then every unloader with crop in its wagon drives through the silo, tips, and drives on to a place to rest on the way back
+    And then the chopper folds and drives to the edge of the field
+
+  Scenario: Why a crew or a rig stands  [TestCrewsCalls.testWhyItStands]
+    Given an order at work
+    When a rig cannot do what it is to (nothing takes its crop, it finds no way back), or the crew cannot go on (no way by
+      road, nobody gets on, it failed)
+    Then the window of that rig says why in plain words: the rig's own reason first, else the crew's
 
   # (decided by the user, 2026-12-14)
   Scenario: The end of an order  [TestFieldWork.testTheEndOfAnOrder, TestFieldWork.testTheEndWithoutASilo, TestCrewsCalls.testStartedItWorksTheField]

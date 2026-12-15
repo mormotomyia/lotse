@@ -10,6 +10,25 @@ local FieldShape = require("work.FieldShape")
 
 TestCrewsCalls = {}
 
+--- a bunker silo as order.Places has it, its near end at (x, z), 45 m long along +x, 11.5 m wide; closed: the end whose
+--- wall the game's ray hits (team.SiloEnds)
+local function bunkerSilo(x, z, closed)
+    local area = { sx = x, sz = z, wx = x, wz = z - 11.5, hx = x + 45, hz = z }
+    return { id = "b", name = "Fahrsilo", x = x + 22.5, z = z - 5.75, kind = "bunker",
+             bunker = { area = area, hitsItself = function(ray) return closed ~= nil and ray.closes == closed end } }
+end
+
+--- the user's network (savegame3)
+local userNetwork
+local function theNetwork()
+    if not userNetwork then
+        local f = assert(io.open(LAB .. "/networks/savegame3-snapshot.xml", "rb"))
+        userNetwork = require("network.ADNetwork").parse(f:read("*a"))
+        f:close()
+    end
+    return userNetwork
+end
+
 --- the field of the fixture as the map has it (TestFieldWork.testAFieldOfTheMap)
 local function mapOf(at)
     local points = {}
@@ -24,8 +43,8 @@ end
 --- a world of the fixture, an order for its field with its rigs, and the crews: -> w, order, crews, game
 local function world(q)
     q = q or {}
-    local at = { x = -700, z = 400, yaw = 2 }
-    local w = Work.new({ across = 45, length = 60, unloaders = q.unloaders or 2, later = true, place = at })
+    local at = q.place or { x = -700, z = 400, yaw = 2 }
+    local w = Work.new({ across = 45, length = 60, unloaders = q.unloaders or 2, later = true, place = at, fills = q.fills })
     local game = { let = {}, hired = {}, paused = {} }
     function game.hire(r)
         if q.hireFails == r.id then return false, "as many helpers as the game allows are at work" end
@@ -100,7 +119,10 @@ function TestCrewsCalls:testWhatItDoesNotStart()
     lu.assertEquals(why({}, function(order) order:remove("A"); order:remove("B") end), "noUnloader")
     lu.assertEquals(why({}, function(order) order:remove("B"); order:add({ id = "X", kind = "tipper", capacity = 20000 }) end),
             "X: it is not a vehicle that drives itself")
-    lu.assertEquals(why({ silo = { id = "b", name = "Fahrsilo", x = 0, z = 0, kind = "bunker" } }), "bunker silos are not driven yet")
+    -- a bunker silo: where its walls stand is not known, or it is closed at one end (features/bunker_silo_ends.feature)
+    lu.assertEquals(why({ silo = { id = "b", name = "Fahrsilo", x = 0, z = 0, kind = "bunker" } }), "Fahrsilo: where its walls stand is not known")
+    lu.assertEquals(why({ silo = bunkerSilo(0, 0, "back") }),
+            "the bunker silo is closed at one end: the Lotse only drives through bunker silos open at both ends")
 end
 
 function TestCrewsCalls:testPauseGoOnReplaceStop()
@@ -138,7 +160,9 @@ function TestCrewsCalls:testWhichSilosItReaches()
     local silage = network.byId[AD.markerByName(network, "Silage-1").id]
     lu.assertNil(crews.reaches({ id = 7 }, { id = "s", name = "Silage", x = silage.x + 10, z = silage.z }))
     lu.assertFalse(crews.reaches({ id = 7 }, { id = "f", name = "Far off", x = 1e5, z = 1e5 }))
-    lu.assertFalse(crews.reaches({ id = 7 }, { id = "b", name = "Fahrsilo", x = silage.x, z = silage.z, kind = "bunker" }))
+    -- a bunker silo beyond the marker: open at both ends it may be reached, closed at one end it is not
+    lu.assertNil(crews.reaches({ id = 7 }, bunkerSilo(silage.x + 36, silage.z + 5.75)))
+    lu.assertFalse(crews.reaches({ id = 7 }, bunkerSilo(silage.x + 36, silage.z + 5.75, "front")))
     local _, _, without = world()
     lu.assertFalse(without.reaches({ id = 7 }, { id = "s", name = "Silage", x = silage.x, z = silage.z }))
 end
@@ -169,4 +193,54 @@ function TestCrewsCalls:testARigPutIntoARunningOrder()
     ok, why = crews2.add(order2, "B")
     lu.assertFalse(ok)
     lu.assertEquals(why, "a crew at work takes one more only if there is a silo")
+end
+
+--- an order whose silo is a bunker silo open at both ends: the full ones drive through it and tip while they drive; meanwhile the
+--- window says they unload (the lab's silo of lesson 6, beyond the marker "Silage-2" of the user's network)
+function TestCrewsCalls:testAnOrderWithABunkerSilo()
+    local Lab = require("Lab")
+    local world6 = { area = { sx = 895, sz = -1137.25, wx = 895, wz = -1148.75, hx = 940, hz = -1137.25 }, open = { front = true, back = true } }
+    local silo = { id = "b", name = "Fahrsilo", x = 917.5, z = -1143, kind = "bunker",
+                   bunker = { area = world6.area, hitsItself = Lab.bunkerRay(world6) } }
+    -- (both have crop in their wagons when the last is cut: an empty one sent off the field at the end of an order drives in
+    -- circles there, with an unloading trigger too: notes/status.md)
+    local w, order, crews = world({ network = theNetwork(), silo = silo, place = { x = 1026.25, z = -1424.5, yaw = 0 }, fills = { 0.8, 0.1 } })
+    started(w, order, crews)
+    local tipped, said = 0, {}
+    w:run(1500, function()
+        for _, u in ipairs(w.unloaders) do
+            if u.wants.tip then
+                tipped = tipped + 1
+                said[tostring(crews.stateOf(order, u.id))] = true
+            end
+        end
+        return crews.isDone(order)
+    end)
+    lu.assertTrue(crews.isDone(order), w:explain() .. "\n" .. tostring(crews.why(order, "A")))
+    lu.assertTrue(tipped > 0)
+    lu.assertEquals(said, { unloads = true })
+    lu.assertNil(w.touched)
+    lu.assertEquals(w.lost, 0)
+end
+
+--- why a crew or a rig stands, in words for the window (crews.why): what work.FieldWork says
+function TestCrewsCalls:testWhyItStands()
+    local w, order, crews = world()
+    lu.assertNil(crews.why(order, "A"), "not at work: nothing to say")
+    started(w, order, crews)
+    lu.assertNil(crews.why(order, "A"))
+    w:run(600, function() return w.crop:share() > 0.05 end)
+    -- a rig of its own
+    w.work:rig("B").trouble = "nothing takes the crop where it stands"
+    lu.assertEquals(crews.why(order, "B"), "nothing takes the crop where it stands")
+    lu.assertNil(crews.why(order, "A"))
+    -- the crew: for each of them
+    w.work.why = "nobody gets on"
+    lu.assertEquals(crews.why(order, "A"), "nobody gets on")
+    lu.assertEquals(crews.why(order, "B"), "nothing takes the crop where it stands", "its own first")
+    -- failed: nobody drives
+    w.work:fail("the field and the road: no way")
+    lu.assertEquals(crews.why(order, "H"), "the field and the road: no way")
+    crews.stop(order)
+    lu.assertNil(crews.why(order, "H"))
 end

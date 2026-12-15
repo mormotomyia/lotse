@@ -32,13 +32,34 @@ function TestSilos:testNoNetwork()
     lu.assertEquals(why, "no AutoDrive network")
 end
 
---- bunker silos are needed (the user, 2026-12-15), but how they are driven is not built yet
-function TestSilos:testABunkerSiloIsKnownButNotDrivenYet()
+--- a bunker silo open at both ends (the user, 2026-12-15): driven through, tipping while driving (team.Trips with team.Bunker).
+--- What the crews need of it comes with the silo (the game part: Lotse.BunkerSilos): its inner area, the rays of team.SiloEnds
+local AREA = { sx = 105.75, sz = 20, wx = 94.25, wz = 20, hx = 105.75, hz = 65 }
+local function bunker(closed)
+    return { id = "b", name = "Fahrsilo", x = 100, z = 42.5, kind = "bunker",
+             bunker = { area = AREA, hitsItself = function(ray) return closed ~= nil and ray.closes == closed end } }
+end
+
+function TestSilos:testABunkerSiloOpenAtBothEnds()
     lu.assertEquals(Silos.kind({ placeable = { spec_bunkerSilo = {} } }), "bunker")
     lu.assertEquals(Silos.kind({ placeable = { spec_multiBunkerSilo = {} } }), "bunker")
     lu.assertEquals(Silos.kind({ placeable = { spec_silo = {} } }), "trigger")
     lu.assertEquals(Silos.kind({ kind = "bunker" }), "bunker")
-    local at, why = Silos.place(network(), { id = "b", name = "Fahrsilo", x = 100, z = 0, kind = "bunker" })
+    local silo = bunker()
+    local at = Silos.place(network(), silo)
+    lu.assertEquals(at, { node = 2, kind = "bunker", marker = "Silage-1", bunker = silo.bunker })
+    -- (the trigger's has none)
+    lu.assertNil(Silos.place(network(), { id = "s1", name = "Biogas", x = 110, z = 20 }).bunker)
+end
+
+function TestSilos:testABunkerSiloClosedAtOneEndIsRefused()
+    local at, why = Silos.place(network(), bunker("back"))
     lu.assertNil(at)
-    lu.assertEquals(why, "bunker silos are not driven yet")
+    lu.assertEquals(why, "the bunker silo is closed at one end: the Lotse only drives through bunker silos open at both ends")
+    -- (nor without its area: the game part did not find it)
+    local silo = bunker()
+    silo.bunker = nil
+    at, why = Silos.place(network(), silo)
+    lu.assertNil(at)
+    lu.assertEquals(why, "Fahrsilo: where its walls stand is not known")
 end

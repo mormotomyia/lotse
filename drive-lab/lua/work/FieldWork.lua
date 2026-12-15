@@ -20,13 +20,16 @@ FieldWork.new(q) -> work
         chopper = rig, unloaders = { rig, ... } (beyond two: FieldWork:begin)      rig = { id, name, vehicle (sim.Vehicles: where it is now, in the
               field's frame once there is one), make(pose) (another one like it), state { pose, trailer }, speed (m/s, the chopper's) }
         seenFrom(at): from now on the rigs are read as seen from there (the field's frame)
-        network (network.ADNetwork's graph, on the map) and silo (one of its nodes): nil: no way off the field }
+        network (network.ADNetwork's graph, on the map) and silo (one of its nodes): nil: no way off the field
+        bunker: the silo is a bunker silo open at both ends ({ area, hitsItself } as team.Trips.connect takes it): the full ones
+              drive through it and tip while they drive (team.Trips, team.Bunker); nil: an unloading trigger at the marker }
 work:update(dt)         each frame, after each rig was read. What is read besides where it is: rig.reads =
     unloader: fill (0..1), can (the wagon could unload into what is there now)
     chopper:  headerDown, loads (its pipe is over a wagon that takes it)
   work.others = boxes { x, z, yaw, front, rear, width } of all other vehicles near, in the field's frame (work.Ahead)
   and then for each rig: rig.command = { curvature, speed } (what drive.Driver gives; nil: it is not driven), rig.wants =
-    unloader: unload    chopper: work (unfolded, turned on, the pipe out), header ("down", "up"), fold (at the end: folded)
+    unloader: unload (into the trigger where it stands), tip (a bunker silo: to the ground, while it drives)
+    chopper: work (unfolded, turned on, the pipe out), header ("down", "up"), fold (at the end: folded)
 work:pause(id)          -> true, or false, why. An unloader stands and may be driven by the player; its place is kept. Not the chopper
 work:goOn(id, how)      -> true, or false, why. It drives back to where it was on its way; replaced: off the field from where it
                         stands, to the silo, and back as the next one in the queue (how is what order.Order says; what was done counts)
@@ -141,7 +144,7 @@ function FieldWork:prepare()
         for _, u in ipairs(self.unloaders) do
             if u.vehicle.minTurningRadius > widest.minTurningRadius then widest = u.vehicle end
         end
-        road, why = Trips.connect(q.network, field, field.at, q.silo, widest)
+        road, why = Trips.connect(q.network, field, field.at, q.silo, widest, q.bunker)
         if not road then return nil, "the field and the road: " .. tostring(why) end
         field.gate = road.gate
         -- (the rest of the map is not needed, and working its junctions out takes long)
@@ -342,7 +345,7 @@ function FieldWork:begin()
     if self.road then
         self.trips = Trips.new(team.pool, self.road, { areas = traffic.network.areas, prepare = function(k, sec, nodes, tick)
             return traffic:prepareRoad(self.unloaders[k].index, sec, nodes, tick)
-        end })
+        end, bodies = function(k) return self:bodiesBut(self.unloaders[k]) end })
     end
     team:start(self.chopper.vehicle, models, self.chopper.driver, drivers, function(k, _, prepared, byRoad)
         traffic:wayGrew(self.unloaders[k].index, { prepared = prepared, road = byRoad })
@@ -397,11 +400,26 @@ function FieldWork:learn()
     end
 end
 
---- the wagons at the silo -> the most unloader u may drive
+--- everybody's outline but `rig`'s, as polygons: the crew's and the others near (a bunker silo: is a lane free)
+function FieldWork:bodiesBut(rig)
+    local out = {}
+    for _, r in ipairs(self.rigs) do
+        if r ~= rig then for _, b in ipairs(r.vehicle:outline()) do out[#out + 1] = corners(b) end end
+    end
+    for _, b in ipairs(self.others) do out[#out + 1] = corners(b) end
+    return out
+end
+
+--- the wagons at the silo -> the most unloader u may drive. A bunker silo: team.Trips says when it tips (rig.wants.tip), and
+--- how fast it drives meanwhile
 function FieldWork:unload(u, dt)
     local trips, k = self.trips, u.number
     local t = trips and trips.trip[k]
     u.wants.unload = nil
+    if trips and trips.bunker then
+        u.wants.tip = trips:unloads(k)
+        return nil
+    end
     if not t or t.sets then u.unloading:reset() return nil end
     local left = 0
     if not u.driver:isFinished() then
@@ -709,7 +727,7 @@ function FieldWork:does(id)
     if self.phase == "preparing" then return "prepares" end
     if r.way then return self.parks and "toEdge" or self.phase == "work" and "back" or "toItsPlace" end
     if self.phase == "approach" then return "waits" end
-    if r.wants.unload then return "unloads" end
+    if r.wants.unload or r.wants.tip then return "unloads" end
     local team = self.team
     if r == self.chopper then
         if team.over then return "done" end

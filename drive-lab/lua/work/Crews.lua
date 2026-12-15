@@ -26,6 +26,8 @@ The calls of order.Desk, each a function of its own (crews.start(order) ...):
    stateOf(order, id) -> "toField", "waits", "works", "toSilo", "unloads", "comesBack", or nil (paused, done, not at work)
    reaches(field, silo) -> false: no way known there; nil: not known yet; true: a crew has found its way there
    isDone(order) -> is the field done
+   why(order, id) -> words: why the rig, or its crew, stands or cannot do what it is to (its own trouble first; the crew's:
+                                    work.FieldWork.why, also why it failed); nil: nothing to say
    workOf(order) -> its work.FieldWork (for the tests and the developer's console)
 ]]
 local FieldWork = require("work.FieldWork")
@@ -90,6 +92,7 @@ function Crews.new(game)
         map, why = game.field(order, chopper)
         if not map then return false, why end
         local work = FieldWork.new({ map = map, chopper = chopper, unloaders = unloaders, network = network, silo = silo and silo.node,
+                                     bunker = silo and silo.bunker,
                                      seenFrom = function(at) game.seenFrom(order, at) end })
         local entry = { work = work, order = order, silo = order.silo }
         if game.hire then
@@ -182,6 +185,13 @@ function Crews.new(game)
         if not network or not Silos.place(network, silo) then return false end
         if found[silo.id] then return true end
         return nil
+    end
+
+    function crews.why(order, id)
+        local work = workOf(order)
+        if not work then return nil end
+        local rig = work:rig(id)
+        return rig and rig.trouble or work.why
     end
 
     function crews.isDone(order)

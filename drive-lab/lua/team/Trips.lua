@@ -449,6 +449,11 @@ function Trips:update(dt, fills)
     for k, rig in ipairs(pool.rigs or {}) do
         local state, owner, t, ways = pool.state[k], pool.owner[k], self.trip[k], self.ways[k]
         if owner then self.team[k] = owner end
+        -- (a bunker silo: on its way back, or parked, once it is out of it the next one may go in)
+        if self.bunker and t and t.tip and (t.sets or t.parks) then
+            local d = pool.drivers[k]
+            if t.section and d:sectionIndex() >= t.section or not t.section and d:isFinished() then self.bunker:left(k) end
+        end
         if state == "leaving" and not t then
             if ways.out and self:beyondGate(rig) > self.D.pastGate and self:leadsOff(k) then
                 self.trip[k] = { k = k, off = self.time }
@@ -472,7 +477,6 @@ function Trips:update(dt, fills)
                 end
             end
         elseif t and t.sets and not t.parks then
-            if self.bunker and pool.drivers[k]:sectionIndex() >= t.section then self.bunker:left(k) end
             if self:secondsToField(k) < 0.5 then
                 t.there = self.time
                 pool.drivers[k].strictJoint = false
@@ -578,7 +582,11 @@ function Trips:tipping(k, t, rig, fill, ways)
             t.tip.counted = true
             t.empty = self.time
         end
-        if self:goesOn(k, ways.back, t) then
+        local owner = self.pool.owner[k]
+        if owner and owner.over then
+            -- (the work is done: on its way out of the silo it drives on to a place to rest, as from an unloading trigger)
+            if not t.parks then self:parks(k, t) end
+        elseif self:goesOn(k, ways.back, t) then
             t.sets, t.reckoned = self.time, ways.back.times[#ways.back.times]
             self.pool.state[k] = "road"
         end

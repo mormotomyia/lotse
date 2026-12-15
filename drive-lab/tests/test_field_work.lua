@@ -141,14 +141,17 @@ end
 
 --- by road to the user's silo: a field 45 m off a road of his network
 local network
-local function byTheRoad(more)
-    local AD = require("network.ADNetwork")
+local function userNetwork()
     if not network then
         local f = assert(io.open(LAB .. "/networks/savegame3-snapshot.xml", "rb"))
-        network = AD.parse(f:read("*a"))
+        network = require("network.ADNetwork").parse(f:read("*a"))
         f:close()
     end
-    local q = { across = 60, length = 90, network = network, silo = AD.markerByName(network, "Silage-1").id, fills = { 0.75, 0.1 },
+    return network
+end
+local function byTheRoad(more)
+    local AD = require("network.ADNetwork")
+    local q = { across = 60, length = 90, network = userNetwork(), silo = AD.markerByName(userNetwork(), "Silage-1").id, fills = { 0.75, 0.1 },
                 place = { x = 1000 - (7.5 - 60) / 2, z = -1263 - 45 - 90 - 26.5, yaw = 0 } }
     for k, v in pairs(more or {}) do q[k] = v end
     return Work.new(q)
@@ -483,4 +486,84 @@ function TestFieldWork:testTheEndWithoutASilo()
     w:run(1200)
     assertDone(w)
     lu.assertTrue(w.chopper.wants.fold)
+end
+
+--- a bunker silo open at both ends beyond the marker "Silage-2" (the lab's lesson 6: 11.5 m by 45 m inside), and the world's
+--- silo in the field's frame, as the lab has it (its walls, along and across)
+local SILAGE_2 = { area = { sx = 895, sz = -1137.25, wx = 895, wz = -1148.75, hx = 940, hz = -1137.25 }, open = { front = true, back = true } }
+local function byTheBunkerSilo(more)
+    local AD, Lab = require("network.ADNetwork"), require("Lab")
+    local q = { bunker = { area = SILAGE_2.area, hitsItself = Lab.bunkerRay(SILAGE_2) }, silo = AD.markerByName(userNetwork(), "Silage-2").id }
+    for k, v in pairs(more or {}) do q[k] = v end
+    local w = byTheRoad(q)
+    w.silo = Lab.bunkerOnField({ bunker = SILAGE_2, at = w.q.place })
+    -- (each frame: is a corner of an unloader beside the silo's inner area while it is in there, does it back in there)
+    w.inSilo = {}
+    local step = w.step
+    function w.step(self)
+        step(self)
+        for k, u in ipairs(self.unloaders) do
+            local seen = self.inSilo[k] or { first = math.huge, last = -math.huge }
+            self.inSilo[k] = seen
+            local along, across = self.silo.frame(u.vehicle.tx, u.vehicle.tz)
+            if math.abs(across) < self.silo.width / 2 and along > -5 and along < self.silo.length + 5 then
+                seen.first, seen.last = math.min(seen.first, along), math.max(seen.last, along)
+                if u.vehicle.speed < -0.05 then seen.backs = true end
+            end
+            for _, b in ipairs(u.vehicle:outline()) do
+                local s, c = math.sin(b.yaw), math.cos(b.yaw)
+                for _, p in ipairs({ { b.front, b.width / 2 }, { b.front, -b.width / 2 }, { -b.rear, b.width / 2 }, { -b.rear, -b.width / 2 } }) do
+                    local a, x = self.silo.frame(b.x + s * p[1] + c * p[2], b.z + c * p[1] - s * p[2])
+                    if a > 0 and a < self.silo.length and math.abs(x) > self.silo.width / 2 and math.abs(x) < self.silo.width / 2 + 0.5 then
+                        self.wall = self.wall or string.format("%s touched a wall of the bunker silo at %.0f s", u.id, self.t)
+                    end
+                end
+            end
+        end
+    end
+    return w
+end
+
+-- Scenario: Into a bunker silo open at both ends
+function TestFieldWork:testThroughABunkerSilo()
+    local w = byTheBunkerSilo()
+    w:run(1500, function() return #w.tipped > 0 and w.unloaders[w.tipped[1].k].reads.fill == 0 and w.work:does(w.unloaders[w.tipped[1].k].id) == "road" end)
+    lu.assertTrue(#w.tipped > 0, w:explain())
+    local k = w.tipped[1].k
+    -- tipped while it drove, at its rear, in the silo
+    local moving = 0
+    for _, s in ipairs(w.tipped) do
+        if s.k == k then
+            if s.speed > 0.5 then moving = moving + 1 end
+            local along, across = w.silo.frame(s.x, s.z)
+            lu.assertTrue(along > -1 and along < w.silo.length + 1 and math.abs(across) < w.silo.width / 2, string.format("tipped at %.1f, %.1f", along, across))
+        end
+    end
+    lu.assertTrue(moving > 0.8 * #w.tipped, moving .. " of " .. #w.tipped .. " frames while it drove")
+    lu.assertEquals(w.unloaders[k].reads.fill, 0)
+    -- through it and out of the other end, never backing
+    local seen = w.inSilo[k]
+    lu.assertTrue(seen.first < 1 and seen.last > w.silo.length, string.format("%.1f .. %.1f", seen.first, seen.last))
+    lu.assertNil(seen.backs)
+    lu.assertNil(w.wall)
+    assertClean(w)
+    lu.assertNil(w.unloaders[k].wants.unload, "a bunker silo has no trigger")
+end
+
+-- Scenario: The end of an order with a bunker silo
+function TestFieldWork:testTheEndOfAnOrderWithABunkerSilo()
+    -- (so full at first that both have crop in their wagons when the last is cut: both go to the silo)
+    local w = byTheBunkerSilo({ fills = { 0.5, 0.3 } })
+    w:run(3000)
+    assertDone(w)
+    lu.assertNil(w.wall)
+    lu.assertTrue(w.chopper.wants.fold, w:explain())
+    local E = require("team.Rows").edge(w.work.field)
+    for k, u in ipairs(w.unloaders) do
+        lu.assertEquals(u.reads.fill, 0, w:explain())
+        lu.assertEquals(w.work.team.state[u.number], "parked", w:explain())
+        lu.assertFalse(require("team.Rows").isInside(E, u.vehicle), w:explain())
+        lu.assertTrue(w.inSilo[k].last > w.silo.length, "through the silo: " .. w.inSilo[k].last)
+        lu.assertTrue(not u.wants.tip, "it tips no more")
+    end
 end

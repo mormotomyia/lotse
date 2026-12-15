@@ -5,12 +5,14 @@ unloads in q.unload s where the marker is.
 
 local w = Work.new(q)     q = { across, length (m of crop), headland (22.5), strip (4), litres (per m^2, 10), unloaders (2),
                           starts = { poses: chopper, unloaders }, fills, network, silo, place = at, expected (litres reckoned with),
-                          map (what FieldShape.of takes: then the field is worked out) }
+                          map (what FieldShape.of takes: then the field is worked out), bunker (FieldWork's: the silo is a
+                          bunker silo; a wagon that wants to tip tips at its rear at its file's rate, also while it drives) }
                           aside: so many of the unloaders (the last ones) are not in the work at first (work:add)
                           later: no work.FieldWork is made: whoever makes one sets w.work, and w.tick(dt) instead of its update
 w:step()                  one frame of w.dt s; w.t; w.work; w.vehicles; w.crop; w.byId (the rigs)
 w:run(seconds, done(w))   until done or the work is
-w.lost (l), w.touched (text), w.drivenDown (m^2), w.outside (m beyond the strip)
+w.lost (l), w.touched (text), w.drivenDown (m^2), w.outside (m beyond the strip), w.tipped ({ k, t, speed, x, z (its wagon's rear) }
+                          each frame an unloader tipped)
 ]]
 local CropField = require("world.CropField")
 local FieldWork = require("work.FieldWork")
@@ -43,7 +45,8 @@ local function overlap(a, b)
 end
 
 function Work.new(q)
-    local self = setmetatable({ q = q, t = 0, dt = q.dt or 0.05, lost = 0, drivenDown = 0, outside = 0, header = 0, takes = {}, log = {} }, Work)
+    local self = setmetatable({ q = q, t = 0, dt = q.dt or 0.05, lost = 0, drivenDown = 0, outside = 0, header = 0, takes = {}, log = {},
+                                tipped = {} }, Work)
     local n = q.unloaders or 2
     self.field = { pattern = "spiral", across = q.across or 60, length = q.length or 90, width = 7.5, headland = q.headland or 22.5, strip = q.strip or 4,
                    litresPerSquareMetre = q.expected or q.litres or 10, at = q.place or { x = 0, z = 0, yaw = 0 } }
@@ -66,7 +69,8 @@ function Work.new(q)
         local inIt = {}
         for k = 1, n - (q.aside or 0) do inIt[k] = unloaders[k] end
         self.work = FieldWork.new({ field = not q.map and self.field or nil, map = q.map, chopper = chopper, unloaders = inIt,
-                                    seenFrom = function(at) self.seenAt = at end, network = q.network, silo = q.silo, opts = q.opts })
+                                    seenFrom = function(at) self.seenAt = at end, network = q.network, silo = q.silo, bunker = q.bunker,
+                                    opts = q.opts })
     end
     self.vehicles = { chopper, unpack(unloaders) }
     self.byId = {}
@@ -121,8 +125,15 @@ function Work:step()
             else self.lost = self.lost + litres end
         end
     end
-    for _, u in ipairs(self.unloaders) do
+    for k, u in ipairs(self.unloaders) do
         if u.wants.unload and u.reads.can then u.reads.fill = math.max(0, u.reads.fill - dt / (self.q.unload or 30)) end
+        -- (a bunker silo: it tips at its rear at the rate of its file, also while it drives)
+        if u.wants.tip and u.reads.fill > 0 then
+            local spec, v = u.vehicle.trailerSpec, u.vehicle
+            u.reads.fill = math.max(0, u.reads.fill - dt * spec.drop.rate / spec.load.capacity)
+            self.tipped[#self.tipped + 1] = { k = k, t = self.t, speed = v.speed, x = v.tx - math.sin(v.trailerYaw) * v.trailerRear,
+                                              z = v.tz - math.cos(v.trailerYaw) * v.trailerRear }
+        end
     end
     -- the motion
     for _, r in ipairs(self.vehicles) do r.vehicle:step(dt, r.command or (r.player and r.player(r, self)) or { curvature = 0, speed = 0 }) end
