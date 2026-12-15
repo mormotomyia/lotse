@@ -177,7 +177,7 @@ function RowTeam.prepare(field, makeChopper, makeRigs, opts)
     for _, k in ipairs(crew) do pool.state[k], pool.owner[k] = "crew", self end
     if not opts.crew then
         for k = 3, #pool.makeRigs do
-            self:waitsInYard(k)
+            if opts.stand and opts.stand[k] then self:waitsWhereItStands(k, opts.stand[k]) else self:waitsInYard(k) end
             pool.owner[k] = self
         end
     end
@@ -196,6 +196,14 @@ function RowTeam:waitsInYard(k)
     self.rows:inTheYard(k, k)
     -- (a field by a road: before the gate, as one that has come back)
     self.state[k] = self.field.gate.road and "road" or "yard"
+    self:newWay(k)
+end
+
+--- unloader k starts where it stands (pose), on the field: it waits there until the crew needs one, and comes to it from
+--- there (team.Alone), as one that came back empty (in the game the rigs stand where the player has left them)
+function RowTeam:waitsWhereItStands(k, pose)
+    self.rows:standsAt(k, pose)
+    self.state[k] = "spare"
     self:newWay(k)
 end
 
@@ -509,6 +517,56 @@ function RowTeam:joins(k, i, cut)
     self.outdated = true
 end
 
+--- unloader k is paused and its place given to the next one (work.FieldWork:replace): the crew goes on without it, nobody waits
+--- for it in a turn. Where it stands it is in the way of the others like anybody's vehicle (traffic.Traffic, work.Ahead)
+function RowTeam:release(k)
+    self.away = self.away or {}
+    self.away[k] = self.state[k]
+    if self.second == k then self.second = nil end
+    if self.lead == k then self.lead, self.second = self.second, nil end
+    if self.called and self.called.k == k then self.called = nil end
+    self:looksNoMore(k)
+    self.free[k], self.followers[k], self.before[k], self.ending[k] = nil, nil, nil, nil
+    self.rows.units[k].spot = nil
+    self.state[k], self.outdated = "away", true
+end
+
+--- one more unloader, k, put into the crew at work where it stands now (vehicle: it as the mod reads it; how: drive.Driver's options):
+--- its way is a short piece to where it stands; the caller gives it a driver on it (RowTeam:joinsWith), then it comes as one that was
+--- given away (RowTeam:comesAgain)
+function RowTeam:adds(k, make, vehicle, fill, how)
+    local pool = self.pool
+    pool.makeRigs[k], pool.how[k], pool.models[k], pool.fills[k], pool.zeroS[k] = make, how, make({ x = 0, z = 0, yaw = 0 }), fill or 0, {}
+    self.rows:addUnit(k, pool.models[k])
+    self.rows:standsAt(k, { x = vehicle.x, z = vehicle.z, yaw = vehicle.yaw })
+    self.ways[k] = wayOf(self.rows.units[k].list, how)
+    pool.owner[k], self.state[k] = self, "away"
+    self.away = self.away or {}
+    self.away[k] = "crew"
+end
+
+--- its vehicle and driver (on the way RowTeam:adds gave it)
+function RowTeam:joinsWith(k, vehicle, driver)
+    self.rigs[k], self.rigDrivers[k] = vehicle, driver
+end
+
+--- unloader k, given away, is let go on: one on the road or in the yard as it was; one that was on the field off it from where
+--- it stands, to the silo, then back as the next one (team.Trips)
+function RowTeam:comesAgain(k)
+    local was = self.away and self.away[k]
+    if self.away then self.away[k] = nil end
+    if was == "road" or was == "yard" then self.state[k] = was return end
+    -- (at the end of the work it may still be one of the crew)
+    if self.lead == k then self.lead, self.second = self.second, nil end
+    if self.second == k then self.second = nil end
+    if self.called and self.called.k == k then self.called = nil end
+    local v, d, course = self.rigs[k], self.rigDrivers[k], self.ways[k].course
+    local last = #course.sections
+    self.rows.units[k].stands = { pose = { x = v.x, z = v.z, yaw = v.yaw }, road = false, section = math.min(d:sectionIndex(), last),
+                                  s = d:isFinished() and course.sections[last].length or d.s or 0 }
+    self.state[k] = "rejoins"
+end
+
 --- unloader k stands waiting beside row i as the crew comes into it: it belongs to it from now on, and stays there until the
 --- one at the pipe has gone by (as the second one it keeps its distance to it). RowTeam:planRow works the row out with it
 function RowTeam:countsOn(k)
@@ -737,7 +795,8 @@ function RowTeam:allowed(i, p, but)
     local moments, need = o.moments[p], o.need[p]
     local atNow, others = now(p), {}
     for q = 1, #o.who do
-        if q ~= p and q ~= but then
+        local who = o.who[q]
+        if q ~= p and q ~= but and not (who ~= "chopper" and (self.state[who] == "away" or self.state[who] == "rejoins")) then
             others[q] = momentOf(o.moments[q], now(q))
             others[q] = math.max(1, others[q])      -- (in the turn all are past their first moments, or behind them)
         end
@@ -1227,9 +1286,36 @@ function RowTeam:update(fills, dt)
                 self:looksForHome(k, function(rows) return rows:goesHome(k) end)
             end
         end
+        if self.state[k] == "rejoins" then
+            local L = self.looks[k]
+            self.rejoinAt = self.rejoinAt or {}
+            if not L and self.time >= (self.rejoinAt[k] or 0) then
+                self:looksForHome(k, function(rows) return rows:goesHomeFrom(k) end)
+            elseif L and L.job.done then
+                local ok = L.job.result[1] and self.rows:take(L.draft)
+                self:looksNoMore(k)
+                if ok then
+                    self.state[k] = "leaving"
+                    self:newWay(k)
+                else
+                    -- (it stands where nobody finds a way off the field from: it tries again in a while)
+                    self.rejoinAt[k] = self.time + D.again
+                end
+            end
+        end
         if self.state[k] == "leaving" and finished and not (trips and trips:isOff(k)) then self.state[k], self.free[k], self.followers[k] = "yard", nil, nil end
         local isBack = self.state[k] == "yard" and finished and fills[k] <= 0.001 and math.abs(rig.speed) < 0.01
         if trips then isBack = trips:isBack(k) end
+        if self.state[k] == "away" or self.state[k] == "rejoins" then isBack = false end
+        if self.state[k] == "spare" then
+            -- (it comes from where it stands)
+            isBack = fills[k] <= 0.001 and math.abs(rig.speed) < 0.01
+            local u = self.rows.units[k]
+            if isBack and not u.stands then
+                u.stands = { pose = { x = rig.x, z = rig.z, yaw = rig.yaw }, road = false, section = #u.list,
+                             s = u.list[#u.list] and #u.list[#u.list].points > 1 and 2 or 0 }
+            end
+        end
         if isBack and not self.over and not self.second and not self.called and not self.turning and intoRow
                 and self.time >= (self.tryAgain or 0) and self:isNeeded(i, cut) then
             local L = self.looks[k]

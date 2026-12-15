@@ -185,6 +185,24 @@ function TestPlanner:testTheChopperToo()
     lu.assertTrue(run.metrics.endPosition < 1.5)
 end
 
+-- Scenario: A planner plans with the real vehicle's numbers (game_link.feature)
+function TestPlanner:testAVehicleByItsNumbers()
+    local Vehicles = require("sim.Vehicles")
+    local t = { start = { x = 0, z = 0, yaw = 0 }, goal = { x = 20, z = 30, yaw = 1 }, tractor = "fendt1050", trailer = "cargos750" }
+    local named = Planner.plan(t)
+    t.tractor, t.trailer = Vehicles.TRACTORS.fendt1050, Vehicles.TRAILERS.cargos750
+    lu.assertEquals(Planner.plan(t), named)
+    -- a chopper's: its way past a wall is further out with a wider header
+    local function past(width)
+        local r = Planner.plan({ vehicle = "chopper", chopper = { headerWidth = width }, start = { x = 0, z = 0, yaw = 0 },
+                                 goal = { x = 0, z = 60, yaw = 0 }, obstacles = { rect(-1, 28, 1, 32) } })
+        local most = 0
+        for _, sec in ipairs(r.sections) do for _, p in ipairs(sec.points) do most = math.max(most, math.abs(p.x)) end end
+        return most
+    end
+    lu.assertTrue(past(12) > past(6) + 2)
+end
+
 function TestPlanner:testTheRigStandsOnTheGoalStraight()
     local t = { start = { x = 0, z = 0, yaw = 0 }, goal = { x = 25, z = 60, yaw = 0 } }
     local r = plan(t)

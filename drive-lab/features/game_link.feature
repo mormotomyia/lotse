@@ -65,6 +65,14 @@ Feature: The link to the game: the lab's decisions drive a real vehicle
   Scenario: Where it is, every frame  [TestGameVehicle.testWhereItIs, TestGameVehicle.testAnotherTrailerIsNoticed]
     Then place, heading and speed of the vehicle and of its trailer are read every frame, without making garbage
 
+  Scenario: As seen from a field  [TestGameVehicle.testAsSeenFromAField]
+    Given a field that lies somewhere on the map, turned as the land lies
+    Then each vehicle's place and heading are read as seen from there, as the modules need them
+
+  Scenario: A planner plans with the real vehicle's numbers  [TestGameVehicle.testAnotherOneLikeIt, TestPlanner.testAVehicleByItsNumbers]
+    Given a tractor and a trailer the lab has no name for
+    Then every way is planned with what was read from them
+
   Scenario: A vehicle it cannot drive is left alone, and it says why  [TestGameVehicle.testWhatItCannotDrive, TestGameVehicle.testAPartThatSwingsWithoutWheelsIsNoDrawbar]
     Given a vehicle that bends in the middle, or with its seat turned round, or with two trailers, or with a trailer
       on a turntable, or a harvester with a trailer
@@ -95,3 +103,16 @@ Feature: The link to the game: the lab's decisions drive a real vehicle
   Scenario: What it does not start, and why  [TestGameDrives.testWhatItDoesNotStart, TestGameMod.testTheGamesMenuDoesNotOfferItWithoutACourse]
     Given a course that begins somewhere else or is empty, no helper left, or a player who does not host the game
     Then no drive is started, and it says why
+
+  Scenario: AutoDrive's road network, read from the running AutoDrive  [TestGameNetwork]
+    Given AutoDrive holds the player's network in memory
+    Then the mod reads its waypoints and markers as the lab reads AutoDrive's file, and finds the silo by its marker
+    And without AutoDrive it says so
+
+  Scenario: An order's crew drives real vehicles through the game's helpers  [TestGameCrew]
+    Given a Claas Jaguar 990 and the user's Fendt 1050 with his Cargos 750 on the headland of a field, in an order
+    When the order is started through Lotse.crews
+    Then a helper of the game is hired for each, the crew decides each frame, and each helper steers and drives its vehicle
+    And they drive to their places and the chopper harvests
+    And the player sends a helper away: that rig is paused in its order; stopped, every helper goes
+    # (header, pipe and wagon, and the field, are put in place in the check: the game's scripts for them are not in its zip)

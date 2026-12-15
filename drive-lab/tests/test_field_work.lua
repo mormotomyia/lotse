@@ -1,0 +1,486 @@
+--[[
+One chopper and its unloaders on a field, from where they stand to the end (features/crew_in_game.feature): work.FieldWork,
+with simulated vehicles (fixture_work.lua).
+]]
+local lu = require("luaunit")
+local Work = dofile(LAB .. "/tests/fixture_work.lua")
+
+TestFieldWork = {}
+
+--- all went into the wagons, nobody touched anybody or drove through the crop
+local function assertClean(w)
+    lu.assertNil(w.touched)
+    lu.assertEquals(w.lost, 0)
+    lu.assertEquals(table.concat(w.log, "; "), "")
+end
+
+local function assertDone(w)
+    lu.assertEquals(w.work.phase, "done", w:explain())
+    assertClean(w)
+    lu.assertTrue(w.crop:share() > 0.995, w.crop:share())
+    lu.assertAlmostEquals(w.took, w.field.across * w.field.length * (w.q.litres or 10), 100)
+    for _, r in ipairs(w.vehicles) do
+        lu.assertNil(r.command)
+        lu.assertNil(r.wants.work)
+        lu.assertEquals(r.wants.header, "up")
+        lu.assertAlmostEquals(r.vehicle.speed, 0, 0.05)
+    end
+end
+
+function TestFieldWork:testAWholeField()
+    local w = Work.new({ across = 45, length = 60 })
+    local most, phases = 0, {}
+    lu.assertTrue(w:run(1200, function()
+        if w.work.phase ~= phases[#phases] then phases[#phases + 1] = w.work.phase end
+        most = math.max(most, w.outside)
+        return w.work.phase == "done"
+    end), w:explain())
+    lu.assertEquals(phases, { "preparing", "approach", "work", "done" })
+    assertDone(w)
+    lu.assertTrue(most <= 4, most)
+    lu.assertAlmostEquals(w.work:share(), 0, 1e-9)
+end
+
+function TestFieldWork:testOneUnloader()
+    local w = Work.new({ across = 45, length = 60, unloaders = 1 })
+    w:run(1200)
+    assertDone(w)
+end
+
+function TestFieldWork:testOnlyOneDrivesAtATimeUntilAllAreAtTheirPlaces()
+    local w = Work.new({ across = 45, length = 60 })
+    local said = {}
+    w:run(300, function()
+        local moving = 0
+        for _, r in ipairs(w.vehicles) do if math.abs(r.vehicle.speed) > 0.1 then moving = moving + 1 end end
+        if w.work.phase ~= "work" then lu.assertTrue(moving <= 1) end
+        lu.assertEquals(w.crop:share(), 0)
+        for _, r in ipairs(w.vehicles) do said[r.id .. " " .. w.work:does(r.id)] = true end
+        return w.work.phase == "work"
+    end)
+    lu.assertEquals(w.work.phase, "work", w:explain())
+    lu.assertEquals(said, { ["H prepares"] = true, ["A prepares"] = true, ["B prepares"] = true, ["H waits"] = true, ["A waits"] = true, ["B waits"] = true,
+                            ["H toItsPlace"] = true, ["A toItsPlace"] = true, ["B toItsPlace"] = true, ["A pipe"] = true, ["B behind"] = true })
+end
+
+--- the header is down before the crop begins, and lifted in the turn
+function TestFieldWork:testTheHeader()
+    local w = Work.new({ across = 45, length = 60 })
+    local before, up, down = nil, 0, 0
+    w:run(600, function()
+        local h = w.chopper.wants.header
+        if h ~= before then
+            if h == "up" then up = up + 1 else down = down + 1 end
+            before = h
+        end
+        -- (it is never in the crop with the header up)
+        if w.header < 1.9 then lu.assertEquals(w.crop:standing(w.chopper.vehicle:outline()[2]), 0) end
+        return down >= 3 and up >= 4
+    end)
+    lu.assertTrue(down >= 3 and up >= 4)
+    assertClean(w)
+end
+
+function TestFieldWork:testThePipeMissesTheWagon()
+    local w = Work.new({ across = 45, length = 60 })
+    w:run(600, function() return w.crop:share() > 0.08 end)
+    w.pipeBroken = true
+    w:run(4)
+    lu.assertEquals(w.chopper.vehicle.speed, 0)
+    local cut = w.crop:share()
+    w:run(5)
+    lu.assertEquals(w.crop:share(), cut)
+    w.pipeBroken = false
+    w:run(1200)
+    assertDone(w)
+end
+
+--- the game says little about how much really stands: it is known after some rows
+function TestFieldWork:testHowMuchReallyStands()
+    local w = Work.new({ across = 45, length = 60, litres = 16, expected = 10 })
+    w:run(1200)
+    assertDone(w)
+    lu.assertAlmostEquals(w.work.litres, 16, 0.5)
+    lu.assertAlmostEquals(w.work.team.litres, 16, 0.5)
+end
+
+function TestFieldWork:testFullWithoutASilo()
+    local w = Work.new({ across = 60, length = 90, fills = { 0.9, 0 } })
+    w:run(700, function() return w.work.why ~= nil end)
+    w:run(5)
+    lu.assertEquals(w.work.why, "the wagon is full, and there is no silo it could drive to")
+    lu.assertEquals(w.chopper.vehicle.speed, 0)
+    assertClean(w)
+end
+
+--- the field not given, but looked at on the map: it lies turned there, and not where the lab has it
+function TestFieldWork:testAFieldOfTheMap()
+    local at = { x = -700, z = 400, yaw = 2 }
+    local FieldShape = require("work.FieldShape")
+    local points = {}
+    for i, p in ipairs({ { 26.25, -22.5 }, { 26.25, 82.5 }, { -63.75, 82.5 }, { -63.75, -22.5 } }) do
+        points[i] = {}
+        points[i].x, points[i].z = FieldShape.onMap(at, p[1], p[2])
+    end
+    local w
+    w = Work.new({ across = 45, length = 60, place = at, map = { points = points, width = 7.5, litres = 10, from = at,
+        isFree = function() return true end,
+        stands = function(x, z) x, z = FieldShape.seenFrom(at, x, z); return x < 3.75 and x > -41.25 and z > 0 and z < 60 end } })
+    w:run(60, function() return w.work.phase ~= "preparing" end)
+    lu.assertEquals(w.work.phase, "approach", w:explain())
+    local f = w.work.field
+    lu.assertAlmostEquals(f.at.x, at.x, 0.6)
+    lu.assertAlmostEquals(f.at.z, at.z, 0.6)
+    lu.assertAlmostEquals(math.cos(f.at.yaw - at.yaw), 1, 1e-6)
+    lu.assertEquals(w.seenAt, f.at)
+    w:run(1200)
+    lu.assertEquals(w.work.phase, "done", w:explain())
+    assertClean(w)
+    lu.assertTrue(w.crop:share() > 0.99, w.crop:share())
+end
+
+--- by road to the user's silo: a field 45 m off a road of his network
+local network
+local function byTheRoad(more)
+    local AD = require("network.ADNetwork")
+    if not network then
+        local f = assert(io.open(LAB .. "/networks/savegame3-snapshot.xml", "rb"))
+        network = AD.parse(f:read("*a"))
+        f:close()
+    end
+    local q = { across = 60, length = 90, network = network, silo = AD.markerByName(network, "Silage-1").id, fills = { 0.75, 0.1 },
+                place = { x = 1000 - (7.5 - 60) / 2, z = -1263 - 45 - 90 - 26.5, yaw = 0 } }
+    for k, v in pairs(more or {}) do q[k] = v end
+    return Work.new(q)
+end
+
+function TestFieldWork:testToTheSiloAndBack()
+    local w = byTheRoad()
+    local said, emptied, at = {}, 0, nil
+    w:run(1500, function()
+        local a = w.unloaders[1]
+        said[w.work:does("A")] = true
+        if a.wants.unload and not at then
+            at = a.vehicle
+            lu.assertAlmostEquals(at.speed, 0, 0.06)
+        end
+        if a.reads.fill == 0 and emptied == 0 then emptied = w.t end
+        return w.work.phase == "done"
+    end)
+    lu.assertEquals(w.work.phase, "done", w:explain())
+    assertClean(w)
+    lu.assertTrue(w.crop:share() > 0.995)
+    lu.assertTrue(emptied > 0, w:explain())
+    for _, does in ipairs({ "pipe", "leaving", "toSilo", "unloads", "road" }) do lu.assertTrue(said[does] or false, does) end
+end
+
+function TestFieldWork:testTheTriggerIsRightAtTheMarker()
+    local w = byTheRoad({ onlyAtTheMarker = true })
+    local a = w.unloaders[1]
+    w:run(900, function() return a.wants.unload end)
+    lu.assertTrue(a.wants.unload, w:explain())
+    lu.assertTrue(a.driver:isFinished())
+    w:run(60, function() return w.work:does("A") == "road" end)
+    lu.assertEquals(w.work:does("A"), "road", w:explain())
+end
+
+--- nothing takes the crop at the silo: it says so, and the rest goes on
+function TestFieldWork:testTheSiloTakesNothing()
+    local w = byTheRoad({ can = false })
+    w:run(900, function() return w.unloaders[1].trouble ~= nil end)
+    lu.assertEquals(w.unloaders[1].trouble, "nothing takes the crop where it stands", w:explain())
+    lu.assertEquals(w.unloaders[1].vehicle.speed, 0)
+    lu.assertEquals(w.work:does("A"), "yard")
+end
+
+--- the network and the first rows are worked out a little each frame (features/no_stutter.feature): the steps of Lua's machine
+--- counted as in test_no_stutter.lua, 200000 are about a millisecond without the compiler
+function TestFieldWork:testNothingTakesLong()
+    -- (the user, 2026-12-15: 5 ms a frame for the whole mod at most, 3 wanted: the crew 2 at most)
+    local EVERY, MOST = 500, 2 * 200000
+    local over = 0
+    jit.off()
+    jit.flush()
+    local w = byTheRoad({ dt = 1 / 60 })
+    local steps, most, at, phase = 0, 0, 0, nil
+    local update = w.work.update
+    w.work.update = function(work, dt)
+        steps = 0
+        debug.sethook(function() steps = steps + EVERY end, "", EVERY)
+        update(work, dt)
+        debug.sethook()
+        if steps > most then most, at, phase = steps, work.time, work.phase end
+        if steps > MOST then over = over + 1 end
+    end
+    local ok, why = pcall(function() w:run(240, function() return w.work.phase == "work" and w.crop:share() > 0.01 end) end)
+    jit.on()
+    debug.sethook()
+    assert(ok, why)
+    lu.assertEquals(w.work.phase, "work", w:explain())
+    lu.assertTrue(over == 0, string.format("%d frames over, the most %d steps at %.1f s, %s", over, most, at, tostring(phase)))
+end
+
+-- what is not started, and why
+function TestFieldWork:testWhatItDoesNotStart()
+    local function why(q)
+        local w = Work.new(q)
+        w:run(60)
+        lu.assertEquals(w.work.phase, "failed")
+        for _, r in ipairs(w.vehicles) do lu.assertNil(r.command) end
+        return w.work.why
+    end
+    lu.assertEquals(why({ unloaders = 0 }), "a chopper needs an unloader")
+    lu.assertEquals(why({ map = { points = { { x = 0, z = 0 }, { x = 200, z = 0 }, { x = 0, z = 200 } } } }):sub(1, 28), "the field is not a rectangle")
+end
+
+--- somebody else's vehicle on the headland
+function TestFieldWork:testAStrangerOnTheWay()
+    local w = Work.new({ across = 45, length = 60 })
+    w:run(600, function() return w.crop:share() > 0.02 end)
+    -- in the first row's lane, ahead of the unloader
+    local v = w.unloaders[1].vehicle
+    w.work.others = { { x = v.x, z = 45, yaw = 1, front = 2, rear = 2, width = 2 } }
+    w:run(60)
+    lu.assertEquals(v.speed, 0)
+    local front = v.z + v.tractorFront
+    lu.assertTrue(front < 43 and front > 33, front)
+    lu.assertEquals(w.chopper.vehicle.speed, 0)
+    w.work.others = {}
+    w:run(1200)
+    assertDone(w)
+end
+
+---------------------------------------------------------------------------------------------------------------------
+-- what the player may say: pause, go on, replace, stop (features/crew_in_game.feature)
+---------------------------------------------------------------------------------------------------------------------
+
+--- the player drives rig r: `steps` = { { seconds, curvature, speed } ... } one after the other, then it stands
+local function drives(w, r, steps)
+    local t0 = w.t
+    r.player = function()
+        local t = w.t - t0
+        for _, s in ipairs(steps) do
+            if t < s[1] then return { curvature = s[2], speed = s[3] } end
+            t = t - s[1]
+        end
+        return { curvature = 0, speed = 0 }
+    end
+end
+
+function TestFieldWork:testAPausedUnloaderStandsTheOthersGoOn()
+    local w = Work.new({ across = 45, length = 60 })
+    w:run(600, function() return w.crop:share() > 0.15 end)
+    lu.assertEquals(w.work:does("B"), "behind")
+    lu.assertTrue(w.work:pause("B"))
+    local b, cut = w.unloaders[2], w.crop:share()
+    local x, z = b.vehicle.x, b.vehicle.z
+    w:run(60)
+    lu.assertNil(b.command)
+    lu.assertEquals(w.work:does("B"), "paused")
+    lu.assertAlmostEquals(b.vehicle.x, x, 0.5)
+    lu.assertAlmostEquals(b.vehicle.z, z, 2)
+    lu.assertTrue(w.crop:share() > cut + 0.1, w:explain())
+    lu.assertTrue(w.work:goOn("B", "asBefore"))
+    w:run(1200)
+    assertDone(w)
+end
+
+--- paused at the pipe and driven on by the player: the chopper harvests only as long as its pipe still reaches the wagon; let go on, it comes back to where it was
+function TestFieldWork:testLetGoOnItComesBackToWhereItWas()
+    local w = Work.new({ across = 45, length = 60 })
+    w:run(600, function() return w.crop:share() > 0.04 and w.work:does("H") == "harvests" end)
+    local a = w.unloaders[1]
+    lu.assertEquals(w.work:does("A"), "pipe")
+    lu.assertTrue(w.work:pause("A"))
+    drives(w, a, { { 6, 0, 2 } })
+    w:run(12)
+    local cut = w.crop:share()
+    w:run(10)
+    lu.assertAlmostEquals(w.chopper.vehicle.speed, 0, 1e-6)
+    lu.assertEquals(w.crop:share(), cut)
+    lu.assertTrue(w.work:goOn("A", "asBefore"))
+    w:run(10)
+    lu.assertEquals(w.work:does("A"), "back", w:explain())
+    w:run(1200)
+    assertDone(w)
+end
+
+--- by road: the one at the pipe is paused, driven out of the lane, and replaced: the next one takes its place and the crew goes on
+--- without it, through the turns too; let go on, it drives off the field from where it stands, to the silo, and is the next one
+--- in the queue
+function TestFieldWork:testReplacedTheNextOneTakesItsPlace()
+    local w = byTheRoad({ fills = { 0.3, 0.1 } })
+    w:run(900, function() return w.work.phase == "work" and w.crop:share() > 0.05 and w.work:does("H") == "harvests" end)
+    lu.assertEquals(w.work:does("A"), "pipe")
+    local a = w.unloaders[1]
+    lu.assertTrue(w.work:pause("A"))
+    -- (onto the headland, out of the lane)
+    drives(w, a, { { 4, 0, 2 }, { 6, 0.1, 2 }, { 6, -0.1, 2 }, { 6, 0, 2 } })
+    w:run(25)
+    lu.assertTrue(w.work:replace("A"))
+    local cut = w.crop:share()
+    w:run(240)
+    lu.assertEquals(w.work:does("A"), "paused")
+    lu.assertEquals(w.work.team.lead, 2)
+    lu.assertTrue(w.crop:share() > cut + 0.1, w:explain())
+    lu.assertTrue(w.work:goOn("A", "next"))
+    local said = {}
+    w:run(2500, function() said[w.work:does("A")] = true; return w.work.phase == "done" end)
+    lu.assertEquals(w.work.phase, "done", w:explain())
+    assertClean(w)
+    lu.assertTrue(w.crop:share() > 0.995)
+    for _, does in ipairs({ "toSilo", "unloads", "road" }) do lu.assertTrue(said[does] or false, does) end
+end
+
+function TestFieldWork:testWhatCannotBePausedOrReplaced()
+    local w = Work.new({ across = 45, length = 60 })
+    w:run(600, function() return w.crop:share() > 0.04 end)
+    local ok, why = w.work:pause("H")
+    lu.assertFalse(ok)
+    lu.assertEquals(why, "the chopper cannot be paused yet")
+    lu.assertFalse((w.work:pause("X")))
+    lu.assertFalse((w.work:goOn("A", "asBefore")))
+    lu.assertTrue(w.work:pause("A"))
+    -- (without a silo there is nowhere the one at the pipe could go)
+    ok, why = w.work:replace("A")
+    lu.assertFalse(ok)
+    lu.assertEquals(why, "nobody can take over here")
+end
+
+function TestFieldWork:testStopped()
+    local w = Work.new({ across = 45, length = 60 })
+    w:run(600, function() return w.crop:share() > 0.04 end)
+    w.work:stop()
+    lu.assertEquals(w.work.phase, "stopped")
+    -- (w:run ends with the work: frame by frame)
+    for _ = 1, 20 / w.dt do w:step() end
+    for _, r in ipairs(w.vehicles) do
+        lu.assertNil(r.command)
+        lu.assertNil(r.wants.work)
+        lu.assertEquals(r.wants.header, "up")
+        lu.assertAlmostEquals(r.vehicle.speed, 0, 0.05)
+    end
+    lu.assertFalse((w.work:pause("A")))
+end
+
+--- a second unloader put into the order while the crew is at work (the user, 2026-12-15): it gets work like one that came back
+--- empty: off the field from where it stands, by road to the silo and back, and to the crew when it is needed. It stands on the
+--- headland (from elsewhere on the map it does not find its way yet, as nobody of the crew does)
+function TestFieldWork:testOneMoreJoinsTheCrewAtWork()
+    local w = byTheRoad({ fills = { 0.3, 0 }, aside = 1, starts = { { x = 10, z = -14, yaw = 0 }, { x = 19, z = -18, yaw = 0 }, { x = -66, z = 40, yaw = 0 } } })
+    local b = w.unloaders[2]
+    w:run(900, function() return w.work.phase == "work" and w.crop:share() > 0.03 end)
+    lu.assertNil(w.work:does("B"))
+    lu.assertTrue(w.work:add(b))
+    local said = {}
+    w:run(2500, function() said[tostring(w.work:does("B"))] = true; return w.work.phase == "done" end)
+    lu.assertEquals(w.work.phase, "done", w:explain())
+    assertClean(w)
+    lu.assertTrue(w.crop:share() > 0.995)
+    lu.assertTrue(said.pipe or false, w:explain())
+end
+
+--- added before they have set off: worked out again with it
+function TestFieldWork:testOneMoreBeforeTheySetOff()
+    local w = Work.new({ across = 45, length = 60, aside = 1 })
+    w:step()
+    lu.assertEquals(w.work.phase, "preparing")
+    lu.assertTrue(w.work:add(w.unloaders[2]))
+    w:run(1200)
+    assertDone(w)
+    local ok, why = w.work:add({ id = "C" })
+    lu.assertFalse(ok)
+    lu.assertEquals(why, "nothing is under way")
+end
+
+--- more unloaders than two (the user, 2026-12-15: usual with long ways to the silo): by road those beyond the first two leave the
+--- field at once and wait on the way back from the silo; without a road where they stand, until the crew needs one
+function TestFieldWork:testThreeUnloadersByRoad()
+    local w = byTheRoad({ unloaders = 3, fills = { 0.7, 0.7, 0 },
+                          starts = { { x = 10, z = -14, yaw = 0 }, { x = 19, z = -18, yaw = 0 }, { x = 28, z = -16, yaw = 0 }, { x = -66, z = 40, yaw = 0 } } })
+    local said = {}
+    w:run(3000, function() said[tostring(w.work:does("C"))] = true; return w.work.phase == "done" end)
+    lu.assertEquals(w.work.phase, "done", w:explain())
+    assertClean(w)
+    lu.assertTrue(w.crop:share() > 0.995)
+    lu.assertTrue(said.pipe or false, w:explain())
+end
+
+function TestFieldWork:testThreeUnloadersWithoutASilo()
+    local w = Work.new({ across = 45, length = 60, unloaders = 3,
+                         starts = { { x = 10, z = -14, yaw = 0 }, { x = 19, z = -18, yaw = 0 }, { x = 28, z = -16, yaw = 0 }, { x = -55, z = 30, yaw = 0 } } })
+    w:run(1500)
+    lu.assertEquals(w.work.phase, "done", w:explain())
+    assertClean(w)
+end
+
+function TestFieldWork:testFourUnloadersByRoad()
+    local w = byTheRoad({ unloaders = 4, fills = { 0.7, 0.7, 0, 0 }, starts = { { x = 10, z = -14, yaw = 0 }, { x = 19, z = -18, yaw = 0 },
+                          { x = 28, z = -16, yaw = 0 }, { x = -66, z = 40, yaw = 0 }, { x = -66, z = 75, yaw = 0 } } })
+    local said = {}
+    w:run(3000, function() said[tostring(w.work:does("C")) .. " C"] = true; said[tostring(w.work:does("D")) .. " D"] = true
+        return w.work.phase == "done" end)
+    lu.assertEquals(w.work.phase, "done", w:explain())
+    assertClean(w)
+    lu.assertTrue(w.crop:share() > 0.995)
+    lu.assertTrue(said["pipe C"] or said["pipe D"] or false, w:explain())
+end
+
+--- put in while it stands off the field, beside the way back from the silo: it drives onto the road, by road to the
+--- field as the others come back from the silo, and is the next one in the queue
+function TestFieldWork:testOneMoreComesByRoad()
+    local w = byTheRoad({ fills = { 0.7, 0 }, aside = 1 })
+    w:run(900, function() return w.work.phase == "work" and w.work.trips.ways[1].out ~= nil and w.crop:share() > 0.02 end)
+    -- (beside the way back from the silo, 15 m off the road, facing along it)
+    local back = w.work.trips.ways[1].back
+    local g = w.work.road.g
+    local a, b = g.byId[back.nodes[math.floor(#back.nodes / 2)] ], g.byId[back.nodes[math.floor(#back.nodes / 2) + 1] ]
+    local yaw = math.atan2(b.x - a.x, b.z - a.z)
+    local u = w.unloaders[2]
+    u.vehicle = u.make({ x = a.x + 15 * math.cos(yaw), z = a.z - 15 * math.sin(yaw), yaw = yaw })
+    w.vehicles[3] = u
+    lu.assertTrue(w.work:add(u))
+    local said = {}
+    w:run(3000, function() said[tostring(w.work:does("B"))] = true; return w.work.phase == "done" end)
+    lu.assertEquals(w.work.phase, "done", w:explain())
+    assertClean(w)
+    lu.assertTrue(w.crop:share() > 0.995)
+    lu.assertTrue(said.road and said.pipe or false, w:explain())
+end
+
+--- far off the roads it knows: it says so
+function TestFieldWork:testOneMoreTooFarOff()
+    local w = byTheRoad({ fills = { 0.3, 0 }, aside = 1 })
+    w:run(900, function() return w.work.phase == "work" and w.crop:share() > 0.02 end)
+    local u = w.unloaders[2]
+    u.vehicle = u.make({ x = 3000, z = 3000, yaw = 0 })
+    lu.assertTrue(w.work:add(u))
+    w:run(30)
+    lu.assertEquals(u.trouble, "it stands too far from the roads between the field and the silo: drive it nearer")
+end
+
+--- the end of an order (the user, 2026-12-14): the chopper folds and stands at the edge of the field, in nobody's way; every unloader
+--- unloads at the silo and stays there, empty, where it is in nobody's way (team.Trips: the places to rest nearest the silo)
+function TestFieldWork:testTheEndOfAnOrder()
+    local w = byTheRoad({ fills = { 0.3, 0.1 } })
+    w:run(3000)
+    assertDone(w)
+    local c, E = w.chopper, require("team.Rows").edge(w.work.field)
+    lu.assertTrue(c.wants.fold, w:explain())
+    local v = c.vehicle
+    local toEdge = math.min(v.x - E.x0, E.x1 - v.x, v.z - E.z0, E.z1 - v.z)
+    lu.assertTrue(toEdge > 0 and toEdge < 8, toEdge .. "\n" .. w:explain())
+    for _, u in ipairs(w.unloaders) do
+        lu.assertEquals(u.reads.fill, 0, w:explain())
+        lu.assertEquals(w.work.team.state[u.number], "parked", w:explain())
+        lu.assertFalse(require("team.Rows").isInside(E, u.vehicle), w:explain())
+    end
+end
+
+--- without a silo the unloaders stay where their ways end
+function TestFieldWork:testTheEndWithoutASilo()
+    local w = Work.new({ across = 45, length = 60 })
+    w:run(1200)
+    assertDone(w)
+    lu.assertTrue(w.chopper.wants.fold)
+end

@@ -29,6 +29,7 @@ Trips.connect(network, field, at, silo, rig (a model)) -> { g (the network in th
 Trips.new(pool (RowTeam.newPool's), q (what connect gave), { areas, maxCut, prepare })      prepare(k, course section, route,
                                  tick) -> { routeS, wide }: what the traffic needs of a way for rigs like k (Traffic:prepareRoad)
 trips:update(dt, fills)          each frame, before the crews decide
+trips:parks(k, t)                the work is done: on from the silo to a place to rest, nearest the silo ("parked")
 trips:isOff(k)                   it is on its way off the field: its way by road comes yet
 trips:isBack(k)                  it is on its way back by road (or waits), the one nearest the field: it may be called
 trips:isNext(k)                  no other one without a crew is nearer to the field
@@ -78,19 +79,23 @@ function Trips.new(pool, q, opts)
     local self = setmetatable({ D = setmetatable({}, { __index = Trips.DEFAULTS }), pool = pool, g = q.g, gate = q.gate, q = q,
                                 areas = opts and opts.areas, prepare = opts and opts.prepare, time = 0, trip = {}, team = {}, ways = {}, log = {} }, Trips)
     self.fleet = Fleet.new(q.g, nil, { areas = self.areas, maxCut = opts and opts.maxCut })
-    for k, rig in ipairs(pool.models) do
-        local radius = RouteCourse.minRadius(rig)
-        local speed = rig.roadSpeed or self.D.speed
-        local key = string.format("%.1f %.1f %.1f %.1f", radius, rig.minTurningRadius, backOf(rig), speed)
-        if not self.ways[key] then
-            local ways = { speed = speed }
-            self.ways[key] = ways
-            ways.job = pool.thinking:start(function() self:plan(ways, k, rig, radius) end)
-        end
-        self.ways[k] = self.ways[key]
-    end
+    for k in ipairs(pool.models) do self:adds(k) end
     pool.trips = self
     return self
+end
+
+--- unloader k of the pool drives by road too: its ways (the same as those of one like it)
+function Trips:adds(k)
+    local rig = self.pool.models[k]
+    local radius = RouteCourse.minRadius(rig)
+    local speed = rig.roadSpeed or self.D.speed
+    local key = string.format("%.1f %.1f %.1f %.1f", radius, rig.minTurningRadius, backOf(rig), speed)
+    if not self.ways[key] then
+        local ways = { speed = speed }
+        self.ways[key] = ways
+        ways.job = self.pool.thinking:start(function() self:plan(ways, k, rig, radius) end)
+    end
+    self.ways[k] = self.ways[key]
 end
 
 ---------------------------------------------------------------------------------------------------------------------
@@ -218,6 +223,34 @@ function Trips:plan(ways, k, rig, radius)
     ways.out, ways.back = out, back
 end
 
+--- a way by road from node `from` (one put in off the field) to the field, for rigs like k: as the ways back, with places to rest
+--- -> leg, or nil, why
+function Trips:legFrom(k, from)
+    local rig, ways = self.pool.models[k], self.ways[k]
+    local radius = RouteCourse.minRadius(rig)
+    local m = { id = 0, at = from, radius = radius, steerRadius = max(rig.minTurningRadius + 1, self.fleet.p.steerShare * radius) }
+    local leg, why = self:leg(k, m, self.q.back, ways.speed)
+    if not leg then return nil, why end
+    leg.rests = self:restsOn(leg, rig)
+    leg.parts = cutUp(leg, leg.rests)
+    return leg
+end
+
+--- unloader k drives `sections` (onto the road) and then `leg` (Trips:legFrom) to the field, as one that comes back from the silo
+function Trips:comesFrom(k, sections, leg)
+    local list = self.pool.units[k].list
+    for _, sec in ipairs(sections) do
+        local points = {}
+        for i, p in ipairs(sec.points) do points[i] = { x = p.x, z = p.z } end
+        list[#list + 1] = { reverse = sec.reverse == true, points = points }
+    end
+    local t = { k = k, off = self.time, sets = self.time }
+    self.trip[k] = t
+    self.log[#self.log + 1] = t
+    self.pool.state[k] = "road"
+    self:goesOn(k, leg, t)
+end
+
 ---------------------------------------------------------------------------------------------------------------------
 -- who is where
 
@@ -315,9 +348,11 @@ function Trips:update(dt, fills)
                     t.sets, t.reckoned = self.time, ways.back.times[#ways.back.times]
                     self:goesOn(k, ways.back, t)
                     pool.state[k] = "road"
+                elseif owner and owner.over and not t.parks then
+                    self:parks(k, t)
                 end
             end
-        elseif t and t.sets then
+        elseif t and t.sets and not t.parks then
             if self:secondsToField(k) < 0.5 then
                 t.there = self.time
                 pool.drivers[k].strictJoint = false
@@ -328,6 +363,20 @@ function Trips:update(dt, fills)
         end
         if not owner then pool.speeds[k] = self:speedOf(k) or self.D.follow end
     end
+end
+
+--- the work is done: empty, it drives on from the silo to a place to rest on the way back, the first one that comes furthest, so
+--- that nobody has to get past anybody; none: it stays where it unloaded ("parked")
+function Trips:parks(k, t)
+    local back, pool = self.ways[k].back, self.pool
+    self.parked = (self.parked or 0) + 1
+    t.parks, pool.state[k] = true, "parked"
+    if #back.parts < 2 then return end
+    -- (those on their way back already rest at the places nearest the field)
+    local onWay = 0
+    for o, state in pairs(pool.state) do if o ~= k and state == "road" then onWay = onWay + 1 end end
+    t.sets, t.reckoned = self.time, 0
+    self:add(k, back, 1, max(1, min(#back.parts - 1 - onWay, #pool.models - self.parked + 1)))
 end
 
 function Trips:isOff(k) return self.trip[k] == nil end

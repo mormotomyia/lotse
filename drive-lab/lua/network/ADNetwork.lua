@@ -30,8 +30,11 @@ the lab's convention.
   local AD = require("network.ADNetwork")
   local g = AD.load(pathOrXml)   -- g.nodes, g.byId, g.markers, g.mapName, g.version, g.junctions, g.stopLines
   AD.save(g)                     -- the AutoDrive XML (network parts only)
+  (junctionAreas, rings, crossings and junctions take long on a whole map: in a job of team.Thinking they hand on)
   AD.edges(g), AD.edgeKind(g, a, b), AD.junctions(g), AD.stopLines(g, opts), AD.route(g, from, to, opts)
 ]]
+
+local Thinking = require("team.Thinking")
 
 local ADNetwork = {}
 
@@ -342,9 +345,15 @@ end
 function ADNetwork.junctions(g)
     local out = {}
     local sorted = {}
-    for i, n in ipairs(g.nodes) do sorted[i] = n end
-    table.sort(sorted, function(a, b) return a.id < b.id end)
-    for _, n in ipairs(sorted) do
+    local inOrder = true
+    for i, n in ipairs(g.nodes) do
+        sorted[i] = n
+        if i > 1 and g.nodes[i - 1].id > n.id then inOrder = false end
+        if i % 500 == 0 then Thinking.spend(20) end
+    end
+    if not inOrder then table.sort(sorted, function(a, b) return a.id < b.id end) end
+    for i, n in ipairs(sorted) do
+        if i % 100 == 0 then Thinking.spend(20) end
         local merge, splitHere = isMerge(n), isSplit(n)
         if merge or splitHere then
             local inc, outg = unique(n.incoming), unique(n.out)
@@ -394,7 +403,8 @@ local function segmentGrid(g)
     local grid = { cells = {}, ax = {}, az = {}, bx = {}, bz = {}, key = {} }
     local seen = {}
     local n = 0
-    for _, a in ipairs(g.nodes) do
+    for i, a in ipairs(g.nodes) do
+        if i % 50 == 0 then Thinking.spend(20) end
         for _, bid in ipairs(a.out) do
             local b = g.byId[bid]
             local lo, hi = min(a.id, bid), max(a.id, bid)
@@ -825,6 +835,7 @@ function ADNetwork.rings(g, opts)
     local rings, inRing = {}, {}
     for _, j in ipairs(g.junctions or ADNetwork.junctions(g)) do
         local m = g.byId[j.node]
+        Thinking.spend(j.kind == "merge" and 40 or 0.2)
         if j.kind == "merge" and not inRing[m.id] then
             -- the shortest way from m back to m (Dijkstra, at most maxLen)
             local dist, parent, done = { [m.id] = 0 }, {}, {}
@@ -909,7 +920,10 @@ function ADNetwork.crossings(g)
     local out, seen = {}, {}
     local ax, az, bx, bz, key = grid.ax, grid.az, grid.bx, grid.bz, grid.key
     local nSeg = #key
+    local open = 0
     for _, cell in pairs(grid.cells) do
+        open = open + 1 + #cell * #cell / 20
+        if open > 20 then Thinking.spend(open) open = 0 end
         for i = 1, #cell do
             local s = cell[i]
             local sa, sb = floor(key[s] / KEY), key[s] % KEY
@@ -1052,15 +1066,20 @@ local function traceClearance(traces, px, pz, r)
     local best = r
     for _, t in ipairs(traces) do
         if px >= t.minX - r and px <= t.maxX + r and pz >= t.minZ - r and pz <= t.maxZ + r then
+            local bx, bz = t[1][1] - px, t[1][2] - pz
             for i = 2, #t do
-                local ax, az = t[i - 1][1], t[i - 1][2]
-                local dx, dz = t[i][1] - ax, t[i][2] - az
-                local l2 = dx * dx + dz * dz
-                local u = l2 > 0 and ((px - ax) * dx + (pz - az) * dz) / l2 or 0
-                if u < 0 then u = 0 elseif u > 1 then u = 1 end
-                local ex, ez = ax + dx * u - px, az + dz * u - pz
-                local d = sqrt(ex * ex + ez * ez)
-                if d < best then best = d end
+                local ax, az, q = bx, bz, t[i]
+                bx, bz = q[1] - px, q[2] - pz
+                -- (a piece all of which is further off to one side cannot be nearer)
+                if not (ax > best and bx > best or ax < -best and bx < -best or az > best and bz > best or az < -best and bz < -best) then
+                    local dx, dz = bx - ax, bz - az
+                    local l2 = dx * dx + dz * dz
+                    local u = l2 > 0 and (-ax * dx - az * dz) / l2 or 0
+                    if u < 0 then u = 0 elseif u > 1 then u = 1 end
+                    local ex, ez = ax + dx * u, az + dz * u
+                    local d = sqrt(ex * ex + ez * ez)
+                    if d < best then best = d end
+                end
             end
         end
     end
@@ -1078,12 +1097,14 @@ local function areaStopLine(g, grid, area, ai, o, oa)
     -- the others' segments: every path of another approach, without the ones running against this approach
     local set, own = {}, {}
     for _, p in ipairs(area.paths) do
+        Thinking.spend(#p.nodes / 4)
         if p.approach == ai then
             for i = 2, #p.nodes do own[segKey(p.nodes[i - 1], p.nodes[i])] = true end
         end
     end
     for _, p in ipairs(area.paths) do
         if p.approach ~= ai then
+            Thinking.spend(#p.nodes / 2)
             for i = 2, #p.nodes do
                 local a, b = g.byId[p.nodes[i - 1]], g.byId[p.nodes[i]]
                 local ux, uz = unit(b.x - a.x, b.z - a.z)
@@ -1094,8 +1115,12 @@ local function areaStopLine(g, grid, area, ai, o, oa)
     end
     -- the trailers of the others' turning paths cut the inside of their curves
     local traces = {}
+    local costs = 0.5                   -- units of team.Thinking one place on the lane costs
     for _, p in ipairs(area.paths) do
-        if p.approach ~= ai and p.turn ~= "straight" then traces[#traces + 1] = p.trace end
+        if p.approach ~= ai and p.turn ~= "straight" then
+            traces[#traces + 1] = p.trace
+            costs = costs + #p.trace / 80
+        end
     end
     local cum = { 0 }
     for i = 2, #chain do cum[i] = cum[i - 1] + nodeDist(chain[i - 1], chain[i]) end
@@ -1109,6 +1134,7 @@ local function areaStopLine(g, grid, area, ai, o, oa)
     local function cl(k)
         local v = cache[k]
         if v == nil then
+            Thinking.spend(costs)
             local x, z = pointAt(chain, cum, k * step)
             v = min(clearance(grid, set, x, z, needTrailer), traceClearance(traces, x, z, needTrailer))
             cache[k] = v
@@ -1116,13 +1142,22 @@ local function areaStopLine(g, grid, area, ai, o, oa)
         return v
     end
     local found
-    for k = 0, min(floor(o.maxDist / step), nSamples) do
-        local ok = true
+    local k, most = 0, min(floor(o.maxDist / step), nSamples)
+    while k <= most do
+        local ok, nextK = true, k + 1
         for j = k, min(nSamples, k + floor(o.length / step)) do
             local v = cl(j)
-            if v < need or ((j - k) * step > o.tractorLength and v < needTrailer) then ok = false break end
+            if v < need then
+                -- (nor is there room for any other place from which it reaches over that one)
+                ok, nextK = false, j + 1
+                break
+            elseif (j - k) * step > o.tractorLength and v < needTrailer then
+                ok, nextK = false, max(k + 1, floor(j - o.tractorLength / step) - 1)
+                break
+            end
         end
         if ok then found = k break end
+        k = nextK
     end
     local dist = found and found * step or total
     -- the front reachAhead m before the first point of its way (its lane, then its own paths) that another one's
@@ -1135,6 +1170,7 @@ local function areaStopLine(g, grid, area, ai, o, oa)
         if p.approach ~= ai then
             local turning = p.turn ~= "straight"
             local pts = { minX = huge, maxX = -huge, minZ = huge, maxZ = -huge }
+            Thinking.spend(#p.poly / 4)
             local function put(x, z, extra)
                 pts[#pts + 1] = { x, z, extra }
                 pts.minX, pts.maxX = min(pts.minX, x), max(pts.maxX, x)
@@ -1147,11 +1183,13 @@ local function areaStopLine(g, grid, area, ai, o, oa)
                 end
             end
             clouds[#clouds + 1] = pts
+            Thinking.spend(#pts / 5)
         end
     end
     local R = reach + o.turnAllowance
     local function reached(x, z)
         for _, c in ipairs(clouds) do
+            Thinking.spend(0.1 + #c / 150)
             if x >= c.minX - R and x <= c.maxX + R and z >= c.minZ - R and z <= c.maxZ + R then
                 for _, q in ipairs(c) do
                     local r = reach + q[3]
@@ -1248,6 +1286,7 @@ function ADNetwork.junctionAreas(g, opts)
     if mode == "area" then
         for _, e in ipairs(elements) do
             for _, start in ipairs(e.nodes) do
+                Thinking.spend(15)
                 for _, dir in ipairs({ "out", "incoming" }) do
                     local best = { [start] = 0 }
                     local queue, head = { start }, 1
@@ -1292,6 +1331,7 @@ function ADNetwork.junctionAreas(g, opts)
             if e.kind ~= "split" then hasConflict = true end
             for _, id in ipairs(e.nodes) do elemNodes[id] = true end
         end
+        Thinking.spend(#cl * 15)
         if hasConflict then
             -- the area's nodes: the elements' and those on the ways between them (forward, within `cluster` m)
             local nodeSet = {}
@@ -1349,6 +1389,7 @@ function ADNetwork.junctionAreas(g, opts)
                 local function walk(ids, seen)
                     local id = ids[#ids]
                     local n = g.byId[id]
+                    Thinking.spend(1 + #ids / 10)
                     for _, nid in ipairs(unique(n.out)) do
                         if nid ~= id then
                             if not nodeSet[nid] then
@@ -1417,6 +1458,7 @@ function ADNetwork.junctionAreas(g, opts)
                 end
                 p.poly = polyline(g, ids, #chain, 0.5)
                 p.trace = trailerTrace(p.poly, o.hitch, o.pivot)
+                Thinking.spend(#p.poly / 2)
             end
             for i, p in ipairs(area.paths) do p.id = i end
             if mode ~= "merge" then

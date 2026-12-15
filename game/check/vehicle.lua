@@ -279,6 +279,11 @@ function Vehicle.load(game, files)
         end
         vehicle.spec_fillUnit = { fillUnits = { { capacity = tonumber(unit.attrs.capacity), autoAimTarget = target } } }
     end
+    local list = G.g_currentMission.vehicleSystem.vehicles
+    list[#list + 1] = vehicle
+    -- (the game gives it when it is loaded or bought: Vehicle:getUniqueId)
+    rawset(vehicle, "uniqueId", "vehicle" .. #list)
+    rawset(vehicle, "getUniqueId", function(self) return rawget(self, "uniqueId") end)
     return vehicle
 end
 

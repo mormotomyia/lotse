@@ -228,3 +228,30 @@ function TestFieldAccess:testAFieldAtAnAngle()
     lu.assertEquals(a.out.node, straight.out.node)
     lu.assertEquals(a.back.node, straight.back.node)
 end
+
+--- of a whole map only what lies near the ways to the silo and back: the ways are the same, the rest is not worked out
+function TestFieldAccess:testOnlyWhatLiesNearTheWays()
+    local f = assert(io.open(LAB .. "/networks/savegame3-snapshot.xml", "rb"))
+    local g = AD.parse(f:read("*a"))
+    f:close()
+    local from, to = g.nodes[1], AD.markerByName(g, "Silage-1").id
+    for _, n in ipairs(g.nodes) do
+        -- (some 600 m from the silo)
+        if math.abs(distance(n, g.byId[to]) - 600) < 5 and AD.findRoute(g, n.id, to) and AD.findRoute(g, to, n.id) then from = n break end
+    end
+    local near = FieldAccess.near(g, { { from.id, to }, { to, from.id } }, 150)
+    lu.assertTrue(#near.nodes > 100 and #near.nodes < #g.nodes / 2, #near.nodes)
+    for _, way in ipairs({ { from.id, to }, { to, from.id } }) do
+        lu.assertEquals(AD.findRoute(near, way[1], way[2]).nodes, AD.findRoute(g, way[1], way[2]).nodes)
+    end
+    for _, n in ipairs(near.nodes) do
+        for _, list in ipairs({ n.out, n.incoming }) do for _, id in ipairs(list) do lu.assertNotNil(near.byId[id]) end end
+    end
+    -- its junctions near the ways are those of the whole network
+    local all, some = AD.junctionAreas(g, { mode = "area" }), AD.junctionAreas(near, { mode = "area" })
+    lu.assertTrue(#some > 3 and #some < #all, #some .. " of " .. #all)
+    for _, id in ipairs(AD.findRoute(g, from.id, to).nodes) do
+        lu.assertEquals(some.byNode[id] ~= nil, all.byNode[id] ~= nil, "node " .. id)
+    end
+    lu.assertNil(FieldAccess.near(g, { { from.id, -1 } }, 150))
+end

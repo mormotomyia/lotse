@@ -1,0 +1,130 @@
+Feature: A chopper and its unloaders on a real field, from where they stand to the end
+  The lab puts its vehicles where their ways begin, knows the field, and lets the pipe and the header do what they should. In the
+  game they stand somewhere on the headland, header and pipe take their time, and other vehicles are about. work.FieldWork puts the
+  lab's modules together for that and feeds them each frame; here it is tried out with simulated vehicles, in the mod it drives the real
+  ones (game_link.feature).
+  First version: one chopper with a header it does not fold on the field, one or two unloaders, a rectangular field with its headland cut.
+
+  Scenario: A whole field  [TestFieldWork.testAWholeField, TestFieldWork.testOneUnloader]
+    Given a chopper and one or two unloaders somewhere on the headland
+    When the work is started
+    Then each drives to where it begins, and they harvest until nothing stands any more
+    And all of it lands in the wagons, nobody touches another or drives through the crop
+
+  Scenario: To their places one after the other  [TestFieldWork.testOnlyOneDrivesAtATimeUntilAllAreAtTheirPlaces, TestApproach]
+    Then the chopper drives first, then the one at its pipe, then the one behind it
+    And a way a driver would take is found within a moment, only an awkward one is searched for
+
+  Scenario: The header goes down before the crop and up in the turn  [TestFieldWork.testTheHeader]
+    Given the header takes 2 s down
+    Then the chopper does not drive into the crop before it is down
+
+  Scenario: The pipe has lost the wagon  [TestFieldWork.testThePipeMissesTheWagon]
+    Given the game says that the pipe is over no wagon
+    Then the chopper stands until it is over one again, and nothing lands on the ground
+
+  Scenario: More stands than reckoned  [TestFieldWork.testHowMuchReallyStands]
+    Given the game's files say 10 l per m^2, and 16 come off the field
+    Then after some rows it reckons with what really came
+
+  Scenario: By road to the silo and back  [TestFieldWork.testToTheSiloAndBack, TestFieldWork.testTheTriggerIsRightAtTheMarker, TestUnloading]
+    Given the player's AutoDrive network and the marker of his silo
+    When a wagon is full
+    Then it drives there by road, unloads where the trigger takes its load, before the marker or at it, and comes back
+
+  Scenario: The silo takes nothing  [TestFieldWork.testTheSiloTakesNothing]
+    Given it is full, or the marker is not where one unloads
+    Then the unloader stands there and says so
+
+  Scenario: Starting makes no stutter  [TestFieldWork.testNothingTakesLong, TestFieldAccess.testOnlyWhatLiesNearTheWays]
+    Given the player's network has 10000 waypoints
+    Then no frame of the crew takes more than 2 ms while everything is worked out (the user: 5 ms for the whole mod at most, 3 wanted),
+      and only the junctions near the ways to the silo are
+
+  Scenario: A full wagon and no silo  [TestFieldWork.testFullWithoutASilo]
+    Then the chopper stands, and it says why
+
+  Scenario: What it does not start, and why  [TestFieldWork.testWhatItDoesNotStart]
+    Given no unloader, or a field it cannot work on
+    Then nobody drives, and it says why
+
+  # (traffic.Traffic knows who drives by a course of the lab; of all others only where they are)
+  Scenario: Somebody else's vehicle on the way  [TestFieldWork.testAStrangerOnTheWay, TestAhead]
+    Given the player's tractor stands in an unloader's lane
+    Then the unloader stands before it, the chopper waits for its wagon, and they go on when it is gone
+
+  # Pause, go on, replace (the user, 2026-12-14): a paused rig stands and the player may drive it; it must not forget where it
+  # was. Pausing the chopper is put off on purpose.
+  Scenario: A paused unloader stands, the others go on  [TestFieldWork.testAPausedUnloaderStandsTheOthersGoOn]
+    Given the unloader behind the one at the pipe is paused
+    Then it is not driven any more, and the chopper harvests on with the one at its pipe
+    When it is let go on as before
+    Then it goes on where it was, and the field is done as without the pause
+
+  Scenario: Let go on, it comes back to where it was  [TestFieldWork.testLetGoOnItComesBackToWhereItWas]
+    Given the one at the pipe is paused, and the player drives it on a little
+    Then the chopper harvests only as long as its pipe reaches the wagon, then it stands
+    When it is let go on as before
+    Then it drives back to where it was on its way, and they go on from where the crop stands now
+
+  Scenario: Replaced, the next one takes its place  [TestFieldWork.testReplacedTheNextOneTakesItsPlace]
+    Given the one at the pipe is paused, the player has driven it out of the lane, and it is replaced
+    Then the next one takes its place at the pipe, and the crew goes on without it, through the turns too
+    When it is let go on
+    Then it drives off the field from where it stands, to the silo, and comes back as the next one in the queue
+
+  Scenario: What cannot be paused or replaced  [TestFieldWork.testWhatCannotBePausedOrReplaced]
+    Then the chopper cannot be paused, and says so
+    And without a silo nobody can take over from a paused one: it keeps its place until it is let go on
+
+  Scenario: Stopped  [TestFieldWork.testStopped]
+    When the work is stopped
+    Then nobody is driven any more, the header is lifted, and nothing can be paused
+
+  # (the user, 2026-12-15: rigs can be put into a running order)
+  Scenario: One more unloader for a crew at work  [TestFieldWork.testOneMoreJoinsTheCrewAtWork, TestFieldWork.testOneMoreBeforeTheySetOff, TestCrewsCalls.testARigPutIntoARunningOrder]
+    Given a chopper and one unloader harvest, with a silo by road
+    When the player puts another unloader into the order
+    Then it gets work like one that came back empty: off the field, by road to the silo and back, and to the crew when it is needed
+    And put in before they have set off, everything is worked out again with it
+  Scenario: One more unloader that stands off the field  [TestFieldWork.testOneMoreComesByRoad, TestFieldWork.testOneMoreTooFarOff]
+    Given a crew at work with a silo by road
+    When the player puts in an unloader that stands beside the road between the field and the silo
+    Then it drives onto the road, by road to the field as the others come back from the silo, and is the next one in the queue
+    But one that stands far from those roads is not fetched, and it says so
+
+  # The table of calls the order window has for whoever drives (order.Desk on branch order-window): work.Crews
+  Scenario: An order is driven through the table of calls  [TestCrewsCalls.testStartedItWorksTheField, TestCrewsCalls.testPauseGoOnReplaceStop, TestCrewsCalls.testAHelperCannotBeHired]
+    Given an order with a chopper and two unloaders
+    When it is started
+    Then each rig says what it does: to the field, waits, works, to the silo, unloads, comes back
+    And at the end the field is done and the rigs are let go
+    And pause, go on, replace and stop are passed on to the crew; each rig is driven by a helper of the game, a paused one is not
+    And if a helper cannot be hired, the order does not start and says why
+
+  Scenario: What an order does not start with, and why  [TestCrewsCalls.testWhatItDoesNotStart]
+    Then without a forage harvester (a combine is not driven yet), without an unloader, with a rig that does not drive itself, or
+      with a bunker silo, it does not start, and says why
+
+  # (the user, 2026-12-15: more than two is usual with long ways to the silo)
+  Scenario: As many unloaders as the player puts in  [TestFieldWork.testThreeUnloadersByRoad, TestFieldWork.testFourUnloadersByRoad, TestFieldWork.testThreeUnloadersWithoutASilo]
+    Given a chopper and three or four unloaders on the headland
+    Then the first two drive to their places
+    And by road the others leave the field at once, by the silo, and wait on the way back for the crew to need one, where they are in
+      nobody's way (team.Trips)
+    And without a road they wait where they stand, and the crew calls one when it needs it
+
+  # Bunker silos are needed in the first version (the user, 2026-12-15); how they are driven is still open
+  Scenario: Which silos it reaches  [TestSilos, TestCrewsCalls.testWhichSilosItReaches]
+    Given the player's AutoDrive network
+    Then a silo with a marker near it may be reached, one without is not
+    And a bunker silo is known as one, and not driven yet
+
+  # (decided by the user, 2026-12-14)
+  Scenario: The end of an order  [TestFieldWork.testTheEndOfAnOrder, TestFieldWork.testTheEndWithoutASilo, TestCrewsCalls.testStartedItWorksTheField]
+    When the last of the crop is cut
+    Then every unloader leaves the field, unloads at the silo, and drives on to a place to rest nearest the silo, where it is in
+      nobody's way; one that is empty on its way back already stays where it rests
+    And then the chopper folds and drives to the edge of the field, along the side nearest to it, not before the gate
+    And the work is done, and the rigs are let go
+    But without a silo the unloaders stay where their ways end

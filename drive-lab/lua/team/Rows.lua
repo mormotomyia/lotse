@@ -296,13 +296,7 @@ function Rows.new(field, chopper, rigs, opts, units)
     self.over = -self.stand + max(D.settleLeast, min(D.settle, self.out + self.stand - sweep - 0.2))
     self.passes = Rows.passes(field)
     self.units, self.known = units or {}, {}
-    for k, rig in ipairs(self.units[1] and {} or rigs) do
-        local radius = Planner.limits({ tractor = rig.tractor, trailer = rig.trailer }).rigRadius
-        local half = max(rig.tractorWidth, rig.trailerWidth) / 2
-        self.units[k] = { rig = rig, list = {}, at = {}, half = half, radius = radius, lateral = Beside.lateralOf(chopper, rig),
-                          -- how far its front comes out beyond its way in the bend
-                          swing = math.sqrt((radius + half) ^ 2 + rig.tractorFront ^ 2) - radius }
-    end
+    for k, rig in ipairs(self.units[1] and {} or rigs) do self:addUnit(k, rig) end
     self.rows, self.chopper = {}, {}
     self:chopperWay()
     return self
@@ -318,7 +312,7 @@ function Rows:chopperWay()
         local x0, z0 = at(-20)
         local x1, z1 = at(L + 20)
         local row = { number = i, pass = pass, side = pass.side, left = pass.side == "left" and 1 or -1, length = L,
-                      course = Course.new({ { points = { { x = x0, z = z0 }, { x = x1, z = z1 } } } }),
+                      course = Course.new({ { points = { { x = x0, z = z0 }, { x = x1, z = z1 } } } }, Thinking.SLICED),
                       workFrom = -self.headerFront, workTo = L - self.headerBack, standAt = self.stand,
                       chopperSection = #self.chopper, crew = {}, rigSections = {}, enters = {}, lanes = {},
                       slots = {}, nextSlot = 1 }
@@ -724,6 +718,25 @@ function Rows:takeBack(k, w)
     end
     self:enter(w.row, k, along + 0.5)
     self:runTo(w.row, k)
+end
+
+--- is (p.x, p.z) within E (Rows.edge)
+function Rows.isInside(E, p) return p.x >= E.x0 and p.x <= E.x1 and p.z >= E.z0 and p.z <= E.z1 end
+
+--- unloader k (its model: rig) is one of them
+function Rows:addUnit(k, rig)
+    local radius = Planner.limits({ tractor = rig.tractor, trailer = rig.trailer }).rigRadius
+    local half = max(rig.tractorWidth, rig.trailerWidth) / 2
+    self.units[k] = { rig = rig, list = {}, at = {}, half = half, radius = radius, lateral = Beside.lateralOf(self.vehicle, rig),
+                      -- how far its front comes out beyond its way in the bend
+                      swing = math.sqrt((radius + half) ^ 2 + rig.tractorFront ^ 2) - radius }
+end
+
+--- unloader k's way begins where it stands now (pose): a short piece up to there
+function Rows:standsAt(k, pose)
+    local sec = newSection(self.units[k].list)
+    add(sec, pose.x - 2 * sin(pose.yaw), pose.z - 2 * cos(pose.yaw))
+    add(sec, pose.x, pose.z)
 end
 
 --- one that starts in the yard, the place-th there

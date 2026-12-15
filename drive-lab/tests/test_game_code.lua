@@ -179,6 +179,7 @@ function TestGameMod:testItOnlyUsesWhatTheGameHas()
     local ours = { g_currentModDirectory = true, addModEventListener = true, coroutine = true }
     local function has(global)
         return Luau.BASE[global] or Luau.LIBRARY[global] or ours[global] or rawget(env, global) ~= nil or game.knows(global)
+                or Game.OF_OTHER_MODS[global]
     end
     for _, name in ipairs(Build.list(ROOT .. "/game/FS25_Lotse/scripts")) do
         local source = Build.read(ROOT .. "/game/FS25_Lotse/scripts/" .. name .. ".lua")
