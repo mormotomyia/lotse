@@ -1,6 +1,6 @@
 -- luajit run.lua across length side unloaders [rows] [pattern] [tractor trailer]
 package.path="lua/?.lua;tests/?.lua;"..package.path
-local Lab=require("Lab"); dofile("notes/headland-tools/inspect.lua")
+local Lab=require("Lab"); dofile("notes/headland-tools/inspect.lua"); if os.getenv("EXTRA") then dofile(os.getenv("EXTRA")) end
 local a,l,side,n=tonumber(arg[1]),tonumber(arg[2]),arg[3],tonumber(arg[4])
 local rows=tonumber(arg[5] or ""); local pattern=arg[6] or "spiral"
 local x1=3.75; local x0=x1-a; local mx,mz=(x0+x1)/2,l/2
@@ -15,7 +15,7 @@ function RT:update(f,dt) TEAM=self; INSPECT(self); local a,b=up(self,f,dt)
  if math.abs(self.chopper.speed)<0.01 and not self.over then stood=stood+dt end
  if self.row~=last then last=self.row; rowAt[last]=self.time; io.write(string.format("row %d (round %s) t=%.0f fills %s\n",last,tostring(self.rows.rows[last].pass.round),self.time,table.concat((function() local o={} for k=1,#self.rigs do o[k]=string.format("%s %.2f",self:doing(k),f[k]) end return o end)(),", "))) end
  if dbg and self.time>=nextT and self.time>=tonumber(dbg) and self.time<tonumber(os.getenv("DBGTO") or 1e9) then nextT=self.time+tonumber(os.getenv("DBGS") or 2); local r=self.rows.rows[self.row]
-  io.write(string.format("%.1f H %.1f,%.1f y%.0f v%.1f cap%.1f row%d %s sec%d %s",self.time,self.chopper.x,self.chopper.z,math.deg(self.chopper.yaw),self.chopper.speed,a,self.row,self.beside and "beside" or self.turning and "turning" or "-",self.chopperDriver:sectionIndex(),self.thinks and "thinks" or "")); io.write(string.format(" pl%s od%s halts%s turning%s fol%s", tostring(self.planned[self.row]), tostring(self.outdated), tostring(self.halts), tostring(self.turning), tostring(next(self.followers))))
+  io.write(string.format("%.1f H %.1f,%.1f y%.0f v%.1f cap%.1f row%d %s sec%d %s",self.time,self.chopper.x,self.chopper.z,math.deg(self.chopper.yaw),self.chopper.speed,a,self.row,self.beside and "beside" or self.turning and "turning" or "-",self.chopperDriver:sectionIndex(),self.thinks and "thinks" or "")); io.write(string.format(" pl%s od%s halts%s turning%s fol%s ch%s sec%s fill%.4f full%s bf%s", tostring(self.planned[self.row]), tostring(self.outdated), tostring(self.halts), tostring(self.turning), tostring(next(self.followers)), r.change and string.format("%s>%s@%s/%s",tostring(r.change.from),tostring(r.change.to),tostring(r.change.at),tostring(r.change.now)) or "-", tostring(self.second), self.lead and f[self.lead] or -1, tostring(self.lead and self:isFullNow(self.row, self.cut)), tostring(r.bendFrom))); if self.thinks then io.write(string.format(" job units %d done %s n %d", self.thinks.job.units, tostring(self.thinks.job.done), #self.pool.thinking.jobs)) end
   for k,v in ipairs(self.rigs) do io.write(string.format(" | %s %s %.1f,%.1f y%.0f v%.1f may%.1f f%.2f",string.char(64+k),self:doing(k),v.x,v.z,math.deg(v.yaw),v.speed,b[k] or -1,f[k])) end
   if self.team[self.row] then io.write(string.format(" behind %.2f reached %s",self.team[self.row].behind or 0,tostring(self.team[self.row].reached))) end
   io.write(" ",tostring(self.stuck or ""),"\n") end

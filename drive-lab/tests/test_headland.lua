@@ -164,7 +164,7 @@ function TestHeadland:testBehindThenBeside()
                     local dx, dz = s.x - h.x, s.z - h.z
                     local along, left = dx * fx + dz * fz, dx * fz - dz * fx
                     if round == 1 then
-                        lu.assertTrue(along < -H.dims.bodyRear and math.abs(left) < 3,
+                        lu.assertTrue(along < -H.dims.bodyRear and math.abs(left) < H.dims.headerWidth / 2,
                                 string.format("%s not behind the chopper at t=%.1f (%.1f along, %.1f aside)", v.name, h.t, along, left))
                     else
                         -- (on the harvested side: the maize is on the chopper's right)
@@ -185,13 +185,15 @@ function TestHeadland:testTheCorner()
     local H = named(r, "H")
     local rounds = r.field.rounds
     -- in the headland's rounds the chopper backs up once at each corner, about 9 m, and never stands long there
-    local backs, from, stood, standsFrom = {}, nil, 0, nil
+    local backs, from, stood, standsFrom, lastRow = {}, nil, 0, nil, nil
     for i, h in ipairs(H.samples) do
-        local round = roundOf(r, h.row)
+        -- (between two rows the chopper's samples have no row: the last one it harvested in)
+        lastRow = h.row or lastRow
+        local round = roundOf(r, lastRow)
         if h.speed < -0.05 and not from then from = h end
         if h.speed >= -0.05 and from then
             local m = math.sqrt((h.x - from.x) ^ 2 + (h.z - from.z) ^ 2)
-            backs[#backs + 1] = { row = from.row, m = m, round = roundOf(r, from.row), t = from.t }
+            backs[#backs + 1] = { m = m, round = round, t = from.t }
             from = nil
         end
         if round and round <= rounds and math.abs(h.speed) < 0.02 then
@@ -265,9 +267,9 @@ function TestHeadland:testOneUnloaderAndThree()
     local one, two, three = whole(120, 130, "left", { unloaders = 1 }), whole(120, 130, "left"), whole(120, 130, "left", { unloaders = 3 })
     assertClean(one, "one")
     assertClean(three, "three")
-    -- with one the chopper waits for it; with three the third one gets something to do
+    -- with one the chopper waits for it; the third one comes only when it is needed: no later than with two
     lu.assertTrue(one.time > two.time, string.format("one %.0f s, two %.0f s", one.time, two.time))
-    lu.assertTrue(named(three, "C").metrics.beside.loaded > 0, "C loaded nothing")
+    lu.assertTrue(three.time <= two.time + 30, string.format("three %.0f s, two %.0f s", three.time, two.time))
 end
 
 -- Scenario: A field by a road

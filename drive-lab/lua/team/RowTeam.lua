@@ -316,6 +316,14 @@ function RowTeam:alongRow(k, i)
     return at(self.rigDrivers[k], self.ways[k].starts) - s
 end
 
+--- ... the same for the one at the pipe beside row i: where its way came along this lane once before already (on its way back),
+--- measured on its way it would be past the end of the row: then where it is along the row itself
+function RowTeam:isAt(k, i)
+    local here, r = self:alongRow(k, i), self.rows.rows[i]
+    if here > r.length and self.rigs then here = Pattern.along(r.pass, self.rigs[k].x, self.rigs[k].z) end
+    return here
+end
+
 --- how far behind the first unloader's place on its way the second one's is, both standing or at speed v
 local function behind(first, second, v)
     local D = RowTeam.DEFAULTS
@@ -357,7 +365,7 @@ function RowTeam:workOut(i, cut, now)
     while true do
         local change
         if now then
-            change = { from = lead, to = second, now = math.max(r.enters[lead], self:alongRow(lead, i)) + 1 }
+            change = { from = lead, to = second, now = math.max(r.enters[lead], self:isAt(lead, i)) + 1 }
         elseif self.field.gate and crew[2] then
             change = nextChange()
 
@@ -442,7 +450,7 @@ function RowTeam:take(d, i, anyway)
     local r, pipe = d.rows.rows[i], self.lead
     local c = r.change
     if self.rigDrivers then
-        local here = self:alongRow(pipe, i)
+        local here = self:isAt(pipe, i)
         if c and (c.now and here > c.now or c.at and here > r.pullsFrom - 1) then return false end
         if not anyway and r.bendFrom and r.after[1] == pipe and here > r.bendFrom - 1 then return false, "bend" end
     end
@@ -1210,7 +1218,8 @@ function RowTeam:isFullNow(i, cut)
     -- (a change is planned: within the row that sees to a full one itself; at its end: unless it is full before that)
     if r.change and r.change.from == lead and (r.change.at or self.fills[lead] < Beside.DEFAULTS.fullFill) then return false end
     local here, throughNext = self:alongRow(lead, i), self.rows.rows[i + 1] and self.rows.rows[i + 1].curve
-    if r.bendFrom and here > r.bendFrom - 3 then return false end
+    -- (falling back into its bend it is not full now, unless it is quite full: then nothing else would see to it)
+    if r.bendFrom and here > r.bendFrom - 3 and self.fills[lead] < Beside.DEFAULTS.fullFill then return false end
     -- (soon it begins to turn, and the wagon will not hold the rest of the row)
     local perMetre = r.pass.width * self.litres / self.rigs[lead].trailerSpec.load.capacity
     return self.fills[lead] >= Beside.DEFAULTS.fullFill
