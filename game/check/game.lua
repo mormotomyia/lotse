@@ -11,6 +11,8 @@ itself and what the zip leaves out is rebuilt here (Game.REBUILT says what, from
   game.loadMod(name, files) -> the globals of a mod, loaded as its modDesc.xml says
   game.knows(name)       does the game's source define or use a global of this name
   game.vehicleHas(name)  do the game's vehicle scripts define such a function or field
+  game.calls(receiver, method)   do they call receiver:method( anywhere ("g_currentMission.aiSystem", "startJob")
+  game.defines(class, fn)        do they have a function class:fn or class.fn
 
 Started from tools/gamecheck of fs25-root-crop-store.
 ]]
@@ -71,7 +73,7 @@ end
 local indexes = {}
 local function indexOf(source)
     if indexes[source] then return indexes[source] end
-    local index = { files = {}, names = {}, vehicle = {}, enums = {} }
+    local index = { files = {}, names = {}, vehicle = {}, enums = {}, calls = {}, defined = {} }
     local pipe = io.popen('dir /s /b "' .. (source .. "/dataS/scripts"):gsub("/", "\\") .. '\\*.lua"')
     for line in pipe:lines() do
         line = line:gsub("%s+$", ""):gsub("\\", "/")
@@ -79,6 +81,8 @@ local function indexOf(source)
         index.files[name] = line
         local text = Game.read(line)
         for word in text:gmatch("[%a_][%w_]*") do index.names[word] = true end
+        for receiver, method in text:gmatch("%f[%w_]([%a_][%w_%.]*):([%a_][%w_]*)%(") do index.calls[receiver .. ":" .. method] = true end
+        for class, fn in text:gmatch("\nfunction ([%a_][%w_]*)[:%.]([%a_][%w_]*)%(") do index.defined[class .. "." .. fn] = true end
         for enum in text:gmatch("%f[%w_]([%u][%w_]*)%.[%u][%u%d_]+%f[^%w_]") do index.enums[enum] = true end
         if line:find("/vehicles/", 1, true) then
             for field in text:gmatch("self%.([%a_][%w_]*)") do index.vehicle[field] = true end
@@ -222,6 +226,8 @@ function Game.new(source)
 
     function game.knows(name) return index.names[name] == true end
     function game.vehicleHas(name) return index.vehicle[name] == true end
+    function game.calls(receiver, method) return index.calls[receiver .. ":" .. method] == true end
+    function game.defines(class, fn) return index.defined[class .. "." .. fn] == true end
 
     Scene.install(G)
 

@@ -195,6 +195,38 @@ function TestGameMod:testItOnlyUsesWhatTheGameHas()
     end
 end
 
+--- the class of the game's managers, where the game's scripts have it
+local MANAGERS = { g_gui = "Gui", g_fieldManager = "FieldManager", g_fillTypeManager = "FillTypeManager",
+                   g_fruitTypeManager = "FruitTypeManager", g_farmlandManager = "FarmlandManager", g_missionManager = "MissionManager",
+                   g_helperManager = "HelperManager", ["g_currentMission.aiSystem"] = "AISystem",
+                   ["g_currentMission.aiJobTypeManager"] = "AIJobTypeManager",
+                   ["g_currentMission.placeableSystem"] = "PlaceableSystem", ["g_currentMission.vehicleSystem"] = "VehicleSystem" }
+
+--- every function the mod calls on one of the game's objects (g_..., also through a local of it) is one the game's
+--- scripts call on it too, or that the class of that manager has (a manager the check rebuilds would hide a typo)
+function TestGameMod:testItOnlyCallsWhatTheGamesManagersHave()
+    needs()
+    local game = Game.new(SOURCE)
+    lu.assertTrue(game.calls("g_currentMission.aiSystem", "startJob"))
+    lu.assertFalse(game.calls("g_fieldManager", "getFieldz"))
+    local checked = 0
+    for _, name in ipairs(Build.list(ROOT .. "/game/FS25_Lotse/scripts")) do
+        local code = Luau.bare(Build.read(ROOT .. "/game/FS25_Lotse/scripts/" .. name .. ".lua"))
+        local aliases = {}
+        for alias, object in code:gmatch("local ([%a_][%w_]*) = (g_[%w_%.]+)[ \t]*[\r\n]") do aliases[alias] = object end
+        for receiver, method in code:gmatch("%f[%w_]([%a_][%w_%.]*):([%a_][%w_]*)%(") do
+            receiver = aliases[receiver] or receiver
+            if receiver:match("^g_") then
+                checked = checked + 1
+                local class = MANAGERS[receiver]
+                lu.assertTrue(game.calls(receiver, method) or class ~= nil and game.defines(class, method),
+                              name .. ": the game's scripts never call " .. receiver .. ":" .. method)
+            end
+        end
+    end
+    lu.assertTrue(checked > 30, checked)
+end
+
 function TestGameMod:testTheGamesMenuDoesNotOfferItWithoutACourse()
     needs("vehicles")
     local game = play()
