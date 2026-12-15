@@ -997,18 +997,31 @@ function Rows:within(i)
 end
 
 --- the same request to team.Round, but outward over the edge of the field and on along the field road on the open ground
---- round it (field.openAround), to the gate's road beyond the gate; nil where there is no open ground (or the gate leads to
---- a road of the network: team.Trips)
-function Rows:outward(q)
+--- round it (field.openAround), to the gate's road beyond the gate; by a road of the network to the straight piece of track
+--- beyond one of the places where a track joins the road (exit: one of field.exits, team.Trips); nil where there is no
+--- open ground (or by a road, no exit given)
+function Rows:outward(q, exit)
     local o, G, E = self.field.openAround, q.gate, q.edge
-    if not o or G.road then return nil end
+    if not o or G.road and not exit then return nil end
     local out = {}
     for key, v in pairs(q) do out[key] = v end
     out.edge = { x0 = E.x0 - o, x1 = E.x1 + o, z0 = E.z0 - o, z1 = E.z1 + o }
     out.gate = self:outwardGate()
+    if exit then
+        -- (that gate moved out onto the open ground, its straight piece the shorter)
+        local X = exit.gate
+        out.gate = { x = X.x + math.sin(X.yaw) * o, z = X.z + math.cos(X.yaw) * o, yaw = X.yaw, width = X.width, road = X.road - o }
+    end
     out.oneWay = { o / 2, o / 2 - self.D.roadAside, o / 2 + self.D.roadAside }
     out.with, out.against, out.within, out.withOnly, out.out = nil, nil, nil, nil, self.D.outwardOn
     return out
+end
+
+--- may a full one leave the field outward over its edge: open ground round it, by a road of the network a place where a
+--- track joins the road too
+function Rows:isOpen()
+    local G = self.field.gate
+    return self.field.openAround ~= nil and G ~= nil and (not G.road or self.field.exits ~= nil and #self.field.exits > 0)
 end
 
 --- where a way outward over the edge of the field joins the gate's road: the gate moved out onto the open ground round
@@ -1067,9 +1080,13 @@ function Rows:leave(k, i, along, aside, standingThen, lane, ahead, withOnly, mos
                 return (a.gate.x - x) ^ 2 + (a.gate.z - z) ^ 2 < (b.gate.x - x) ^ 2 + (b.gate.z - z) ^ 2
             end)
             for n = 1, math.min(D.exitsTried, #exits) do
-                local e = {}
-                for key2, v in pairs(q) do e[key2] = v end
-                e.gate = exits[n].gate
+                local e = self:outward(q, exits[n])
+                if not e then
+                    -- (no open ground round it: straight out over the edge there)
+                    e = {}
+                    for key2, v in pairs(q) do e[key2] = v end
+                    e.gate = exits[n].gate
+                end
                 w = find(e)
                 if w and most and w.length > most then w = false end
                 if w then w.exit, w.outward = exits[n], true; break end
@@ -1393,7 +1410,7 @@ end
 function Rows:followsRound(i, k, now)
     local D, u = self.D, self.units[k]
     local sec, lane = u.list[#u.list], self:laneOf(i, k)
-    if self:outward({ gate = self.field.gate, edge = Rows.edge(self.field) }) then
+    if self:isOpen() then
         -- (alone, close behind the standing chopper: from where it stands)
         local alone = not (self.rows[i].change and self.rows[i].change.to)
         local at = alone and now - 1 or now + 1

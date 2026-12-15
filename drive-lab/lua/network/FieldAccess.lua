@@ -22,7 +22,7 @@ FieldAccess.find(g (in the field's frame), q) -> access, or nil, why
   silo, or from it) } }
 FieldAccess.join(g, access) -> a copy of the network with the track in it; access.out.first, access.back.last: the ids of its
   ends at the straight piece
-FieldAccess.exits(g, q (as for find, without gate)) -> { exit, ... }: the other places along the edge where a full one may leave
+FieldAccess.exits(g, q (as for find, without gate; least = m of straight track beyond the edge at least)) -> { exit, ... }: the other places along the edge where a full one may leave
   the field over it onto the road (features/headland.feature), at both ends of each side: exit = { gate (with road), out = { node,
   points, length, route } }; only out, it comes back by the gate
 FieldAccess.joinExits(g, exits) -> a copy of the network with their tracks in it; exit.out.first: the id of its end at the
@@ -274,6 +274,8 @@ function FieldAccess.exits(g, q)
     local out = {}
     for _, gate in ipairs(gatesOf({ edge = E }, huge, D.exitCorner)) do
         for _, straight in ipairs(D.straight) do
+            -- (q.least: m of straight piece at least; open ground round the field, the way over it comes onto the piece there)
+            if straight < (q.least or 0) then break end
             local G = { x = gate.x, z = gate.z, yaw = gate.yaw, width = gate.width, road = straight }
             local best
             for _, t in ipairs(tracks(lanes, E, G, q, 1)) do

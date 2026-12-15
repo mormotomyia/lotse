@@ -12,7 +12,7 @@ function RT:update(f,dt) TEAM=self; INSPECT(self); local a,b=up(self,f,dt); if m
  return a,b end
 -- as tests/test_silo_by_road.lua
 local place,off=BY,nil
-local field={pattern="spiral",across=a,length=l,width=7.5,strip=4,roundsCut=0,litresPerSquareMetre=10,unload=unload,silo="Silage-1",at={x=1056.25+3.75-3.75, z=-1464.5-22.5+22.5-0, yaw=0}}
+local field={pattern="spiral",across=a,length=l,width=7.5,strip=4,roundsCut=0,litresPerSquareMetre=10,unload=unload,silo="Silage-1",openAround=os.getenv("OPEN")~="0" and tonumber(os.getenv("OPEN") or 20) or nil,at={x=1056.25+3.75-3.75, z=-1464.5-22.5+22.5-0, yaw=0}}
 if arg[5] then field.at={x=tonumber(arg[5]),z=tonumber(arg[6]),yaw=tonumber(arg[7] or 0)} end
 local r=Lab.runMany({network="networks/savegame3-snapshot.xml",field=field,vehicles=vs,maxTime=9000},{stuckTime=240})
 print(string.format("road %dx%d %d: time %.0f finished %s harvested %.4f driven %.1f outside %.2f stood %.0f gate %.0f,%.0f y%.0f road %s",a,l,n,r.time,tostring(r.finished),r.field.harvested,r.field.drivenDown,r.field.outside,stood,r.field.gate.x,r.field.gate.z,math.deg(r.field.gate.yaw),tostring(r.field.gate.road)))

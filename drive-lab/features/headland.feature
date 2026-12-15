@@ -93,6 +93,15 @@ Feature: The chopper cuts the headland itself (lesson 5: driving together)
     And from there it drives by road to the silo, and comes back by the gate
     And the whole field is harvested just so
 
+  # (the user's decision holds by roads too, 2026-12-15)
+  Scenario: Open ground round a field by a road  [TestHeadland.testOpenGroundByARoad]
+    Given a field by the road of the network with open ground round it: one of 120 m by 200 m with one unloader, and one
+      of 230 m by 180 m with two, full at a corner far from the road
+    When a full one has no way off inside
+    Then it leaves the field over its edge onto the open ground, past the standing chopper on the first round too, and
+      along it to the nearest place where a track joins the road; from there by road to the silo, back by the gate
+    And the whole field is harvested just so
+
   # (any number of unloaders per chopper: 2026-12-15)
   Scenario: Three unloaders on bigger fields  [TestHeadland.testThreeUnloadersOnBiggerFields]
     Given fields of 120 m by 200 m and 200 m by 300 m, the gate in a long side, and three unloaders

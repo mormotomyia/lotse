@@ -64,6 +64,7 @@ Trips.DEFAULTS = {
     pastGate = 1,               -- m beyond the gate its way by road is added
     gap = 6,                    -- m between two that rest one behind the other, and to who unloads
     beforeJunction = 25,        -- m one that rests keeps to the next junction
+    onPiece = 4,                -- m of the straight piece beyond a place to leave over the edge, past the open ground round the field
 }
 
 local sin, cos, sqrt, min, max, abs, huge = math.sin, math.cos, math.sqrt, math.min, math.max, math.abs, math.huge
@@ -77,7 +78,9 @@ function Trips.connect(network, field, at, silo, rig)
                                               back = backOf(rig), ahead = field.roundsCut == 0 and Trips.DEFAULTS.aheadOfGate or nil })
     if not access then return nil, why end
     g = FieldAccess.join(g, access)
-    local exits = FieldAccess.exits(g, { edge = Rows.edge(field), silo = silo, radius = RouteCourse.minRadius(rig), back = backOf(rig) })
+    -- (open ground round the field: a way over it comes onto the straight piece beyond it, Rows:outward)
+    local exits = FieldAccess.exits(g, { edge = Rows.edge(field), silo = silo, radius = RouteCourse.minRadius(rig), back = backOf(rig),
+                                         least = field.openAround and field.openAround + Trips.DEFAULTS.onPiece })
     g = FieldAccess.joinExits(g, exits)
     return { g = g, gate = access.gate, out = access.out.first, back = access.back.last, silo = silo, access = access, exits = exits }
 end

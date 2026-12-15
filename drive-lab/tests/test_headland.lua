@@ -318,6 +318,33 @@ function TestHeadland:testByARoad()
     lu.assertTrue(math.sqrt((s.x - G.x) ^ 2 + (s.z - G.z) ^ 2) > 30, "B begins at the gate")
 end
 
+--- a field by the road of the network, with open ground round it (OPEN m), the gate where the mod finds it
+local function byRoad(across, length, unloaders, z, x)
+    local vehicles = { { name = "H", vehicle = "chopper", headerWidth = WIDTH, speed = F.CHOPPER } }
+    for i = 1, unloaders do
+        vehicles[1 + i] = { name = string.char(64 + i), vehicle = "rig", tractor = "fendt1050", trailer = "cargos750", beside = { of = "H" } }
+    end
+    local field = { pattern = "spiral", across = across, length = length, width = WIDTH, strip = STRIP, roundsCut = 0,
+                    litresPerSquareMetre = 10, unload = 60, silo = "Silage-1", at = { x = x or 1056.25, z = z or -1512, yaw = 0 },
+                    openAround = OPEN }
+    return Lab.runMany({ network = "networks/savegame3-snapshot.xml", field = field, vehicles = vehicles, maxTime = 9000 },
+            { stuckTime = 240 })
+end
+
+-- Scenario: Open ground round a field by a road
+function TestHeadland:testOpenGroundByARoad()
+    for _, f in ipairs({ { 120, 200, 1 }, { 230, 180, 2 } }) do
+        local r = byRoad(f[1], f[2], f[3])
+        local name = table.concat(f, " ")
+        lu.assertEquals(name .. ": " .. table.concat(r.failures, "; "), name .. ": ")
+        lu.assertTrue(r.finished, name)
+        lu.assertTrue(r.field.harvested >= 0.995, name .. ": harvested " .. r.field.harvested)
+        local over = false
+        for _, trip in ipairs(r.trips) do if trip.exit then over = true end end
+        lu.assertTrue(over, name .. ": nobody left over the edge")
+    end
+end
+
 -- Scenario: Out over the edge to the road beside the field
 function TestHeadland:testOutOverTheEdgeToTheRoad()
     local vehicles = { { name = "H", vehicle = "chopper", headerWidth = WIDTH, speed = F.CHOPPER } }
