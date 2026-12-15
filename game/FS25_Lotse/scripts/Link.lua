@@ -8,7 +8,7 @@ is used, in drive-lab/lua/order/Desk.lua ("CREWS"). This is only a stand-in: it 
 part puts its own table in its place, from a file that modDesc.xml names after this one:
 
   Lotse.crews = { start = function(order) ... return true end, stop = ..., pause = ..., replace = ..., goOn = ...,
-                  stateOf = ..., reaches = ..., isDone = ... }
+                  add = ..., stateOf = ..., reaches = ..., isDone = ... }
 
 What it needs of the game:
   order.rigs[n].id                 Lotse.Rigs.vehicle(id) gives the vehicle
@@ -25,6 +25,7 @@ Lotse.crews = {
     pause = function() return false, "notLinked" end,
     replace = function() end,
     goOn = function() end,
+    add = function() return false, "notLinked" end,
     stateOf = function() return nil end,
     reaches = function() return nil end,
     isDone = function() return false end,

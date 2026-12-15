@@ -59,7 +59,16 @@ Feature: An order: a field, what is to be done there, and the vehicles for it
     Given the player sits in an unloader of an order at work
     Then he can pause it, and then have it replaced at once or let it go on
 
-  # (proposed: that a running order can be ended; there would be no way out otherwise)
+  # (decided by the user, 2026-12-15: rigs are added to a running order; taken out of it they are not, an unloader is
+  # paused instead. A harvester is not added while it runs: the first version has one harvester)
+  Scenario: Rigs are added to a running order  [TestDesk.testAddedToARunningOrder]
+    Given an order at work
+    When the player sits in a free unloader and puts it in
+    Then it belongs to the order, and whoever drives takes it on at once
+    And if they cannot, the window says why and the rig stays out
+    And a rig of the order is not taken out while it runs
+
+  # (decided by the user, 2026-12-15: a running order can be ended; there would be no way out otherwise)
   Scenario: Started, stopped, done  [TestDesk.testStopAndDone]
     Then a running order can be ended; it is as it was before it started
     And when the field is done the player gets a message, and the rigs are free
@@ -163,4 +172,3 @@ Feature: An order: a field, what is to be done there, and the vehicles for it
   # OPEN (with the user):
   # - the silo, for now: the Lotse enters the nearest one that takes the crop, the player can change it in the order
   # - two auger wagons: which one stands at the edge, the bigger one or the one the player says
-  # - may rigs be added to a running order or taken out of it

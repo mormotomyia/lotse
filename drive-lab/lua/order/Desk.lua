@@ -27,7 +27,8 @@ puts it together, get(key) gives the words in the player's language.
 window() = { rig = { name (nil: he sits in none), machine, doing = text }, order = text, with = the names of those in it,
              silo = { names, chosen, fixed (it cannot be changed now) } or nil, notes = { text ... } (why something is not possible),
              buttons = { [button] = { text, on (can be pressed) } } }        one that is not there has no entry
-   first   what one does with the rig one sits in: make an order with it, put it in, take it out, pause it, let it go on
+   first   what one does with the rig one sits in: make an order with it, put it in (also while it runs, not a
+           harvester), take it out (not while it runs), pause it, let it go on
    start   start, stop          replace   the next one takes the place of this paused one at once
    rename (while the order is at work only in the list: the window would have too many buttons), rigs (the list)
 list() = { rows = { { id, name, machine, order = text, doing = text, here (he sits in it) } ... } }
@@ -40,6 +41,8 @@ order.Order that also knows field (as order.Places has it), crop, fill (what is 
    crews.pause(order, id) -> true, or false, why    it stops and the player can drive it
    crews.replace(order, id)                         the next one takes its place: pressed, or after 30 s; once for each pause
    crews.goOn(order, id, how)                       how: "asBefore" (it has kept its place), "next" (the next one in the queue)
+   crews.add(order, id) -> true, or false, why      a rig put into the order while it runs: it goes to work too.
+                                                    Not a harvester (one harvester in the first version)
    crews.stateOf(order, id) -> what it does now: a key of Desk.STATES, or nil: just what its role says
    crews.reaches(field, silo) -> false: nobody gets from this field to this silo; true, or nil: not known
    crews.isDone(order) -> is the field done
@@ -283,11 +286,28 @@ function Desk:make(rig)
     self:refresh()
 end
 
+--- what the rig would do in the order while it runs: not harvest (one harvester in the first version)
+function Desk:joins(rig)
+    local role = self.order:wouldDo(rig)
+    return role ~= nil and role ~= "harvest" and role or nil
+end
+
 function Desk:putIn(rig)
+    local order = self.order
+    if order.state == "running" then
+        if not self:joins(rig) then return end
+        order:add({ id = rig.id, kind = rig.kind, capacity = rig.capacity })
+        local ok, why = self.crews.add(order, rig.id)
+        if not ok then
+            order:remove(rig.id)
+            self.refused = reason(why)
+        end
+        return
+    end
     local role, work = self:wouldDo(rig)
     if not role then return end
-    self.order:setWork(work)
-    self.order:add({ id = rig.id, kind = rig.kind, capacity = rig.capacity })
+    order:setWork(work)
+    order:add({ id = rig.id, kind = rig.kind, capacity = rig.capacity })
     self:refresh()
 end
 
@@ -347,6 +367,8 @@ function Desk:buttons()
             if not order:isReplaced(rig.id) then out.replace = { { "replaceNow" }, true, self.replaceNow } end
         elseif rig and order:roleOf(rig.id) == "haul" then
             out.first = { { "pause" }, true, self.pause }
+        elseif rig and rig.kind and not byId(order.rigs, rig.id) and order:wouldDo(rig) ~= "harvest" then
+            out.first = { { "putIn" }, rig.trouble == nil and self:joins(rig) ~= nil, function(desk) desk:putIn(rig) end }
         end
         return out
     end
@@ -415,6 +437,10 @@ function Desk:window()
         if rig and rig.kind and not isIn and not rig.trouble and order.state == "ready" then
             local role, work = self:wouldDo(rig)
             if role then out.rig.doing = { "would", { "do" .. word(work, role) } } else note({ "noRoleHere" }) end
+        elseif rig and rig.kind and not isIn and not rig.trouble then
+            local role = self:joins(rig)
+            if role then out.rig.doing = { "would", { "do" .. word(order.work, role) } }
+            elseif not order:wouldDo(rig) then note({ "noRoleHere" }) end
         end
         local silos, chosen = self:silosOf(order)
         if order.state == "running" and order.silo then silos, chosen = { order.silo }, 1 end

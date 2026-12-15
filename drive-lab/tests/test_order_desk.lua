@@ -49,7 +49,7 @@ end
 --- crews that do what they are told and write it down
 local function crews(answers)
     local c = { said = {} }
-    for _, name in ipairs({ "start", "stop", "pause", "replace", "goOn" }) do
+    for _, name in ipairs({ "start", "stop", "pause", "replace", "goOn", "add" }) do
         c[name] = function(_, ...)
             c.said[#c.said + 1] = table.concat({ name, ... }, " ")
             local a = answers and answers[name]
@@ -333,9 +333,50 @@ function TestDesk:testPauseReplaceGoOn()
     lu.assertNil(d:window().buttons.replace)
     d:press("first")
     lu.assertEquals(d.crews.said, { "start", "pause f1", "goOn f1 asBefore", "pause f1", "replace f1", "goOn f1 next" })
-    -- nothing to pause for the chopper so far, and for one that is not in it
+    -- nothing to pause for the chopper so far, and for one that is not in it (it can be put in: below)
     lu.assertNil(sit(d, "j").buttons.first)
-    lu.assertNil(sit(d, "f2").buttons.first)
+    lu.assertEquals(say(sit(d, "f2").buttons.first.text), "In den Auftrag")
+end
+
+-- Scenario: Rigs are added to a running order
+function TestDesk:testAddedToARunningOrder()
+    local d = made()
+    d:press("start")
+    local w = sit(d, "f2")
+    lu.assertEquals(say(w.rig.doing), "Dieses Gespann würde abfahren")
+    lu.assertEquals(pressable(w), { first = "In den Auftrag", start = "Beenden", rigs = "Gespanne" })
+    d:press("first")
+    lu.assertEquals(d.crews.said, { "start", "add f2" })
+    lu.assertEquals(d.order:roleOf("f2"), "haul")
+    lu.assertEquals(d.order.state, "running")
+    w = d:window()
+    lu.assertEquals(w.with, { "Häcksler 1", "Abfahrer 1", "Abfahrer 2" })
+    lu.assertEquals(say(w.rig.doing), "fährt ab")
+    -- in it, it is paused, not taken out
+    lu.assertEquals(pressable(w), { first = "Pause", start = "Beenden", rigs = "Gespanne" })
+    lu.assertEquals(say(d:list().rows[3].order), "Feld 12 · Mais häckseln")
+
+    -- whoever drives cannot take it on: it says why, and the rig stays out
+    d = made({ crews = crews({ add = { false, "Der Weg ist versperrt." } }) })
+    d:press("start")
+    sit(d, "f2")
+    d:press("first")
+    w = d:window()
+    lu.assertNil(d.order:roleOf("f2"))
+    lu.assertEquals(#w.with, 2)
+    lu.assertEquals(notes(w), { "Der Weg ist versperrt." })
+    lu.assertEquals(say(w.rig.doing), "Dieses Gespann würde abfahren")
+
+    -- a harvester is not added while it runs (one harvester in the first version), nor a rig that cannot be driven
+    -- or has nothing to do in it
+    d = made()
+    d:press("start")
+    d.world.rigs[#d.world.rigs + 1] = { id = "j2", machine = "JAGUAR 990", kind = "chopper", capacity = 0, x = 0, z = 0 }
+    lu.assertNil(sit(d, "j2").buttons.first)
+    lu.assertFalse(sit(d, "two").buttons.first.on)
+    w = sit(d, "l")
+    lu.assertFalse(w.buttons.first.on)
+    lu.assertEquals(notes(w), { "Dieses Gespann ist für diese Arbeit nicht zu gebrauchen." })
 end
 
 function TestDesk:testAfterAWhileItIsReplaced()
