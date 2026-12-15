@@ -87,7 +87,7 @@ local function toLanes(lanes, x, z)
         local u = l2 > 1e-9 and max(0, min(1, ((x - l.a.x) * dx + (z - l.a.z) * dz) / l2)) or 0
         best = min(best, (l.a.x + dx * u - x) ^ 2 + (l.a.z + dz * u - z) ^ 2)
     end
-    Thinking.spend(#lanes / 20)
+    Thinking.spend(#lanes / 10)
     return sqrt(best)
 end
 

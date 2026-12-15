@@ -77,7 +77,7 @@ local sin, cos, abs, min, max, huge, sqrt = math.sin, math.cos, math.abs, math.m
 function FieldWork.new(q)
     local self = setmetatable({ D = setmetatable(q.opts or {}, { __index = FieldWork.DEFAULTS }), q = q, chopper = q.chopper,
                                 unloaders = q.unloaders, rigs = { q.chopper }, others = {}, phase = "preparing", time = 0, stood = 0,
-                                thinking = Thinking.new(q.thinking or { perSecond = 24000, most = 600 }) }, FieldWork)
+                                thinking = Thinking.new(q.thinking) }, FieldWork)
     for _, u in ipairs(q.unloaders) do self.rigs[#self.rigs + 1] = u end
     for _, r in ipairs(self.rigs) do r.wants, r.command, r.reads = { header = "up" }, nil, r.reads or {} end
     if #q.unloaders == 0 then self:fail("a chopper needs an unloader")
@@ -240,7 +240,7 @@ function FieldWork:sendTo(rig, pose, thinking)
         local found, why = Approach.find(rig.vehicle, rig.make, pose, obstacles, self.D.gap)
         if not found then return nil, why end
         if #found.sections == 0 then return false end
-        return Course.new(found.sections)
+        return Course.new(found.sections, Thinking.SLICED)
     end, 3) }
 end
 

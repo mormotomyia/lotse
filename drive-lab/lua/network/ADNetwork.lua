@@ -1119,7 +1119,7 @@ local function areaStopLine(g, grid, area, ai, o, oa)
     for _, p in ipairs(area.paths) do
         if p.approach ~= ai and p.turn ~= "straight" then
             traces[#traces + 1] = p.trace
-            costs = costs + #p.trace / 200
+            costs = costs + #p.trace / 80
         end
     end
     local cum = { 0 }

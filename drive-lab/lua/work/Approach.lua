@@ -48,7 +48,7 @@ end
 local function bend(from, to, radius, backwards)
     local a = backwards and pi or 0
     local path = Dubins.solve({ x = from.z, y = from.x, t = from.yaw + a }, { x = to.z, y = to.x, t = to.yaw + a }, radius)
-    Thinking.spend(0.3)
+    Thinking.spend(0.6)
     return path and { path = path, length = Dubins.length(path), reverse = backwards == true }
 end
 local function straight(from, length)
@@ -151,7 +151,7 @@ end
 --- does a rig, driven along it in thought
 local function drives(make, vehicle, way, goal, ground, gap)
     local v = make({ x = vehicle.x, z = vehicle.z, yaw = vehicle.yaw, articulation = vehicle.yaw - vehicle.trailerYaw })
-    local course = Course.new(sectionsOf(way))
+    local course = Course.new(sectionsOf(way), Thinking.SLICED)
     local d = Driver.new(v, course, { reverseSpeed = 1.5 })
     local t, driven = 0, 0
     while not d:isFinished() do

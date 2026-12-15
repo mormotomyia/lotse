@@ -312,7 +312,7 @@ function Rows:chopperWay()
         local x0, z0 = at(-20)
         local x1, z1 = at(L + 20)
         local row = { number = i, pass = pass, side = pass.side, left = pass.side == "left" and 1 or -1, length = L,
-                      course = Course.new({ { points = { { x = x0, z = z0 }, { x = x1, z = z1 } } } }),
+                      course = Course.new({ { points = { { x = x0, z = z0 }, { x = x1, z = z1 } } } }, Thinking.SLICED),
                       workFrom = -self.headerFront, workTo = L - self.headerBack, standAt = self.stand,
                       chopperSection = #self.chopper, crew = {}, rigSections = {}, enters = {}, lanes = {},
                       slots = {}, nextSlot = 1 }

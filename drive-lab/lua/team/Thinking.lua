@@ -17,6 +17,7 @@ thinking:run(dt)                        each frame: works on them for that frame
 Thinking.spend(units)                   inside a job: so much work was done (a unit: about 5 us without a compiler); it may
                                         wait here for the next frame. Outside of any: nothing happens, it all runs in one go
 Thinking.share()                        inside a job: units until it has to wait again; outside: no limit
+Thinking.SLICED                         drive.Course.new's options: a course made inside a job spends as it goes
 ]]
 local Thinking = {}
 Thinking.__index = Thinking
@@ -26,6 +27,9 @@ Thinking.DEFAULTS = {
 }
 
 local current                   -- the job that is being worked on
+
+-- (3 steps of drive.Course a point, 8 steps a unit: as team.RowTeam reckons)
+Thinking.SLICED = { yield = function(steps) Thinking.spend(steps / 8) end, yieldEvery = 400 }
 
 function Thinking.new(opts)
     return setmetatable({ D = setmetatable(opts or {}, { __index = Thinking.DEFAULTS }), jobs = {}, spent = 0 }, Thinking)
