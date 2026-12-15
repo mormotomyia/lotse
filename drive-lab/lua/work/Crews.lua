@@ -1,0 +1,178 @@
+--[[
+drive-lab - work.Crews (the mod side: the decisions)
+Copyright (C) 2026 fs25-ai-perf contributors
+License: GNU General Public License v3.0 or later, see LICENSE.
+
+The table of calls the order window has for whoever drives (order.Desk, CREWS; features/crew_in_game.feature): Lotse.crews in
+the mod. An order of order.Order (with field, crop, fill, silo as order.Places has them) becomes a work.FieldWork: one chopper,
+one or two unloaders. Not team.Crews, which is several crews on one field.
+
+Crews.new(game) -> crews        game: what only the game part can do (game/FS25_Lotse/scripts; a test's simulated world)
+   game.rig(id) -> rig as work.FieldWork takes it ({ id, name, vehicle, make, state, reads, speed }), or nil, why
+   game.field(order, chopper rig) -> map (what work.FieldShape.of takes), or nil, why
+   game.network() -> AutoDrive's graph (network.ADNetwork), or nil, why
+   game.seenFrom(order, at)        from now on the order's rigs are read in the field's frame
+   game.letGo(id)                  optional: the rig is free again (its helper goes)
+   game.read(rig), game.apply(rig) optional: each frame before and after the crews decide (else whoever runs them does it)
+crews.update(dt)                 each frame, all orders at work
+The calls of order.Desk, each a function of its own (crews.start(order) ...):
+   start(order) -> true, or false, why (a key of order.Desk.TEXTS, or words)     also after a savegame is loaded: from where
+                                    the rigs stand and what stands on the field then
+   stop(order)                      nobody is driven any more, the rigs are let go
+   pause(order, id) -> true, or false, why            replace(order, id)            goOn(order, id, how) -> true, or false, why
+   add(order, id) -> true, or false, why              a rig put into a running order (the user, 2026-12-15)
+   stateOf(order, id) -> "toField", "waits", "works", "toSilo", "unloads", "comesBack", or nil (paused, done, not at work)
+   reaches(field, silo) -> false: no way known there; nil: not known yet; true: a crew has found its way there
+   isDone(order) -> is the field done
+   workOf(order) -> its work.FieldWork (for the tests and the developer's console)
+]]
+local FieldWork = require("work.FieldWork")
+local Silos = require("work.Silos")
+
+local Crews = {}
+
+--- what work.FieldWork:does says, as order.Desk.STATES has it
+local STATE = {
+    prepares = "waits", waits = "waits", waiting = "waits", yard = "waits", rejoins = "waits",
+    toItsPlace = "toField",
+    harvests = "works", turns = "works", pipe = "works", behind = "works",
+    leaving = "toSilo", toSilo = "toSilo", unloads = "unloads",
+    road = "comesBack", coming = "comesBack", back = "comesBack",
+}
+
+local MOST = 2          -- unloaders one chopper works with so far
+
+function Crews.new(game)
+    local crews, running, found = {}, {}, {}
+
+    local function letGo(entry)
+        if entry.free then return end
+        entry.free = true
+        if game.letGo then for _, r in ipairs(entry.work.rigs) do game.letGo(r.id) end end
+    end
+
+    function crews.start(order)
+        if running[order] and not running[order].free then return true end
+        local chopperId, unloaderIds = nil, {}
+        for _, rig in ipairs(order.rigs) do
+            local role = order:roleOf(rig.id)
+            if role == "harvest" then
+                if rig.kind ~= "chopper" then return false, "only forage harvesters are driven so far" end
+                chopperId = chopperId or rig.id
+            elseif role == "haul" then
+                unloaderIds[#unloaderIds + 1] = rig.id
+            end
+        end
+        if not chopperId then return false, "noHarvesterChop" end
+        if #unloaderIds == 0 then return false, "noUnloader" end
+        if #unloaderIds > MOST then return false, "one chopper works with two unloaders at most so far" end
+        local network, silo, why
+        if order.silo then
+            silo, why = Silos.place(nil, order.silo)
+            if not silo and why ~= "no AutoDrive network" then return false, why end
+            network, why = game.network()
+            if not network then return false, why or "no AutoDrive network" end
+            silo, why = Silos.place(network, order.silo)
+            if not silo then return false, why end
+        end
+        local function rigOf(id)
+            local r, because = game.rig(id)
+            if not r then return nil, string.format("%s: %s", tostring(id), tostring(because)) end
+            return r
+        end
+        local chopper, unloaders = nil, {}
+        chopper, why = rigOf(chopperId)
+        if not chopper then return false, why end
+        for k, id in ipairs(unloaderIds) do
+            unloaders[k], why = rigOf(id)
+            if not unloaders[k] then return false, why end
+        end
+        local map
+        map, why = game.field(order, chopper)
+        if not map then return false, why end
+        local work = FieldWork.new({ map = map, chopper = chopper, unloaders = unloaders, network = network, silo = silo and silo.node,
+                                     seenFrom = function(at) game.seenFrom(order, at) end })
+        running[order] = { work = work, order = order, silo = order.silo }
+        return true
+    end
+
+    function crews.update(dt)
+        for _, entry in pairs(running) do
+            if not entry.free then
+                local work = entry.work
+                if game.read then for _, r in ipairs(work.rigs) do game.read(r) end end
+                work:update(dt)
+                if game.apply then for _, r in ipairs(work.rigs) do game.apply(r) end end
+                if work.trips and not work.trips.why and entry.silo then found[entry.silo.id] = true end
+                if work.phase == "done" then letGo(entry) end
+            end
+        end
+    end
+
+    function crews.stop(order)
+        local entry = running[order]
+        if not entry then return end
+        entry.work:stop()
+        letGo(entry)
+        running[order] = nil
+    end
+
+    local function workOf(order)
+        local entry = running[order]
+        return entry and not entry.free and entry.work or nil
+    end
+    crews.workOf = function(order) return running[order] and running[order].work end
+
+    function crews.pause(order, id)
+        local work = workOf(order)
+        if not work then return false, "notRunning" end
+        return work:pause(id)
+    end
+
+    function crews.replace(order, id)
+        local work = workOf(order)
+        if not work then return false, "notRunning" end
+        return work:replace(id)
+    end
+
+    function crews.goOn(order, id, how)
+        local work = workOf(order)
+        if not work then return false, "notRunning" end
+        return work:goOn(id, how)
+    end
+
+    function crews.add(order, id)
+        local work = workOf(order)
+        if not work then return false, "notRunning" end
+        if order:roleOf(id) ~= "haul" then return false, "only unloaders can join a crew at work so far" end
+        if work:rig(id) then return true end
+        local rig, why = game.rig(id)
+        if not rig then return false, string.format("%s: %s", tostring(id), tostring(why)) end
+        return work:add(rig)
+    end
+
+    function crews.stateOf(order, id)
+        local work = workOf(order)
+        if not work then return nil end
+        local does = work:does(id)
+        return does and STATE[does] or nil
+    end
+
+    function crews.reaches(_, silo)
+        local _, why = Silos.place(nil, silo)
+        if why ~= "no AutoDrive network" then return false end
+        local network = game.network()
+        if not network or not Silos.place(network, silo) then return false end
+        if found[silo.id] then return true end
+        return nil
+    end
+
+    function crews.isDone(order)
+        local entry = running[order]
+        return entry ~= nil and entry.work.phase == "done"
+    end
+
+    return crews
+end
+
+return Crews

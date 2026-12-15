@@ -1,0 +1,154 @@
+--[[
+The table of calls the order window has for whoever drives (order.Desk's CREWS; features/crew_in_game.feature): work.Crews,
+with simulated vehicles (fixture_work.lua) as the game part would hand them over.
+]]
+local lu = require("luaunit")
+local Work = dofile(LAB .. "/tests/fixture_work.lua")
+local Crews = require("work.Crews")
+local Order = require("order.Order")
+local FieldShape = require("work.FieldShape")
+
+TestCrewsCalls = {}
+
+--- the field of the fixture as the map has it (TestFieldWork.testAFieldOfTheMap)
+local function mapOf(at)
+    local points = {}
+    for i, p in ipairs({ { 26.25, -22.5 }, { 26.25, 82.5 }, { -63.75, 82.5 }, { -63.75, -22.5 } }) do
+        points[i] = {}
+        points[i].x, points[i].z = FieldShape.onMap(at, p[1], p[2])
+    end
+    return { points = points, width = 7.5, litres = 10, from = at, isFree = function() return true end,
+             stands = function(x, z) x, z = FieldShape.seenFrom(at, x, z); return x < 3.75 and x > -41.25 and z > 0 and z < 60 end }
+end
+
+--- a world of the fixture, an order for its field with its rigs, and the crews: -> w, order, crews, game
+local function world(q)
+    q = q or {}
+    local at = { x = -700, z = 400, yaw = 2 }
+    local w = Work.new({ across = 45, length = 60, unloaders = q.unloaders or 2, later = true, place = at })
+    local game = { let = {} }
+    function game.rig(id)
+        if id == "X" then return nil, "it is not a vehicle that drives itself" end
+        return w.byId[id]
+    end
+    function game.field(order) return order.field.map end
+    function game.network() return q.network end
+    function game.seenFrom(_, from) w.seenAt = from end
+    function game.letGo(id) game.let[#game.let + 1] = id end
+    local crews = Crews.new(game)
+    local order = Order.new({ field = { id = 7, name = "7", map = q.map or mapOf(at) }, work = q.work or "chop" })
+    order:add({ id = "H", kind = q.harvester or "chopper", capacity = 0 })
+    for k = 1, q.unloaders or 2 do order:add({ id = string.char(64 + k), kind = "loaderWagon", capacity = 32000 }) end
+    order.silo = q.silo
+    return w, order, crews, game
+end
+
+--- started through the table: the fixture runs what crews.start made
+local function started(w, order, crews)
+    lu.assertTrue(order:start())
+    local ok, why = crews.start(order)
+    lu.assertTrue(ok, why)
+    w.work, w.tick = crews.workOf(order), crews.update
+end
+
+function TestCrewsCalls:testStartedItWorksTheField()
+    local w, order, crews, game = world()
+    started(w, order, crews)
+    local said = {}
+    w:run(1200, function()
+        for _, id in ipairs({ "H", "A", "B" }) do said[tostring(crews.stateOf(order, id))] = true end
+        return crews.isDone(order)
+    end)
+    lu.assertTrue(crews.isDone(order), w:explain() .. " seen from " .. tostring(w.seenAt))
+    lu.assertNil(w.touched)
+    lu.assertEquals(w.lost, 0)
+    lu.assertTrue(w.crop:share() > 0.99, w.crop:share() .. " " .. w.work.field.at.x .. " " .. w.work.field.at.z .. " " .. w.work.field.at.yaw)
+    lu.assertEquals(said, { waits = true, toField = true, works = true, ["nil"] = true })
+    w:run(1)
+    lu.assertEquals(game.let, { "H", "A", "B" })
+    lu.assertNil(crews.stateOf(order, "A"))
+end
+
+function TestCrewsCalls:testWhatItDoesNotStart()
+    local function why(q, more)
+        local _, order, crews = world(q)
+        if more then more(order) end
+        local ok, because = crews.start(order)
+        lu.assertFalse(ok)
+        return because
+    end
+    lu.assertEquals(why({ harvester = "combine", work = "thresh" }), "only forage harvesters are driven so far")
+    lu.assertEquals(why({}, function(order) order:remove("H") end), "noHarvesterChop")
+    lu.assertEquals(why({}, function(order) order:remove("A"); order:remove("B") end), "noUnloader")
+    lu.assertEquals(why({}, function(order) order:add({ id = "C", kind = "tipper", capacity = 20000 }) end),
+            "one chopper works with two unloaders at most so far")
+    lu.assertEquals(why({}, function(order) order:remove("B"); order:add({ id = "X", kind = "tipper", capacity = 20000 }) end),
+            "X: it is not a vehicle that drives itself")
+    lu.assertEquals(why({ silo = { id = "b", name = "Fahrsilo", x = 0, z = 0, kind = "bunker" } }), "bunker silos are not driven yet")
+end
+
+function TestCrewsCalls:testPauseGoOnReplaceStop()
+    local w, order, crews, game = world()
+    started(w, order, crews)
+    w:run(600, function() return w.crop:share() > 0.15 end)
+    local ok, why = crews.pause(order, "H")
+    lu.assertFalse(ok)
+    lu.assertEquals(why, "the chopper cannot be paused yet")
+    lu.assertTrue(crews.pause(order, "B"))
+    lu.assertNil(crews.stateOf(order, "B"))
+    lu.assertEquals(crews.stateOf(order, "A"), "works")
+    -- (no silo: nobody can take over; it keeps its place)
+    crews.replace(order, "B")
+    w:run(20)
+    lu.assertTrue(crews.goOn(order, "B", "asBefore"))
+    w:run(20)
+    lu.assertNotNil(crews.stateOf(order, "B"))
+    crews.stop(order)
+    lu.assertEquals(game.let, { "H", "A", "B" })
+    lu.assertNil(crews.stateOf(order, "A"))
+    lu.assertFalse(crews.isDone(order))
+    w:run(10)
+    for _, r in ipairs(w.vehicles) do lu.assertNil(r.command) end
+end
+
+function TestCrewsCalls:testWhichSilosItReaches()
+    local AD = require("network.ADNetwork")
+    local f = assert(io.open(LAB .. "/networks/savegame3-snapshot.xml", "rb"))
+    local network = AD.parse(f:read("*a"))
+    f:close()
+    local _, _, crews = world({ network = network })
+    local silage = network.byId[AD.markerByName(network, "Silage-1").id]
+    lu.assertNil(crews.reaches({ id = 7 }, { id = "s", name = "Silage", x = silage.x + 10, z = silage.z }))
+    lu.assertFalse(crews.reaches({ id = 7 }, { id = "f", name = "Far off", x = 1e5, z = 1e5 }))
+    lu.assertFalse(crews.reaches({ id = 7 }, { id = "b", name = "Fahrsilo", x = silage.x, z = silage.z, kind = "bunker" }))
+    local _, _, without = world()
+    lu.assertFalse(without.reaches({ id = 7 }, { id = "s", name = "Silage", x = silage.x, z = silage.z }))
+end
+
+--- a rig put into a running order (the user, 2026-12-15); joining at work by road: TestFieldWork.testOneMoreJoinsTheCrewAtWork
+function TestCrewsCalls:testARigPutIntoARunningOrder()
+    local w, order, crews = world()
+    order:remove("B")
+    started(w, order, crews)
+    w:step()
+    order:add({ id = "B", kind = "loaderWagon", capacity = 32000 })
+    lu.assertTrue(crews.add(order, "B"))
+    lu.assertTrue(crews.add(order, "B"))
+    order:add({ id = "C", kind = "chopper", capacity = 0 })
+    local ok, why = crews.add(order, "C")
+    lu.assertFalse(ok)
+    lu.assertEquals(why, "only unloaders can join a crew at work so far")
+    w:run(1200, function() return crews.isDone(order) end)
+    lu.assertTrue(crews.isDone(order), w:explain())
+    lu.assertNil(w.touched)
+    lu.assertEquals(w.lost, 0)
+    -- (at work, without a silo, there is no way it could come to the crew)
+    local w2, order2, crews2 = world()
+    order2:remove("B")
+    started(w2, order2, crews2)
+    w2:run(600, function() return w2.crop:share() > 0.05 end)
+    order2:add({ id = "B", kind = "loaderWagon", capacity = 32000 })
+    ok, why = crews2.add(order2, "B")
+    lu.assertFalse(ok)
+    lu.assertEquals(why, "a crew at work takes one more only if there is a silo")
+end
