@@ -458,3 +458,29 @@ function TestFieldWork:testOneMoreTooFarOff()
     w:run(30)
     lu.assertEquals(u.trouble, "it stands too far from the roads between the field and the silo: drive it nearer")
 end
+
+--- the end of an order (the user, 2026-12-14): the chopper folds and stands at the edge of the field, in nobody's way; every unloader
+--- unloads at the silo and stays there, empty, where it is in nobody's way (team.Trips: the places to rest nearest the silo)
+function TestFieldWork:testTheEndOfAnOrder()
+    local w = byTheRoad({ fills = { 0.3, 0.1 } })
+    w:run(3000)
+    assertDone(w)
+    local c, E = w.chopper, require("team.Rows").edge(w.work.field)
+    lu.assertTrue(c.wants.fold, w:explain())
+    local v = c.vehicle
+    local toEdge = math.min(v.x - E.x0, E.x1 - v.x, v.z - E.z0, E.z1 - v.z)
+    lu.assertTrue(toEdge > 0 and toEdge < 8, toEdge .. "\n" .. w:explain())
+    for _, u in ipairs(w.unloaders) do
+        lu.assertEquals(u.reads.fill, 0, w:explain())
+        lu.assertEquals(w.work.team.state[u.number], "parked", w:explain())
+        lu.assertFalse(require("team.Rows").isInside(E, u.vehicle), w:explain())
+    end
+end
+
+--- without a silo the unloaders stay where their ways end
+function TestFieldWork:testTheEndWithoutASilo()
+    local w = Work.new({ across = 45, length = 60 })
+    w:run(1200)
+    assertDone(w)
+    lu.assertTrue(w.chopper.wants.fold)
+end

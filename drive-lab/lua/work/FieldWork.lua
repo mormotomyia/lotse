@@ -26,7 +26,7 @@ work:update(dt)         each frame, after each rig was read. What is read beside
     chopper:  headerDown, loads (its pipe is over a wagon that takes it)
   work.others = boxes { x, z, yaw, front, rear, width } of all other vehicles near, in the field's frame (work.Ahead)
   and then for each rig: rig.command = { curvature, speed } (what drive.Driver gives; nil: it is not driven), rig.wants =
-    unloader: unload    chopper: work (unfolded, turned on, the pipe out), header ("down", "up")
+    unloader: unload    chopper: work (unfolded, turned on, the pipe out), header ("down", "up"), fold (at the end: folded)
 work:pause(id)          -> true, or false, why. An unloader stands and may be driven by the player; its place is kept. Not the chopper
 work:goOn(id, how)      -> true, or false, why. It drives back to where it was on its way; replaced: off the field from where it
                         stands, to the silo, and back as the next one in the queue (how is what order.Order says; what was done counts)
@@ -34,7 +34,7 @@ work:replace(id)        a paused one: the next one takes its place, the crew goe
                         once the next one has taken over there. Only with a silo. -> true, or false, why
 work:stop()             nobody drives any more
 work:rig(id) -> the rig; work:does(id) -> what it is about: "prepares", "waits", "toItsPlace", "harvests", "turns", "pipe", "behind",
-    "leaving", "toSilo", "unloads", "road", "coming", "waiting", "paused", "back" (to its way), "rejoins" (looks for its way off the
+    "leaving", "toSilo", "unloads", "road", "coming", "waiting", "paused", "back" (to its way), "parked" (at the end), "toEdge" (the chopper, at the end), "rejoins" (looks for its way off the
     field: let go on after it was replaced, or added), "away" (put in off the field: its way by road is worked out), "spare" (waits
     where it stands until it is needed: more than two without a road), "done"
 work:add(rig)           -> true, or false, why. One more unloader (FieldWork:add)
@@ -72,6 +72,10 @@ FieldWork.DEFAULTS = {
     beside = 150,               -- m beside the ways by road: so much of the network it knows
     nobody = 90,                -- s without anybody getting on: something is wrong
     reachesRoad = 150,          -- m: one put in from off the field drives onto a road it knows no further off than that
+    edgeGap = 2,                -- m between the chopper's side and the edge where it stands at the end
+    fromCorner = 20,            -- m from a corner of the field at least
+    fromGate = 35,              -- m from the gate at least
+    queues = 10,                -- s one that is to park stands behind another one: it stays there
 }
 
 local sin, cos, abs, min, max, huge, sqrt = math.sin, math.cos, math.abs, math.min, math.max, math.huge, math.sqrt
@@ -466,21 +470,63 @@ function FieldWork:work(dt)
         self.why = "the wagon is full, and there is no silo it could drive to"
     elseif self.stood > D.nobody then self.why = "nobody gets on"
     else self.why = nil end
-    self:isOver()
+    self:isOver(dt)
 end
 
 --- has everybody come to the end
-function FieldWork:isOver()
-    local team = self.team
-    if not team.over or not self.chopper.driver:isFinished() then return end
+--- the end (the user, 2026-12-14): by road every unloader off the field, to the silo, unloads and parks there (team.Trips:parks);
+--- one that is empty on its way back already stays where it rests (not at the silo); then the chopper folds and drives to the
+--- edge of the field, in nobody's way
+function FieldWork:isOver(dt)
+    local team, c = self.team, self.chopper
+    if not team.over or not c.driver:isFinished() then return end
+    local all = true
     for k, u in ipairs(self.unloaders) do
-        if not u.driver:isFinished() and not u.paused or u.wants.unload then return end
-        -- (on its way off the field: the road comes yet; at the silo: until it is empty)
-        if self.trips and team.state[k] == "leaving" and self.trips:isOff(k) then return end
-        if self.trips and team.state[k] == "yard" and (self.fills[k] or 0) > 0 and not u.trouble then return end
+        local s = team.state[k]
+        if self.trips and not u.paused then
+            -- (still on the field, where its way ends: off it from there)
+            if (s == "crew" or s == "coming") and u.driver:isFinished() and abs(u.vehicle.speed) < 0.05 then team:comesAgain(k) end
+            -- (an empty one on its way back stays where it rests, or waits at the gate, off the road: in nobody's way)
+            local stands = abs(u.vehicle.speed) < 0.05
+            u.stood = stands and (u.stood or 0) + dt or 0
+            -- (more of them than places to rest: the last ones stand behind the others, on the way out of the silo)
+            local parked = s == "parked" and (u.driver:isFinished() or u.stood > self.D.queues)
+            if not (parked or s == "road" and stands and u.driver:isFinished()) then all = false end
+        elseif not u.driver:isFinished() and not u.paused or u.wants.unload then
+            all = false
+        end
     end
+    if not all then return end
+    if not self.parks then
+        self.parks = true
+        c.wants.fold, c.wants.work = true, nil
+        local pose = self:edgePlace()
+        if pose and not self:isAt(c, pose) then self:sendTo(c, pose, self.team.pool.thinking) end
+        return
+    end
+    -- (it finds no way to the edge: it stays where it is, and says why)
+    if c.way and not c.paused then return end
     self.phase = "done"
-    for _, r in ipairs(self.rigs) do r.command, r.wants = nil, { header = "up" } end
+    for _, r in ipairs(self.rigs) do r.command, r.wants = nil, { header = "up", fold = r == c or nil } end
+end
+
+--- where the chopper stands at the end: by the edge of the field, along the side nearest to it, not before the gate
+function FieldWork:edgePlace()
+    local v, E, G, D = self.chopper.vehicle, Rows.edge(self.field), self.field.gate, self.D
+    local inset = max(v.headerWidth or 0, v.bodyWidth or 0) / 2 + D.edgeGap
+    local function clamp(a, lo, hi) return min(max(a, lo), hi) end
+    local best, near = nil, huge
+    for _, side in ipairs({
+        { x = E.x0 + inset, z = clamp(v.z, E.z0 + D.fromCorner, E.z1 - D.fromCorner), along = "z" },
+        { x = E.x1 - inset, z = clamp(v.z, E.z0 + D.fromCorner, E.z1 - D.fromCorner), along = "z" },
+        { x = clamp(v.x, E.x0 + D.fromCorner, E.x1 - D.fromCorner), z = E.z0 + inset, along = "x" },
+        { x = clamp(v.x, E.x0 + D.fromCorner, E.x1 - D.fromCorner), z = E.z1 - inset, along = "x" } }) do
+        local yaw = side.along == "z" and (cos(v.yaw) >= 0 and 0 or math.pi) or (sin(v.yaw) >= 0 and math.pi / 2 or -math.pi / 2)
+        local d = (side.x - v.x) ^ 2 + (side.z - v.z) ^ 2
+        local byGate = G and (side.x - G.x) ^ 2 + (side.z - G.z) ^ 2 < D.fromGate ^ 2
+        if not byGate and d < near then best, near = { x = side.x, z = side.z, yaw = yaw }, d end
+    end
+    return best
 end
 
 function FieldWork:update(dt)
@@ -661,7 +707,7 @@ function FieldWork:does(id)
     if self.phase == "failed" or self.phase == "stopped" then return "waits" end
     if self.phase == "done" then return "done" end
     if self.phase == "preparing" then return "prepares" end
-    if r.way then return self.phase == "work" and "back" or "toItsPlace" end
+    if r.way then return self.parks and "toEdge" or self.phase == "work" and "back" or "toItsPlace" end
     if self.phase == "approach" then return "waits" end
     if r.wants.unload then return "unloads" end
     local team = self.team

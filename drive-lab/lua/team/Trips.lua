@@ -29,6 +29,7 @@ Trips.connect(network, field, at, silo, rig (a model)) -> { g (the network in th
 Trips.new(pool (RowTeam.newPool's), q (what connect gave), { areas, maxCut, prepare })      prepare(k, course section, route,
                                  tick) -> { routeS, wide }: what the traffic needs of a way for rigs like k (Traffic:prepareRoad)
 trips:update(dt, fills)          each frame, before the crews decide
+trips:parks(k, t)                the work is done: on from the silo to a place to rest, nearest the silo ("parked")
 trips:isOff(k)                   it is on its way off the field: its way by road comes yet
 trips:isBack(k)                  it is on its way back by road (or waits), the one nearest the field: it may be called
 trips:isNext(k)                  no other one without a crew is nearer to the field
@@ -347,9 +348,11 @@ function Trips:update(dt, fills)
                     t.sets, t.reckoned = self.time, ways.back.times[#ways.back.times]
                     self:goesOn(k, ways.back, t)
                     pool.state[k] = "road"
+                elseif owner and owner.over and not t.parks then
+                    self:parks(k, t)
                 end
             end
-        elseif t and t.sets then
+        elseif t and t.sets and not t.parks then
             if self:secondsToField(k) < 0.5 then
                 t.there = self.time
                 pool.drivers[k].strictJoint = false
@@ -360,6 +363,20 @@ function Trips:update(dt, fills)
         end
         if not owner then pool.speeds[k] = self:speedOf(k) or self.D.follow end
     end
+end
+
+--- the work is done: empty, it drives on from the silo to a place to rest on the way back, the first one that comes furthest, so
+--- that nobody has to get past anybody; none: it stays where it unloaded ("parked")
+function Trips:parks(k, t)
+    local back, pool = self.ways[k].back, self.pool
+    self.parked = (self.parked or 0) + 1
+    t.parks, pool.state[k] = true, "parked"
+    if #back.parts < 2 then return end
+    -- (those on their way back already rest at the places nearest the field)
+    local onWay = 0
+    for o, state in pairs(pool.state) do if o ~= k and state == "road" then onWay = onWay + 1 end end
+    t.sets, t.reckoned = self.time, 0
+    self:add(k, back, 1, max(1, min(#back.parts - 1 - onWay, #pool.models - self.parked + 1)))
 end
 
 function Trips:isOff(k) return self.trip[k] == nil end

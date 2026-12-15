@@ -556,6 +556,10 @@ function RowTeam:comesAgain(k)
     local was = self.away and self.away[k]
     if self.away then self.away[k] = nil end
     if was == "road" or was == "yard" then self.state[k] = was return end
+    -- (at the end of the work it may still be one of the crew)
+    if self.lead == k then self.lead, self.second = self.second, nil end
+    if self.second == k then self.second = nil end
+    if self.called and self.called.k == k then self.called = nil end
     local v, d, course = self.rigs[k], self.rigDrivers[k], self.ways[k].course
     local last = #course.sections
     self.rows.units[k].stands = { pose = { x = v.x, z = v.z, yaw = v.yaw }, road = false, section = math.min(d:sectionIndex(), last),

@@ -118,3 +118,12 @@ Feature: A chopper and its unloaders on a real field, from where they stand to t
     Given the player's AutoDrive network
     Then a silo with a marker near it may be reached, one without is not
     And a bunker silo is known as one, and not driven yet
+
+  # (decided by the user, 2026-12-14)
+  Scenario: The end of an order  [TestFieldWork.testTheEndOfAnOrder, TestFieldWork.testTheEndWithoutASilo, TestCrewsCalls.testStartedItWorksTheField]
+    When the last of the crop is cut
+    Then every unloader leaves the field, unloads at the silo, and drives on to a place to rest nearest the silo, where it is in
+      nobody's way; one that is empty on its way back already stays where it rests
+    And then the chopper folds and drives to the edge of the field, along the side nearest to it, not before the gate
+    And the work is done, and the rigs are let go
+    But without a silo the unloaders stay where their ways end
