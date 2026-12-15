@@ -11,6 +11,7 @@ the engine to draw is kept, for the tests and for a picture (picture.lua).
       game.gui:top()                the window on top, as the mod made it, or nil
       game.gui.saved                what was written to XML files: { [path] = text }
       game.gui.asked                what the game's TextInputDialog was asked for: { { text, prompt, ok(text), no() } }
+      game.gui.questions            what the game's YesNoDialog asked: { { text, title, yes(), no() } }
 
 The zip leaves out constants and the functions that have no description. They are rebuilt here, from what the remaining
 code expects and from the game's documentation of its GUI: Gui.REBUILT says which. The check relies on them being right;
@@ -26,6 +27,8 @@ local Gui = {}
 Gui.NOT_IN_THE_ZIP = {
     TextInputDialog = "show(callback, target, text, prompt, title, most, confirm, args): callback(target, text, ok, args), "
                       .. "as Courseplay calls it (CustomFieldManager:renameField, CpCourseManagerFrame)",
+    YesNoDialog = "show(callback, target, text, title, yesText, noText, type, yesSound, noSound, args): callback(target, yes, args); "
+                  .. "its script in the zip has only inputEvent. As Courseplay (CourseEditor:onClickExit) and fs25-root-crop-store call it",
 }
 
 Gui.REBUILT = [[
@@ -583,7 +586,7 @@ function Gui.install(game, q)
     local G = game.G
     local width, height = q.width or 1920, q.height or 1080
     local font = assert(Font.load(q.folder), "no font in " .. tostring(q.folder))
-    local gui = setmetatable({ game = game, G = G, width = width, height = height, saved = q.saved or {}, asked = {}, font = font, drawn = {},
+    local gui = setmetatable({ game = game, G = G, width = width, height = height, saved = q.saved or {}, asked = {}, questions = {}, font = font, drawn = {},
                                KEYS = { MENU_ACCEPT = "Eingabe", MENU_BACK = "Esc", MENU_CANCEL = "Rücktaste", MENU_ACTIVATE = "Leertaste",
                                         MENU_EXTRA_1 = "X", MENU_EXTRA_2 = "C" } }, Screen)     -- (the names are guessed: long ones)
     game.gui = gui
@@ -636,6 +639,11 @@ function Gui.install(game, q)
         assert(type(callback) == "function" and type(most) == "number" and type(confirm) == "string")
         table.insert(gui.asked, { text = default, prompt = prompt, most = most, ok = function(text) callback(target, text, true, args) end,
                                   no = function() callback(target, "", false, args) end })
+    end }
+    G.YesNoDialog = { show = function(callback, target, text, title, _, _, _, _, _, args)
+        assert(type(callback) == "function" and type(text) == "string")
+        table.insert(gui.questions, { text = text, title = title, yes = function() callback(target, true, args) end,
+                                      no = function() callback(target, false, args) end })
     end }
     G.g_gui = G.Gui.new()
     assert(G.g_gui:loadProfiles("guiProfiles"))

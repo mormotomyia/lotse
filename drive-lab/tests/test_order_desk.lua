@@ -400,9 +400,16 @@ function TestDesk:testStopAndDone()
     local d = made()
     d:press("start")
     lu.assertEquals(d.order.state, "running")
-    d:press("start")
+    -- asked once before (the game part asks): nothing has ended yet
+    lu.assertEquals({ d:press("start") }, { "askStop", "f1" })
+    lu.assertEquals(d.order.state, "running")
+    lu.assertEquals(say({ "askStop" }), "Auftrag wirklich beenden?")
+    lu.assertEquals(say({ "askStop" }, "en"), "Really end the order?")
+    d:stop()
     lu.assertEquals(d.order.state, "ready")
     lu.assertEquals(d.crews.said, { "start", "stop" })
+    d:stop()
+    lu.assertEquals(d.crews.said, { "start", "stop" }, "not ended twice")
     lu.assertEquals(#d:window().with, 2, "the order is still there")
     d:press("start")
     function d.crews.isDone() return true end
@@ -421,7 +428,7 @@ function TestDesk:testAHarvesterAtWorkSaysWhy()
     lu.assertEquals(notes(w), { "Eine Erntemaschine kann noch nicht angehalten werden." })
     lu.assertEquals(say(w.notes[1], "en"), "A harvester cannot be paused yet.")
     -- not before it runs
-    d:press("start")
+    d:stop()
     lu.assertEquals(notes(sit(d, "j")), {})
 end
 

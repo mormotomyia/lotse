@@ -15,7 +15,8 @@ desk:look(world)           what there is now; before anything else, and again wh
              sitsIn = id or nil
              fields = { ... }, silos = { ... }          as order.Places takes them; fields: where the player may work }
 desk:window() -> the window, desk:list() -> the list (both below)
-desk:press(button) -> "enter", id / "rename", id / "rigs" for what only the game part can do, or nil
+desk:press(button) -> "enter", id / "rename", id / "rigs" / "askStop" for what only the game part can do, or nil
+desk:stop()                ends the running order: after "askStop", once the player has said yes
 desk:rename(id, name) -> true, or false: that is no name
 desk:chooseSilo(n)         the n-th of window().silo.names
 desk:update(dt) -> messages for the player: { text ... }
@@ -71,8 +72,8 @@ Desk.TEXTS = {
     "siloAt",
     -- the buttons
     "makeOrder", "putIn", "takeOut", "pause", "goOn", "replaceNow", "start", "stop", "rename", "rigs",
-    -- messages
-    "done",
+    -- messages, the question before a running order is ended
+    "done", "askStop",
 }
 
 --- the text in the player's language
@@ -330,7 +331,9 @@ function Desk:start()
     end
 end
 
+--- ends the running order; the game part asks the player before ("askStop")
 function Desk:stop()
+    if not self.order or self.order.state ~= "running" then return end
     self.crews.stop(self.order)
     self.order:stop()
 end
@@ -364,7 +367,7 @@ function Desk:buttons()
     local out, order = { rigs = { { "rigs" }, true, "rigs" } }, self.order
     local rig = self.rigs[self.world.sitsIn]
     if order and order.state == "running" then
-        out.start = { { "stop" }, true, self.stop }
+        out.start = { { "stop" }, true, "askStop" }
         if rig and order:isPaused(rig.id) then
             out.first = { { "goOn" }, true, self.goOn }
             if not order:isReplaced(rig.id) then out.replace = { { "replaceNow" }, true, self.replaceNow } end

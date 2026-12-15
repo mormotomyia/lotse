@@ -76,8 +76,10 @@ Feature: An order: a field, what is to be done there, and the vehicles for it
     And a rig of the order is not taken out while it runs
 
   # (decided by the user, 2026-12-15: a running order can be ended; there would be no way out otherwise)
-  Scenario: Started, stopped, done  [TestDesk.testStopAndDone]
+  Scenario: Started, stopped, done  [TestDesk.testStopAndDone, TestGameWindows.testEndingIsAskedOnce]
     Then a running order can be ended; it is as it was before it started
+    And it is asked once before, in the game's own yes/no dialog ("Really end the order?"), as the key for it lies next
+      to those for pause and for putting a rig in (the user, 2026-12-15); no leaves it at work
     And when the field is done the player gets a message, and the rigs are free
 
   Scenario: Order and names are kept with the savegame  [TestDesk.testKeptWithTheSavegame, TestDesk.testOfASavegameOnlyWhatIsStillThere, TestGameWindows.testSavedAndLoaded]

@@ -81,6 +81,13 @@ function LotseOrderWindow:press(button)
         Lotse.Office.rename(id, self.refresh, self)
     elseif what == "rigs" then
         g_gui:showDialog(LotseRigList.NAME)
+    elseif what == "askStop" then
+        -- (the key for it lies next to those for pause and for putting a rig in: asked once)
+        local say = Lotse.Office.say
+        YesNoDialog.show(function(window, yes)
+            if yes then Lotse.Office.desk:stop() end
+            window:refresh()
+        end, self, say({ "askStop" }), say({ "windowTitle" }))
     end
     self:refresh()
 end

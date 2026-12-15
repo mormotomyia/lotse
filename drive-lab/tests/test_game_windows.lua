@@ -244,6 +244,7 @@ function TestGameWindows:testEachButtonByMouseAndByKey()
     lu.assertEquals(shown(w).doing, "paused, replaced")
     click(lab, w.firstButton)
     click(lab, w.startButton)
+    lab.game.gui.questions[1].yes()
     lu.assertEquals(desk.order.state, "ready")
     lu.assertEquals(lab.said, { "start", "pause fendt2", "replace fendt2", "goOn fendt2 next", "stop" })
 
@@ -278,6 +279,35 @@ function TestGameWindows:testAddedToARunningOrder()
     lu.assertEquals(lab.said, { "start", "add fendt2" })
     lu.assertEquals(shown(w).with, "Chopper 1, Unloader 1, Unloader 2")
     lu.assertEquals(pressable(w).first, "PAUSE")
+end
+
+-- Scenario: Started, stopped, done
+function TestGameWindows:testEndingIsAskedOnce()
+    needs()
+    for _, language in ipairs({ "en", "de" }) do
+        local lab = play({ language = language })
+        sit(lab, lab.jaguar)
+        local w = key(lab)
+        press(lab, "MENU_ACCEPT")
+        sit(lab, lab.fendt1)
+        press(lab, "MENU_ACCEPT")
+        press(lab, "MENU_ACTIVATE")
+        lu.assertEquals(lab.Office.desk.order.state, "running")
+        -- Space again: the game's yes/no dialog asks, nothing has ended yet
+        lu.assertIs(press(lab, "MENU_ACTIVATE"), w.startButton)
+        local asked = lab.game.gui.questions
+        lu.assertEquals(#asked, 1)
+        lu.assertEquals(asked[1].text, language == "de" and "Auftrag wirklich beenden?" or "Really end the order?")
+        lu.assertEquals(lab.Office.desk.order.state, "running")
+        asked[1].no()
+        lu.assertEquals(lab.Office.desk.order.state, "running")
+        lu.assertEquals(lab.said, { "start" })
+        click(lab, w.startButton)
+        asked[2].yes()
+        lu.assertEquals(lab.Office.desk.order.state, "ready")
+        lu.assertEquals(lab.said, { "start", "stop" })
+        lu.assertEquals(pressable(w).start, "START", "the window shows it at once")
+    end
 end
 
 function TestGameWindows:testChoosingTheSilo()

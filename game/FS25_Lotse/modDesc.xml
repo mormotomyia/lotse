@@ -79,6 +79,7 @@
         <text name="lotse_rigNoUse"><en>{1} is of no use for this work.</en><de>{1} ist für diese Arbeit nicht zu gebrauchen.</de></text>
         <text name="lotse_siloAt"><en>{1} - {2} m</en><de>{1} - {2} m</de></text>
         <text name="lotse_noPauseHarvester"><en>A harvester cannot be paused yet.</en><de>Eine Erntemaschine kann noch nicht angehalten werden.</de></text>
+        <text name="lotse_askStop"><en>Really end the order?</en><de>Auftrag wirklich beenden?</de></text>
         <text name="lotse_noRoleHere"><en>This rig is of no use for this work.</en><de>Dieses Gespann ist für diese Arbeit nicht zu gebrauchen.</de></text>
         <text name="lotse_noUse"><en>Nothing for the Lotse: it neither harvests nor carries a crop.</en><de>Damit kann der Lotse nichts anfangen: Es erntet nicht und fährt keine Ernte.</de></text>
         <text name="lotse_notLinked"><en>The Lotse cannot set off yet.</en><de>Losfahren kann der Lotse noch nicht.</de></text>
