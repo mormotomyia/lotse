@@ -19,7 +19,7 @@ local function mod()
     env.WheelsUtil = { updateWheelsPhysics = function(_, _, speed, pedal, handbrake, stopAndGo)
         env.told = { speed = speed, pedal = pedal, handbrake = handbrake, stopAndGo = stopAndGo }
     end }
-    for _, name in ipairs({ "Loader", "VehicleReader", "Controls" }) do
+    for _, name in ipairs({ "Loader", "BunkerSilos", "VehicleReader", "Controls" }) do
         local fn = assert(loadstring(Build.read(GAME .. "/FS25_Lotse/scripts/" .. name .. ".lua"), "@" .. name))
         setfenv(fn, env)()
     end

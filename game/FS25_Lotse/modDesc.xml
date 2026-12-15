@@ -15,6 +15,7 @@
     <extraSourceFiles>
         <sourceFile filename="scripts/Loader.lua" />
         <sourceFile filename="modules/list.lua" />
+        <sourceFile filename="scripts/BunkerSilos.lua" />
         <sourceFile filename="scripts/VehicleReader.lua" />
         <sourceFile filename="scripts/Controls.lua" />
         <sourceFile filename="scripts/CourseTask.lua" />

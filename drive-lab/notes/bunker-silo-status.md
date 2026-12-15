@@ -38,6 +38,25 @@ The facts of the game and the decisions: `notes/bunker-silo.md`. The behaviour: 
 - Lesson 6: `challenges/l6-1-fahrsilo.json` (judged by `tests/test_bunker_silo.lua`), viewer
   `results/lektion-6-fahrsilo.html` (`luajit tools/make_viewer.lua ../results/lektion-6-fahrsilo.html l6-`).
 
+## The game side (`game/FS25_Lotse/scripts/BunkerSilos.lua`)
+- Finds the map's bunker silos (placeables with `spec_bunkerSilo` or `spec_multiBunkerSilo`) and their inner areas, the one
+  by a marker, which are open at both ends (the rays of `team.SiloEnds` cast with `raycastAll`), reads the wagon's
+  discharge (l/s, width, where it leaves; also into `VehicleReader`'s trailer `drop`), tips on and off as the player's
+  key does. `tests/test_game_bunker.lua` (4), with the game's scripts and the user's Cargos 750.
+- Checked against the game's scripts: every function it calls on a vehicle, a manager or as a global is one the game's
+  scripts have or call (`test_game_code.lua`: `testItOnlyUsesWhatTheGameHas`, and `testItOnlyCallsWhatTheGamesManagersHave`
+  taken over from the branch order-window by cherry-pick; its least number of calls is 5 here, 30 there: on merging
+  take 30); the Cargos' discharge read by the game's paths and names (`Dischargeable:loadDischargeNode`): 3178 l/s, 2.5 m,
+  6 m behind its body; `getCurrentDischargeNode` and `getDischargeState` are the game's own functions there.
+- Only assumed (the engine, not in the zip of the scripts): `raycastAll` calls back before it returns and, without a
+  collision mask, hits a placeable's walls (Courseplay relies on both); the values of `Dischargeable.DISCHARGE_STATE_*`
+  (blank in the zip; 0, 1, 2 as in FS22) are not needed by the mod, it uses the names; `dischargeSpeedFactor` 1 in the
+  check; that `setDischargeState(GROUND)` from a script while driving tips as the player's key does (the key calls just
+  that); `getCanDischargeToGround` / `ToLand` / `AtPosition` are recorded in the check, not run (they need the discharge
+  node's raycast and the density map).
+- Built with `tools/build-lotse.ps1` (the mod as built passes the `test_game_*` tests), `dist/FS25_Lotse.zip`, not
+  installed. The Luau tests with the real luau.exe (`LOTSE_LUAU`) green.
+
 ## Made up, for the lab only
 - Both silos are invented next to the markers "Silage-2" (11.5 m x 45 m, open at both ends) and "Silage-1" (the game's
   large one, 11.5 m x 58 m, back wall: only to show it is refused). The network's four parallel lanes Silage-1 .. 4 look
@@ -45,9 +64,10 @@ The facts of the game and the decisions: `notes/bunker-silo.md`. The behaviour: 
 - The compactor's lanes and its politeness are the lab's player, not the mod.
 
 ## Not yet / open
-- In the game: find the silo at the marker (`spec_bunkerSilo.bunkerSilo.bunkerSiloArea.inner`), cast the rays of
-  `team.SiloEnds`, start and stop tipping, the discharge rate and width from the wagon, the others' bodies for "is the
-  lane free". None of it is in `game/FS25_Lotse` yet.
+- In the game nothing calls `Lotse.BunkerSilos` yet but `VehicleReader`: the crews (Trips with the marker's silo, its
+  `hitsItself`, tipping on and off by `Trips:unloads`) and the others' bodies for "is the lane free" are not linked.
+- The branch order-window casts the same rays in its `scripts/Places.lua` (a copy of a few lines): on merging, Places
+  should ask `Lotse.BunkerSilos` instead.
 - The tip animation (0.5 to 2 s until full flow) is not in the lab.
 - One heap for all: the places are worked out with the first unloader's wagon.
 - The marker has to lie before one end, outside the silo (else the mod says so). If the user's markers lie inside his

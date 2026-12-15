@@ -224,7 +224,7 @@ function TestGameMod:testItOnlyCallsWhatTheGamesManagersHave()
             end
         end
     end
-    lu.assertTrue(checked > 30, checked)
+    lu.assertTrue(checked > 5, checked)
 end
 
 function TestGameMod:testTheGamesMenuDoesNotOfferItWithoutACourse()

@@ -117,9 +117,24 @@ The game's scripts: `build/gamesource/dataS/scripts` (sdk/debugger/gameSource.zi
   marker. Before it sets off into the silo its lane must be free of the compactor, with 1 m to spare beside it (its way is unknown); else it takes the next place of the
   round whose lane is free, or waits.
 
+### The game side (game/FS25_Lotse/scripts/BunkerSilos.lua, 2026-12-15)
+- The map's silos: `g_currentMission.placeableSystem:getBunkerSilos()` gives placeables; one silo
+  (`spec_bunkerSilo.bunkerSilo`) or several side by side (`spec_multiBunkerSilo.bunkerSilos`), each with
+  `bunkerSiloArea.inner` (sx, sz, wx, wz, hx, hz). The one by a marker: the nearest middle of an inner area, within 100 m.
+- Open ends: the two rays of `team.SiloEnds`, cast with `raycastAll` from the terrain's height + 2 m; a hit whose
+  `g_currentMission:getNodeObject` is the silo's own placeable closes the far end; other hits (a vehicle in the silo) are
+  passed by (the callback returns true to go on, as the game's `PushHandTool:playerRaycastCallback`).
+- Tipping: as the player's key (`Dischargeable.actionEventToggleDischargeToGround`): `getCanDischargeToGround`,
+  `getCanDischargeToLand`, `getCanDischargeAtPosition` of the current discharge node, then
+  `setDischargeState(Dischargeable.DISCHARGE_STATE_GROUND)`; off: `DISCHARGE_STATE_OFF`. The trailer's tip animation
+  follows (`Trailer:onDischargeStateChanged` calls `startTipping` / `stopTipping`), so the mod does not call those.
+- The wagon's discharge: `getCurrentDischargeNode()`: `emptySpeed` x 1000 = l/s (with the platform's factor),
+  `info.width` x 2 = the line, `info.node` + `info.zOffset` = where it leaves (behind the body). `VehicleReader` puts rate
+  and width into the trailer's `drop`, as the lab's wagons have it.
+
 ### Not yet (for the game)
-- In the game the Lotse has to start and stop the tipping itself (`Trailer:startTipping`, `stopTipping`) and finds the
-  silo near the marker by its area (`spec_bunkerSilo.bunkerSilo.bunkerSiloArea.inner`) and casts the rays of
-  `team.SiloEnds` (as Courseplay). Its own count of what it tipped could be replaced by the real heap
+- Nothing calls `Lotse.BunkerSilos` yet but `VehicleReader`: the crews in the game (Trips with a bunker silo: the marker's
+  silo, `hitsItself`, tipping on and off with `Trips:unloads`) are not linked; the others' bodies for "is the lane
+  free" neither. Its own count of what it tipped could be replaced by the real heap
   (`DensityMapHeightUtil.getFillLevelAtArea` per place).
 - The tip animation's start (0.5 to 2 s until full flow) is not in the lab: the first metres of each piece get a little less.

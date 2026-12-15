@@ -70,6 +70,12 @@ Feature: The full unloader tips into a bunker silo (lesson 6, decided by the use
     Then the ways into and through the silo, one for each lane, are worked out once, a little each frame
     And in the game's Lua that works without coroutines
 
+  Scenario: In the game  [TestGameBunker]
+    Then the Lotse finds the map's bunker silos (placeables with the bunker-silo spec, several of one placeable too) and their inner areas
+    And it casts the two rays of each with the game's raycastAll: one closed at an end is not used, though a vehicle stands in it
+    And it reads the wagon's discharge from the game: litres a second, how wide the line is, where it leaves the wagon
+    And it starts tipping as the player's key does, only where the game allows it (else it says why), and stops it
+
   Scenario: Lesson 6: a full one by road into the silo and back  [TestChallenges]
     Given the field by the road of the user's network and a silo open at both ends at the marker "Silage-2"
     And the user's compactor drives to and fro in it
