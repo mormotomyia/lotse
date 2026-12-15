@@ -1,0 +1,94 @@
+--[[
+FS25_Lotse - RigList
+Copyright (C) 2026 fs25-ai-perf contributors
+License: GNU General Public License v3.0 or later, see LICENSE.
+
+The list of all rigs (gui/rigList.xml): shows what order.Desk's list() says, takes the player into a rig, gives it
+another name. drive-lab/tests/test_game_windows.lua.
+]]
+
+LotseRigList = {}
+local LotseRigList_mt = Class(LotseRigList, DialogElement)
+
+LotseRigList.NAME = "LotseRigList"
+local REFRESH = 1000            -- ms
+
+function LotseRigList.new(target)
+    local self = DialogElement.new(target, LotseRigList_mt)
+    self.rows = {}
+    self.sinceRefresh = 0
+    return self
+end
+
+function LotseRigList:onCreate() end
+
+function LotseRigList:onOpen()
+    LotseRigList:superClass().onOpen(self)
+    Lotse.Office.look()
+    self.rigList:setDataSource(self)
+    self:refresh()
+end
+
+function LotseRigList:update(dt)
+    LotseRigList:superClass().update(self, dt)
+    self.sinceRefresh = self.sinceRefresh + dt
+    if self.sinceRefresh >= REFRESH then self:refresh() end
+end
+
+function LotseRigList:refresh()
+    self.sinceRefresh = 0
+    self.rows = Lotse.Office.desk:list().rows
+    self.emptyText:setVisible(#self.rows == 0)
+    self.rigList:reloadData()
+    self:showSelected()
+end
+
+--- the buttons below are for the selected row
+function LotseRigList:showSelected()
+    local row = self:chosenRow()
+    self.enterButton:setDisabled(row == nil or row.here)
+    self.renameButton:setDisabled(row == nil)
+end
+
+function LotseRigList:chosenRow() return self.rows[self.rigList:getSelectedIndexInSection()] end
+
+---------------------------------------------------------------------------------------------------------------------
+-- what the game's list asks for
+---------------------------------------------------------------------------------------------------------------------
+
+function LotseRigList:getNumberOfItemsInSection(list, section) return #self.rows end
+
+function LotseRigList:populateCellForItemInSection(list, section, index, cell)
+    local row, say = self.rows[index], Lotse.Office.say
+    cell:getAttribute("name"):setText(row.name)
+    cell:getAttribute("machine"):setText(row.machine)
+    cell:getAttribute("order"):setText(row.order ~= nil and say(row.order) or "")
+    cell:getAttribute("doing"):setText(say(row.doing))
+    cell:getAttribute("enter"):setDisabled(row.here)
+end
+
+function LotseRigList:onListSelectionChanged(list, section, index) self:showSelected() end
+
+---------------------------------------------------------------------------------------------------------------------
+-- what is pressed
+---------------------------------------------------------------------------------------------------------------------
+
+function LotseRigList:enter(row)
+    if row == nil or row.here then return end
+    g_gui:closeDialogByName(LotseRigList.NAME)
+    g_gui:closeDialogByName(LotseOrderWindow.NAME)
+    Lotse.Rigs.enter(row.id)
+end
+
+function LotseRigList:onClickEnter() self:enter(self:chosenRow()) end
+function LotseRigList:onDoubleClickRig(list, section, index) self:enter(self.rows[index]) end
+
+--- the button of a row: element stands in the row's cell, which knows its number
+function LotseRigList:onClickEnterRow(element)
+    self:enter(self.rows[element.parent.indexInSection])
+end
+
+function LotseRigList:onClickRename()
+    local row = self:chosenRow()
+    if row ~= nil then Lotse.Office.rename(row.id, self.refresh, self) end
+end

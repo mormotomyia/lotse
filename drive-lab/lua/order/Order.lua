@@ -6,14 +6,16 @@ License: GNU General Public License v3.0 or later, see LICENSE.
 An order: a field, what is to be done there, and the rigs for it (features/orders.feature). The player puts rigs in; each
 one's role comes from what it is. It knows who is in, who does what, who is paused; how they drive is up to team.Crews.
 
-rig = { id, kind ("chopper", "combine", "loaderWagon", "tipper", "augerWagon"), capacity (l) }
+rig = { id, kind ("chopper", "combine", "loaderWagon", "tipper", "hopper", "augerWagon"; order.Kinds), capacity (l) }
 Roles: "harvest"; "haul" (the crop away, to the silo); "transfer" (from the combine to whoever hauls it); "edge" (it stands
 at the edge of the field and takes over from the others); nil: it is of no use for this work.
 
 Order.new({ field, work ("chop", "thresh") })
 order:add(rig) -> is it new in it; order:remove(id) -> was it in it
 order:roleOf(id); order:wouldDo(rig) -> the role it would have if it was put in
+order:setWork(work)                  only before it has started
 order:start() -> true, or false, why ("noHarvester"); order.state: "ready", "running"
+order:stop()                         as it was before it started: nobody is paused any more
 order:pause(id) -> true, or false, why ("notInOrder", "notRunning", "notThisRole": only those that haul, so far)
 order:replaceNow(id) -> true, or false: it is not paused, or replaced already
 order:goOn(id) -> "asBefore" (it goes on where it was), "next" (its place is taken: the next one in the queue), nil: not paused
@@ -29,7 +31,7 @@ Order.DEFAULTS = {
 --- what each kind of rig does in each work
 local ROLES = {
     chop = { chopper = "harvest", loaderWagon = "haul", tipper = "haul" },
-    thresh = { combine = "harvest", augerWagon = "transfer", tipper = "haul" },
+    thresh = { combine = "harvest", augerWagon = "transfer", tipper = "haul", hopper = "haul" },
 }
 
 function Order.new(q)
@@ -80,6 +82,15 @@ function Order:wouldDo(rig)
     local with = { rig }
     for _, r in ipairs(self.rigs) do with[#with + 1] = r end
     return roleAmong(self.work, with, rig)
+end
+
+function Order:setWork(work)
+    assert(ROLES[work], "unknown work: " .. tostring(work))
+    if self.state == "ready" then self.work = work end
+end
+
+function Order:stop()
+    self.state, self.pauses = "ready", {}
 end
 
 function Order:start()

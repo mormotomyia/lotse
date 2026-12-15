@@ -118,6 +118,31 @@ function TestOrder:testOnlyUnloadersOfARunningOrderCanBePausedSoFar()
     lu.assertEquals({ order("chop", chopper, wagon1):pause(3) }, { false, "notRunning" })
 end
 
+function TestOrder:testAHopperHaulsGrainOnly()
+    local hopper = { id = 8, kind = "hopper", capacity = 20000 }
+    lu.assertEquals(order("thresh", combine):wouldDo(hopper), "haul")
+    lu.assertNil(order("chop", chopper):wouldDo(hopper))
+end
+
+function TestOrder:testStoppedItIsAsBeforeItStarted()
+    local o = running()
+    o:pause(3)
+    o:stop()
+    lu.assertEquals(o.state, "ready")
+    lu.assertFalse(o:isPaused(3))
+    lu.assertEquals(#o.rigs, 3)
+    lu.assertTrue(o:start())
+end
+
+function TestOrder:testTheWorkIsChangedOnlyBeforeItStarts()
+    local o = order("chop", combine, truck)
+    o:setWork("thresh")
+    lu.assertEquals(o:roleOf(2), "harvest")
+    o:start()
+    o:setWork("chop")
+    lu.assertEquals(o.work, "thresh")
+end
+
 TestNames = {}
 
 function TestNames:testEachRigHasANameOfItsOwn()
@@ -144,4 +169,13 @@ function TestNames:testANameItHadElsewhere()
     -- (AutoDrive keeps one for each vehicle: the machine's own one unless the player has changed it)
     lu.assertEquals(names:of({ id = 8, kind = "loaderWagon", machine = "1050 Vario", known = "1050 Vario" }), "Unloader 1")
     lu.assertEquals(names:of({ id = 9, kind = "loaderWagon", machine = "1050 Vario", known = "Max" }), "Max")
+end
+
+
+function TestNames:testTheyAreKept()
+    local names = Names.new({ loaderWagon = "Unloader" })
+    names:of(wagon1)
+    names:set(wagon2, "Max")
+    local again = Names.new({ loaderWagon = "Unloader" }, names.given)
+    lu.assertEquals({ again:of(wagon2), again:of(wagon1) }, { "Max", "Unloader 1" })
 end

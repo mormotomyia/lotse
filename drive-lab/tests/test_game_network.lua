@@ -9,15 +9,19 @@ local AD = require("network.ADNetwork")
 local ROOT = LAB .. "/.."
 package.path = ROOT .. "/game/check/?.lua;" .. package.path
 local Build = dofile(ROOT .. "/game/build.lua")
-local Game = require("game")
+local Game, Gui, Farm = require("game"), require("gui"), require("farm")
 
-local SOURCE = Game.source()
+local SOURCE, FOLDER = Game.source(), Game.folder()
 
 TestGameNetwork = {}
 
+--- the game with the mod, a map loaded (with its GUI and the farm: the mod's windows load with the map)
 local function play()
     if not SOURCE then lu.skip("the game's scripts are not in build/gamesource (tools/build-lotse.ps1)") end
+    if not FOLDER then lu.skip("no installed game (its font, for the mod's windows)") end
     local game = Game.new(SOURCE)
+    Gui.install(game, { folder = FOLDER, files = Build.files(ROOT) })
+    Farm.install(game, FOLDER)
     local env = game.loadMod("FS25_Lotse", Build.files(ROOT))
     for _, listener in ipairs(game.listeners) do listener:loadMap("map") end
     return game, env

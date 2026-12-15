@@ -1,0 +1,536 @@
+--[[
+order.Desk: what the player sees in the two windows and what he can press (features/orders.feature). The same with the
+game's own windows: test_game_windows.lua.
+]]
+local lu = require("luaunit")
+local Desk, Troubles = require("order.Desk"), require("order.Troubles")
+
+local ROOT = LAB .. "/.."
+
+--- the words of the game part, as the player gets them: modDesc.xml
+local WORDS
+local function words()
+    if WORDS then return WORDS end
+    WORDS = { en = {}, de = {} }
+    local f = assert(io.open(ROOT .. "/game/FS25_Lotse/modDesc.xml", "rb"))
+    local source = f:read("*a")
+    f:close()
+    for key, body in source:gmatch('<text name="lotse_(%w+)">(.-)</text>') do
+        for language in pairs(WORDS) do WORDS[language][key] = body:match("<" .. language .. ">(.-)</" .. language .. ">") end
+    end
+    return WORDS
+end
+
+local seen = {}         -- the keys any test here has come across
+
+local function say(text, language)
+    return Desk.say(function(key)
+        seen[key] = true
+        return assert(words()[language or "de"][key], "no text " .. key)
+    end, text)
+end
+
+local KINDS = { chopper = "Häcksler", combine = "Drescher", loaderWagon = "Abfahrer", tipper = "Abfahrer", hopper = "Abfahrer",
+                augerWagon = "Überladewagen" }
+local MAIZE = { name = "MAIZE", title = "Mais", chopped = "CHAFF", threshed = "MAIZE" }
+local WHEAT = { name = "WHEAT", title = "Weizen", chopped = "CHAFF", threshed = "WHEAT" }
+
+local function field(id, x, crop)
+    return { id = id, name = tostring(id), x = x, z = 0, crop = crop, points = { { x = x - 50, z = -50 }, { x = x + 50, z = -50 },
+             { x = x + 50, z = 50 }, { x = x - 50, z = 50 } } }
+end
+
+local function silo(id, x, ...)
+    local fills = {}
+    for _, f in ipairs({ ... }) do fills[f] = true end
+    return { id = id, name = id, x = x, z = 0, takes = function(fill) return fills[fill] == true end }
+end
+
+--- crews that do what they are told and write it down
+local function crews(answers)
+    local c = { said = {} }
+    for _, name in ipairs({ "start", "stop", "pause", "replace", "goOn", "add" }) do
+        c[name] = function(_, ...)
+            c.said[#c.said + 1] = table.concat({ name, ... }, " ")
+            local a = answers and answers[name]
+            if a then return a[1], a[2] end
+            return true
+        end
+    end
+    function c.stateOf(_, id) return c.states and c.states[id] end
+    return c
+end
+
+local function world()
+    return {
+        rigs = {
+            { id = "j", machine = "JAGUAR 990", kind = "chopper", capacity = 0, x = 0, z = 0 },
+            { id = "f1", machine = "1050 Vario + CARGOS 750", kind = "loaderWagon", capacity = 44500, x = 70, z = 0 },
+            { id = "f2", machine = "1050 Vario + CARGOS 750", kind = "loaderWagon", capacity = 44500, x = 80, z = 0 },
+            { id = "l", machine = "LEXION 8900", kind = "combine", capacity = 18000, x = 290, z = 0 },
+            { id = "loader", machine = "TORION 1914", x = 70, z = 0 },
+            { id = "two", machine = "Axion 960 + HW80 + HW80", kind = "tipper", capacity = 30000, x = 70, z = 0,
+              trouble = Troubles.of("it pulls more than one trailer") },
+        },
+        fields = { field(12, 0, MAIZE), field(13, 300, WHEAT) },
+        silos = { silo("Fahrsilo Hof", 400, "CHAFF"), silo("Biogasanlage", -900, "CHAFF"), silo("Getreidesilo", 500, "WHEAT", "MAIZE") },
+    }
+end
+
+local function desk(q)
+    q = q or {}
+    local d = Desk.new({ words = KINDS, crews = q.crews or crews(), saved = q.saved })
+    d:look(q.world or world())
+    return d
+end
+
+local function sit(d, id)
+    d.world.sitsIn = id
+    d:look(d.world)
+    return d:window()
+end
+
+local function notes(w)
+    local out = {}
+    for n, text in ipairs(w.notes) do out[n] = say(text) end
+    return out
+end
+
+--- the buttons that can be pressed, and what is on them
+local function pressable(w)
+    local out = {}
+    for name, b in pairs(w.buttons) do if b.on then out[name] = say(b.text) end end
+    return out
+end
+
+--- an order for field 12 with the chopper and the first wagon, the player in that wagon
+local function made(q)
+    local d = desk(q)
+    sit(d, "j")
+    d:press("first")
+    sit(d, "f1")
+    d:press("first")
+    return d
+end
+
+TestDesk = {}
+
+-- Scenario: The rig the player sits in
+function TestDesk:testTheRigHeSitsIn()
+    local d = desk()
+    sit(d, "j")
+    d:press("first")
+    local w = sit(d, "f1")
+    lu.assertEquals({ w.rig.name, w.rig.machine }, { "Abfahrer 1", "1050 Vario + CARGOS 750" })
+    lu.assertEquals(say(w.order), "Feld 12 · Mais häckseln")
+    lu.assertEquals(say(w.rig.doing), "Dieses Gespann würde abfahren")
+    lu.assertEquals(pressable(w).first, "In den Auftrag")
+    -- one press
+    d:press("first")
+    w = d:window()
+    lu.assertEquals(say(w.rig.doing), "Im Auftrag: fährt ab")
+    lu.assertEquals(w.with, { "Häcksler 1", "Abfahrer 1" })
+    lu.assertEquals(pressable(w).first, "Herausnehmen")
+    d:press("first")
+    lu.assertEquals(d:window().with, { "Häcksler 1" })
+end
+
+-- Scenario: A new order
+function TestDesk:testANewOrderForTheFieldAtTheRig()
+    local d = desk()
+    local w = sit(d, "j")
+    lu.assertEquals(say(w.order), "Vorschlag: Feld 12 · Mais häckseln")
+    lu.assertEquals(say(w.rig.doing), "Dieses Gespann würde häckseln")
+    lu.assertEquals(pressable(w), { first = "Auftrag anlegen", rename = "Umbenennen", rigs = "Gespanne" })
+    d:press("first")
+    w = d:window()
+    lu.assertEquals(say(w.order), "Feld 12 · Mais häckseln")
+    lu.assertEquals(w.with, { "Häcksler 1" }, "the rig is in it at once")
+    -- the last one out: no order any more
+    d:press("first")
+    lu.assertEquals(say(d:window().order), "Vorschlag: Feld 12 · Mais häckseln")
+end
+
+function TestDesk:testTheWorkFollowsFromTheHarvester()
+    local d = desk()
+    lu.assertEquals(say(sit(d, "l").order), "Vorschlag: Feld 13 · Weizen dreschen")
+    -- an order made with a tipper, for maize: to be chopped, until a combine comes into it
+    d.world.rigs[#d.world.rigs + 1] = { id = "t", machine = "Tipper", kind = "tipper", capacity = 30000, x = 10, z = 0 }
+    sit(d, "t")
+    d:press("first")
+    lu.assertEquals(say(d:window().order), "Feld 12 · Mais häckseln")
+    lu.assertEquals(say(sit(d, "l").rig.doing), "Dieses Gespann würde dreschen")
+    d:press("first")
+    lu.assertEquals(say(d:window().order), "Feld 12 · Mais dreschen")
+    -- now it has one: a chopper is of no use there
+    local w = sit(d, "j")
+    lu.assertEquals(notes(w)[1], "Dieses Gespann ist für diese Arbeit nicht zu gebrauchen.")
+    lu.assertNil(pressable(w).first)
+end
+
+function TestDesk:testNoFieldWhereHeMayWork()
+    local there = world()
+    there.fields = {}
+    local w = sit(desk({ world = there }), "j")
+    lu.assertEquals(say(w.order), "Noch kein Auftrag")
+    lu.assertEquals(notes(w), { "Kein Feld, auf dem du arbeiten darfst." })
+    lu.assertNil(pressable(w).first)
+end
+
+-- Scenario: A rig that cannot be used says why
+function TestDesk:testARigThatCannotBeUsed()
+    local d = made()
+    local w = sit(d, "two")
+    lu.assertEquals(notes(w), { "Es zieht mehr als einen Anhänger." })
+    lu.assertNil(pressable(w).first)
+    w = sit(d, "loader")
+    lu.assertEquals({ w.rig.name, w.rig.machine }, { "TORION 1914", "" }, "no name for what is no rig")
+    lu.assertEquals(notes(w), { "Damit kann der Lotse nichts anfangen: Es erntet nicht und fährt keine Ernte." })
+    lu.assertEquals(pressable(w), { start = "Start", rigs = "Gespanne" })
+    w = sit(d, nil)
+    lu.assertEquals(notes(w), { "Du sitzt in keinem Fahrzeug." })
+    lu.assertNil(w.rig.name)
+end
+
+-- Scenario: It says why an order cannot start
+function TestDesk:testWhyItCannotStart()
+    local d = desk()
+    sit(d, "f1")
+    d:press("first")
+    local w = d:window()
+    lu.assertEquals(notes(w), { "Es fehlt ein Häcksler." })
+    lu.assertFalse(w.buttons.start.on)
+    d:press("start")
+    lu.assertEquals(d.crews.said, {}, "not by pressing it either")
+    sit(d, "j")
+    d:press("first")
+    lu.assertEquals(notes(d:window()), {})
+    sit(d, "f1")
+    d:press("first")                                    -- (out again)
+    lu.assertEquals(notes(d:window()), { "Es fehlt ein Abfahrer." })
+    d:press("first")
+    -- a second trailer has been hitched to it meanwhile
+    d.world.rigs[2].trouble = Troubles.of("it pulls more than one trailer")
+    d:look(d.world)
+    lu.assertEquals(notes(sit(d, "j")), { "Abfahrer 1: Es zieht mehr als einen Anhänger." })
+    d.world.rigs[2].trouble, d.world.rigs[2].kind = nil, nil
+    d:look(d.world)
+    lu.assertEquals(notes(d:window()), { "Abfahrer 1 ist für diese Arbeit nicht zu gebrauchen.", "Es fehlt ein Abfahrer." })
+end
+
+function TestDesk:testNothingToHarvestNoSiloNotHisField()
+    local d = made()
+    d.world.fields[1].crop = nil
+    d:look(d.world)
+    lu.assertEquals(say(d:window().order), "Feld 12 · häckseln")
+    lu.assertEquals(notes(d:window()), { "Auf Feld 12 steht nichts Reifes." })
+    d.world.fields[1].crop = MAIZE
+    local silos = d.world.silos
+    d.world.silos = { silos[3] }
+    d:look(d.world)
+    lu.assertEquals(notes(d:window()), { "Kein Silo nimmt das an." })
+    lu.assertNil(d:window().silo)
+    d.world.silos = silos
+    table.remove(d.world.fields, 1)
+    d:look(d.world)
+    lu.assertEquals(notes(d:window()), { "Auf Feld 12 darfst du nicht arbeiten." })
+    -- (and for a combine)
+    d = desk()
+    d.world.rigs[4].kind = "augerWagon"
+    sit(d, "l")
+    d:press("first")
+    lu.assertEquals(notes(d:window()), { "Es fehlt ein Drescher." })
+    d.world.fields[2].crop = nil
+    d:look(d.world)
+    lu.assertEquals(say(d:window().order), "Feld 13 · dreschen")
+end
+
+-- Scenario: The silo
+--- the silos of the window, as the player reads them
+local function silos(w)
+    local out = { chosen = w.silo.chosen, fixed = w.silo.fixed, names = {} }
+    for n, text in ipairs(w.silo.names) do out.names[n] = say(text) end
+    return out
+end
+
+function TestDesk:testTheSilo()
+    local d = made()
+    -- how far each is from the middle of the field, as the crow flies, in tens of metres
+    lu.assertEquals(silos(d:window()), { names = { "Fahrsilo Hof - 400 m", "Biogasanlage - 900 m" }, chosen = 1, fixed = false })
+    lu.assertEquals(d.order.silo.id, "Fahrsilo Hof")
+    d:chooseSilo(2)
+    lu.assertEquals(d:window().silo.chosen, 2)
+    lu.assertEquals(d.order.silo.id, "Biogasanlage")
+    d:look(d.world)
+    lu.assertEquals(d.order.silo.id, "Biogasanlage", "it stays chosen")
+    d:press("start")
+    lu.assertEquals(silos(d:window()), { names = { "Biogasanlage - 900 m" }, chosen = 1, fixed = true })
+    d:chooseSilo(1)
+    lu.assertEquals(d.order.silo.id, "Biogasanlage", "not while it runs")
+    -- one nobody gets to is not offered
+    local c = crews()
+    function c.reaches(f, s) return f.id == 12 and s.id ~= "Fahrsilo Hof" end
+    lu.assertEquals(silos(made({ crews = c }):window()).names, { "Biogasanlage - 900 m" })
+end
+
+-- Scenario: All rigs in a list, each with a name
+function TestDesk:testTheList()
+    local d = made()
+    local function shown()
+        local out = {}
+        for n, r in ipairs(d:list().rows) do
+            out[n] = table.concat({ r.name, r.machine, r.order and say(r.order) or "-", say(r.doing) }, " | ") .. (r.here and " *" or "")
+        end
+        return out
+    end
+    lu.assertEquals(shown(), {
+        "Abfahrer 1 | 1050 Vario + CARGOS 750 | Feld 12 · Mais häckseln | fährt ab *",
+        "Häcksler 1 | JAGUAR 990 | Feld 12 · Mais häckseln | häckselt",
+        "Abfahrer 2 | 1050 Vario + CARGOS 750 | - | frei",
+        "Drescher 1 | LEXION 8900 | - | frei",
+    })
+    lu.assertTrue(d:rename("f2", "Max"))
+    lu.assertFalse(d:rename("f2", "  "))
+    lu.assertFalse(d:rename("gone", "Max"))
+    lu.assertEquals(shown()[4], "Max | 1050 Vario + CARGOS 750 | - | frei")
+    -- one that can no longer be used stays in as long as it belongs to the order
+    d.world.rigs[2].trouble = Troubles.of("its seat is turned round")
+    d.world.rigs[3].trouble = Troubles.of("its seat is turned round")
+    d:look(d.world)
+    lu.assertEquals(#shown(), 3)
+    lu.assertEquals(d:press("rigs"), "rigs")
+    lu.assertEquals({ d:press("rename") }, { "rename", "f1" })
+end
+
+function TestDesk:testInTheOrderOfTheirNumbers()
+    local there = world()
+    there.rigs = {}
+    for n = 1, 11 do there.rigs[n] = { id = n, machine = "x", kind = "tipper", x = 0, z = 0 } end
+    local rows = desk({ world = there }):list().rows
+    lu.assertEquals({ rows[2].name, rows[10].name, rows[11].name }, { "Abfahrer 2", "Abfahrer 10", "Abfahrer 11" })
+end
+
+function TestDesk:testANameFromAutoDrive()
+    local there = world()
+    there.rigs[2].known, there.rigs[3].known = "Max", "1050 Vario"
+    there.rigs[3].machine, there.rigs[3].plain = "1050 Vario + CARGOS 750", "1050 Vario"
+    local d = desk({ world = there })
+    lu.assertEquals(sit(d, "f1").rig.name, "Max")
+    lu.assertEquals(sit(d, "f2").rig.name, "Abfahrer 1", "the machine's own name is none")
+end
+
+-- Scenario: Pause, replace, go on in the window
+function TestDesk:testPauseReplaceGoOn()
+    local d = made()
+    d:press("start")
+    local w = d:window()
+    lu.assertEquals(pressable(w), { first = "Pause", start = "Beenden", rigs = "Gespanne" })
+    lu.assertEquals(say(w.rig.doing), "fährt ab")
+    d.crews.states = { f1 = "toSilo" }
+    lu.assertEquals(say(d:window().rig.doing), "fährt zum Silo")
+    d:press("first")
+    w = d:window()
+    lu.assertEquals(pressable(w), { first = "Weiter", replace = "Sofort ersetzen", start = "Beenden", rigs = "Gespanne" })
+    lu.assertEquals(say(w.rig.doing), "Pause, wird in 30 s ersetzt")
+    d:update(10.5)
+    lu.assertEquals(say(d:window().rig.doing), "Pause, wird in 20 s ersetzt")
+    d:press("first")
+    d:press("first")
+    d:press("replace")
+    lu.assertEquals(say(d:window().rig.doing), "Pause, ist ersetzt")
+    lu.assertNil(d:window().buttons.replace)
+    d:press("first")
+    lu.assertEquals(d.crews.said, { "start", "pause f1", "goOn f1 asBefore", "pause f1", "replace f1", "goOn f1 next" })
+    -- nothing to pause for the chopper so far, and for one that is not in it (it can be put in: below)
+    lu.assertNil(sit(d, "j").buttons.first)
+    lu.assertEquals(say(sit(d, "f2").buttons.first.text), "In den Auftrag")
+end
+
+-- Scenario: Rigs are added to a running order
+function TestDesk:testAddedToARunningOrder()
+    local d = made()
+    d:press("start")
+    local w = sit(d, "f2")
+    lu.assertEquals(say(w.rig.doing), "Dieses Gespann würde abfahren")
+    lu.assertEquals(pressable(w), { first = "In den Auftrag", start = "Beenden", rigs = "Gespanne" })
+    d:press("first")
+    lu.assertEquals(d.crews.said, { "start", "add f2" })
+    lu.assertEquals(d.order:roleOf("f2"), "haul")
+    lu.assertEquals(d.order.state, "running")
+    w = d:window()
+    lu.assertEquals(w.with, { "Häcksler 1", "Abfahrer 1", "Abfahrer 2" })
+    lu.assertEquals(say(w.rig.doing), "fährt ab")
+    -- in it, it is paused, not taken out
+    lu.assertEquals(pressable(w), { first = "Pause", start = "Beenden", rigs = "Gespanne" })
+    lu.assertEquals(say(d:list().rows[3].order), "Feld 12 · Mais häckseln")
+
+    -- whoever drives cannot take it on: it says why, and the rig stays out
+    d = made({ crews = crews({ add = { false, "Der Weg ist versperrt." } }) })
+    d:press("start")
+    sit(d, "f2")
+    d:press("first")
+    w = d:window()
+    lu.assertNil(d.order:roleOf("f2"))
+    lu.assertEquals(#w.with, 2)
+    lu.assertEquals(notes(w), { "Der Weg ist versperrt." })
+    lu.assertEquals(say(w.rig.doing), "Dieses Gespann würde abfahren")
+
+    -- a harvester is not added while it runs (one harvester in the first version), nor a rig that cannot be driven
+    -- or has nothing to do in it
+    d = made()
+    d:press("start")
+    d.world.rigs[#d.world.rigs + 1] = { id = "j2", machine = "JAGUAR 990", kind = "chopper", capacity = 0, x = 0, z = 0 }
+    lu.assertNil(sit(d, "j2").buttons.first)
+    lu.assertFalse(sit(d, "two").buttons.first.on)
+    w = sit(d, "l")
+    lu.assertFalse(w.buttons.first.on)
+    lu.assertEquals(notes(w), { "Dieses Gespann ist für diese Arbeit nicht zu gebrauchen." })
+end
+
+function TestDesk:testAfterAWhileItIsReplaced()
+    local d = made()
+    d:press("start")
+    d:press("first")
+    for _ = 1, 40 do d:update(1) end
+    lu.assertEquals(d.crews.said, { "start", "pause f1", "replace f1" })
+end
+
+-- Scenario: Started, stopped, done
+function TestDesk:testStopAndDone()
+    local d = made()
+    d:press("start")
+    lu.assertEquals(d.order.state, "running")
+    -- asked once before (the game part asks): nothing has ended yet
+    lu.assertEquals({ d:press("start") }, { "askStop", "f1" })
+    lu.assertEquals(d.order.state, "running")
+    lu.assertEquals(say({ "askStop" }), "Auftrag wirklich beenden?")
+    lu.assertEquals(say({ "askStop" }, "en"), "Really end the order?")
+    d:stop()
+    lu.assertEquals(d.order.state, "ready")
+    lu.assertEquals(d.crews.said, { "start", "stop" })
+    d:stop()
+    lu.assertEquals(d.crews.said, { "start", "stop" }, "not ended twice")
+    lu.assertEquals(#d:window().with, 2, "the order is still there")
+    d:press("start")
+    function d.crews.isDone() return true end
+    local messages = d:update(0.1)
+    lu.assertEquals(say(messages[1]), "Feld 12 ist fertig.")
+    lu.assertEquals(say(d:window().rig.doing), "Dieses Gespann würde abfahren", "free for another one")
+    lu.assertEquals(d:update(0.1), {})
+end
+
+-- Scenario: A harvester at work says why there is nothing to press for it
+function TestDesk:testAHarvesterAtWorkSaysWhy()
+    local d = made()
+    d:press("start")
+    local w = sit(d, "j")
+    lu.assertNil(w.buttons.first)
+    lu.assertEquals(notes(w), { "Eine Erntemaschine kann noch nicht angehalten werden." })
+    lu.assertEquals(say(w.notes[1], "en"), "A harvester cannot be paused yet.")
+    -- not before it runs
+    d:stop()
+    lu.assertEquals(notes(sit(d, "j")), {})
+end
+
+function TestDesk:testTheCrewsRefuse()
+    local d = made({ crews = crews({ start = { false, "notLinked" } }) })
+    d:press("start")
+    lu.assertEquals(d.order.state, "ready")
+    lu.assertEquals(notes(d:window()), { "Losfahren kann der Lotse noch nicht." })
+    sit(d, "j")
+    d:press("rigs")
+    lu.assertEquals(notes(d:window()), {}, "gone with the next press")
+    -- in words of their own
+    d = made({ crews = crews({ start = { false, "Der Weg ist versperrt." }, pause = { false } }) })
+    d:press("start")
+    lu.assertEquals(notes(d:window()), { "Der Weg ist versperrt." })
+    d.crews.start = function() return true end
+    d:press("start")
+    d:press("first")
+    lu.assertFalse(d.order:isPaused("f1"))
+    lu.assertEquals(notes(d:window()), { "Losfahren kann der Lotse noch nicht." })
+end
+
+-- Scenario: Order and names are kept with the savegame
+function TestDesk:testKeptWithTheSavegame()
+    local d = made()
+    d:rename("f1", "Max")
+    d:chooseSilo(2)
+    d:press("start")
+    d:press("first")
+    local saved = d:saved()
+    local c = crews()
+    local again = desk({ saved = saved, crews = c })
+    -- the middle of the field is cut by now: it is still maize
+    again.world.fields[1].crop = nil
+    lu.assertEquals(again:saved().order.field, 12)
+    again:resume()
+    local w = sit(again, "f1")
+    lu.assertEquals(c.said, { "start", "pause f1" })
+    lu.assertEquals({ w.rig.name, say(w.order), say(w.rig.doing), say(w.silo.names[w.silo.chosen]) },
+            { "Max", "Feld 12 · Mais häckseln", "Pause, wird in 30 s ersetzt", "Biogasanlage - 900 m" })
+    lu.assertEquals(w.with, { "Häcksler 1", "Max" })
+    again:resume()
+    lu.assertEquals(#c.said, 2, "once")
+end
+
+function TestDesk:testOfASavegameOnlyWhatIsStillThere()
+    local d = made()
+    local saved = d:saved()
+    local there = world()
+    table.remove(there.rigs, 2)                     -- (sold)
+    local again = desk({ saved = saved, world = there })
+    lu.assertEquals(again:window().with, { "Häcksler 1" })
+    again:resume()
+    lu.assertEquals(again.crews.said, {}, "it was not at work")
+    there.fields = {}
+    lu.assertNil(desk({ saved = saved, world = there }).order)
+    -- saved before anybody has looked: as it was loaded
+    local unseen = Desk.new({ words = KINDS, crews = crews(), saved = saved })
+    lu.assertEquals(unseen:saved().order, saved.order)
+    lu.assertEquals(Desk.new({ words = KINDS, crews = crews() }):saved(), { names = {} })
+end
+
+TestDeskTexts = {}
+
+local function placeholders(text)
+    local out = {}
+    for n in text:gmatch("{(%d)}") do out[#out + 1] = n end
+    table.sort(out)
+    return table.concat(out)
+end
+
+function TestDeskTexts:testEveryTextInBothLanguages()
+    local keys = {}
+    for _, key in ipairs(Desk.TEXTS) do keys[key] = true end
+    for _, key in pairs(Troubles.KEYS) do keys[key] = true end
+    keys.troubleOther = true
+    for _, key in ipairs(Desk.STATES) do lu.assertTrue(keys[key], key) end
+    for key in pairs(keys) do
+        lu.assertNotNil(words().en[key], "en " .. key)
+        lu.assertNotNil(words().de[key], "de " .. key)
+        lu.assertEquals(placeholders(words().en[key]), placeholders(words().de[key]), key)
+    end
+    for key in pairs(seen) do lu.assertTrue(keys[key], "not in Desk.TEXTS: " .. key) end
+end
+
+function TestDeskTexts:testNestedAndPlain()
+    local function get(key) return ({ a = "{1} and {2}", b = "<{1}>" })[key] end
+    lu.assertEquals(Desk.say(get, { "a", "x", { "b", 7 } }), "x and <7>")
+    lu.assertEquals(Desk.say(get, { "a", "100 %" }), "100 % and ")
+    lu.assertEquals(Desk.say(get, "as it is"), "as it is")
+end
+
+-- everything the reader of the vehicles can say has words for the player
+function TestDeskTexts:testEveryReasonOfTheReader()
+    local f = assert(io.open(ROOT .. "/game/FS25_Lotse/scripts/VehicleReader.lua", "rb"))
+    local source = f:read("*a")
+    f:close()
+    local n = 0
+    for why in source:gmatch('return ?n?i?l?,? "([^"]+)"') do
+        n = n + 1
+        lu.assertNotNil(Troubles.KEYS[why], why)
+    end
+    lu.assertTrue(n >= 8, n)
+    lu.assertEquals(Troubles.of("something new"), { "troubleOther" })
+end

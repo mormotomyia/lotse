@@ -29,13 +29,14 @@ function Build.read(path)
     return text
 end
 
---- the .lua files of a folder, without the ending, sorted
-function Build.list(dir)
-    local cmd = isWindows and ('dir /b "' .. dir:gsub("/", "\\") .. '\\*.lua" 2>nul') or ('ls "' .. dir .. '"')
+--- the .lua files of a folder (or those with another ending), without the ending, sorted
+function Build.list(dir, ending)
+    ending = ending or "lua"
+    local cmd = isWindows and ('dir /b "' .. dir:gsub("/", "\\") .. '\\*.' .. ending .. '" 2>nul') or ('ls "' .. dir .. '"')
     local names = {}
     local pipe = io.popen(cmd)
     for line in pipe:lines() do
-        local name = line:match("^([%w_]+)%.lua%s*$")
+        local name = line:match("^([%w_]+)%." .. ending .. "%s*$")
         if name then names[#names + 1] = name end
     end
     pipe:close()
@@ -139,12 +140,16 @@ function Build.files(root)
     for _, name in ipairs(Build.list(mod .. "/scripts")) do
         files["scripts/" .. name .. ".lua"] = Build.read(mod .. "/scripts/" .. name .. ".lua")
     end
+    for _, name in ipairs(Build.list(mod .. "/gui", "xml")) do
+        files["gui/" .. name .. ".xml"] = Build.read(mod .. "/gui/" .. name .. ".xml")
+    end
     return files
 end
 
 function Build.run(root, out)
     makeDir(out .. "/scripts")
     makeDir(out .. "/modules")
+    makeDir(out .. "/gui")
     local n = 0
     for path, text in pairs(Build.files(root)) do
         write(out .. "/" .. path, text)

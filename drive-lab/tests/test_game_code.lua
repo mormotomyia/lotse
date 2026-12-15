@@ -17,6 +17,8 @@ package.path = ROOT .. "/game/check/?.lua;" .. package.path
 local Build = dofile(ROOT .. "/game/build.lua")
 local Luau = require("luau")
 local Game = require("game")
+local Gui = require("gui")
+local Farm = require("farm")
 local Vehicle = require("vehicle")
 
 local DT = 16           -- ms a frame
@@ -32,8 +34,9 @@ end
 
 local function needs(...)
     if not SOURCE then lu.skip("the game's scripts are not in build/gamesource (tools/build-lotse.ps1)") end
+    -- (its windows need the game's font and profiles, from the installed game)
+    if not FOLDER then lu.skip("no installed game") end
     for _, what in ipairs({ ... }) do
-        if what == "vehicles" and not FOLDER then lu.skip("no installed game") end
         if what == "cargos" and not readable(CARGOS .. ".xml") then lu.skip("no Claas Cargos 750 in build/vehicles") end
     end
 end
@@ -57,9 +60,11 @@ local function modFiles()
     return files
 end
 
---- the game with the mod in it, a map loaded
+--- the game with the mod in it, a map loaded (with its GUI and the farm: the mod's windows load with the map)
 local function play()
     local game = Game.new(SOURCE)
+    Gui.install(game, { folder = FOLDER, files = modFiles() })
+    Farm.install(game, FOLDER)
     local env = game.loadMod("FS25_Lotse", modFiles())
     for _, listener in ipairs(game.listeners) do listener:loadMap("map") end
     return game, env
@@ -163,11 +168,15 @@ function TestGameMod:testWhatItsDescriptionNamesIsThere()
             for _, t in ipairs(c.children) do texts[t.attrs.name] = #t.children end
         end
     end
-    -- and no script is left out there
+    -- and no script is left out there; every text of its own is there in English and German (the game's own ones, as
+    -- button_ok, it has itself)
     for path, text in pairs(files) do
         if path:match("^scripts/") then
             lu.assertTrue(named[path], path)
-            for key in text:gmatch('getText%("([%w_]+)"') do lu.assertEquals(texts[key], 2, key) end   -- en and de
+            for key in text:gmatch('getText%("(lotse_[%w_]+)"%)') do lu.assertEquals(texts[key], 2, key) end
+            for key in text:gmatch('words%("([%w_]+)"%)') do lu.assertEquals(texts["lotse_" .. key], 2, key) end
+        elseif path:match("^gui/") then
+            for key in text:gmatch('%$l10n_(lotse_[%w_]+)') do lu.assertEquals(texts[key], 2, path .. ": " .. key) end
         end
     end
 end
@@ -180,6 +189,7 @@ function TestGameMod:testItOnlyUsesWhatTheGameHas()
     local function has(global)
         return Luau.BASE[global] or Luau.LIBRARY[global] or ours[global] or rawget(env, global) ~= nil or game.knows(global)
                 or Game.OF_OTHER_MODS[global]
+            or Gui.NOT_IN_THE_ZIP[global] ~= nil
     end
     for _, name in ipairs(Build.list(ROOT .. "/game/FS25_Lotse/scripts")) do
         local source = Build.read(ROOT .. "/game/FS25_Lotse/scripts/" .. name .. ".lua")
@@ -194,6 +204,38 @@ function TestGameMod:testItOnlyUsesWhatTheGameHas()
             end
         end
     end
+end
+
+--- the class of the game's managers, where the game's scripts have it
+local MANAGERS = { g_gui = "Gui", g_fieldManager = "FieldManager", g_fillTypeManager = "FillTypeManager",
+                   g_fruitTypeManager = "FruitTypeManager", g_farmlandManager = "FarmlandManager", g_missionManager = "MissionManager",
+                   g_helperManager = "HelperManager", ["g_currentMission.aiSystem"] = "AISystem",
+                   ["g_currentMission.aiJobTypeManager"] = "AIJobTypeManager",
+                   ["g_currentMission.placeableSystem"] = "PlaceableSystem", ["g_currentMission.vehicleSystem"] = "VehicleSystem" }
+
+--- every function the mod calls on one of the game's objects (g_..., also through a local of it) is one the game's
+--- scripts call on it too, or that the class of that manager has (a manager the check rebuilds would hide a typo)
+function TestGameMod:testItOnlyCallsWhatTheGamesManagersHave()
+    needs()
+    local game = Game.new(SOURCE)
+    lu.assertTrue(game.calls("g_currentMission.aiSystem", "startJob"))
+    lu.assertFalse(game.calls("g_fieldManager", "getFieldz"))
+    local checked = 0
+    for _, name in ipairs(Build.list(ROOT .. "/game/FS25_Lotse/scripts")) do
+        local code = Luau.bare(Build.read(ROOT .. "/game/FS25_Lotse/scripts/" .. name .. ".lua"))
+        local aliases = {}
+        for alias, object in code:gmatch("local ([%a_][%w_]*) = (g_[%w_%.]+)[ \t]*[\r\n]") do aliases[alias] = object end
+        for receiver, method in code:gmatch("%f[%w_]([%a_][%w_%.]*):([%a_][%w_]*)%(") do
+            receiver = aliases[receiver] or receiver
+            if receiver:match("^g_") then
+                checked = checked + 1
+                local class = MANAGERS[receiver]
+                lu.assertTrue(game.calls(receiver, method) or class ~= nil and game.defines(class, method),
+                              name .. ": the game's scripts never call " .. receiver .. ":" .. method)
+            end
+        end
+    end
+    lu.assertTrue(checked > 30, checked)
 end
 
 function TestGameMod:testTheGamesMenuDoesNotOfferItWithoutACourse()

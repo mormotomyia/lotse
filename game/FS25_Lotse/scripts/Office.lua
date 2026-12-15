@@ -1,0 +1,103 @@
+--[[
+FS25_Lotse - Office
+Copyright (C) 2026 fs25-ai-perf contributors
+License: GNU General Public License v3.0 or later, see LICENSE.
+
+Brings the game and order.Desk together: reads the world for it, opens the windows with the key, keeps order and names
+with the savegame, lets its time pass. drive-lab/tests/test_game_windows.lua.
+
+  Office.desk                the one desk (order.Desk)
+  Office.look()              reads the player's rigs, fields and silos for it
+  Office.say(text)           a text of the desk in the player's language
+  Office.open()              the key: the window of the rig the player sits in, on foot the list
+  Office.rename(id, done, target)     asks for a name; then done(target)
+]]
+
+local Office = {}
+Lotse.Office = Office
+
+local LONGEST_NAME = 30
+
+local function words(key) return g_i18n:getText("lotse_" .. key) end
+
+function Office.say(text) return Lotse.require("order.Desk").say(words, text) end
+
+local function kinds()
+    local unloader = words("kindUnloader")
+    return { chopper = words("kindChopper"), combine = words("kindCombine"), loaderWagon = unloader, tipper = unloader,
+             hopper = unloader, augerWagon = words("kindAugerWagon") }
+end
+
+--- the vehicle the player drives; nil on foot
+local function seat()
+    local vehicle = g_localPlayer ~= nil and g_localPlayer:getCurrentVehicle() or nil
+    return vehicle ~= nil and vehicle.rootVehicle or nil
+end
+
+function Office.look()
+    local farmId, vehicle = g_localPlayer.farmId, seat()
+    Office.desk:look({ rigs = Lotse.Rigs.all(farmId), sitsIn = vehicle ~= nil and vehicle:getUniqueId() or nil,
+                       fields = Lotse.Places.fields(farmId), silos = Lotse.Places.silos(farmId) })
+end
+
+function Office.open()
+    if Office.desk == nil or g_gui:getIsGuiVisible() then return end
+    g_gui:showDialog(seat() ~= nil and LotseOrderWindow.NAME or LotseRigList.NAME)
+end
+
+function Office.rename(id, done, target)
+    local name = Office.desk:nameOf(id)
+    TextInputDialog.show(function(_, text, ok)
+        if ok then Office.desk:rename(id, text) end
+        done(target)
+    end, Office, name, words("renamePrompt"), words("renamePrompt"), LONGEST_NAME, g_i18n:getText("button_ok"))
+end
+
+---------------------------------------------------------------------------------------------------------------------
+-- with the map
+---------------------------------------------------------------------------------------------------------------------
+
+local function windows(folder)
+    g_gui:loadProfiles(folder .. "gui/guiProfiles.xml")
+    g_gui:loadGui(folder .. "gui/orderWindow.xml", LotseOrderWindow.NAME, LotseOrderWindow.new())
+    g_gui:loadGui(folder .. "gui/rigList.xml", LotseRigList.NAME, LotseRigList.new())
+end
+
+--- folder: the mod's
+function Office.load(folder)
+    local savegame = g_currentMission.missionInfo.savegameDirectory
+    Office.desk = Lotse.require("order.Desk").new({ words = kinds(), crews = Lotse.crews,
+                                                    saved = savegame ~= nil and Lotse.Savegame.load(savegame) or nil })
+    Office.seen = false
+    windows(folder)
+end
+
+function Office.delete() Office.desk = nil end
+
+function Office.save(missionInfo)
+    if Office.desk ~= nil and missionInfo.isValid then
+        Lotse.Savegame.save(missionInfo.savegameDirectory, Office.desk:saved())
+    end
+end
+
+--- every frame. The first time all vehicles and places of the savegame are there: what was at work goes on
+function Office.update(dt)
+    if Office.desk == nil or g_localPlayer == nil then return end
+    if not Office.seen then
+        Office.seen = true
+        Office.look()
+        Office.desk:resume()
+    end
+    for _, message in ipairs(Office.desk:update(dt / 1000)) do
+        g_currentMission:addIngameNotification(FSBaseMission.INGAME_NOTIFICATION_OK, Office.say(message))
+    end
+end
+
+--- the key, in a vehicle and on foot: the game registers these anew whenever the player changes between the two
+local function registerKey(component)
+    local _, id = g_inputBinding:registerActionEvent(InputAction.LOTSE_OPEN, component, function() Office.open() end, false, true, false, true)
+    g_inputBinding:setActionEventTextVisibility(id, false)
+end
+
+PlayerInputComponent.registerGlobalPlayerActionEvents = Utils.appendedFunction(PlayerInputComponent.registerGlobalPlayerActionEvents, registerKey)
+FSCareerMissionInfo.saveToXMLFile = Utils.prependedFunction(FSCareerMissionInfo.saveToXMLFile, Office.save)

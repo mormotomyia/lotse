@@ -9,7 +9,7 @@ License: GNU General Public License v3.0 or later, see LICENSE.
      options: what drive.Driver takes (speed (m/s), ...) and roundCorners (m, drive.Course). Single player or host.
   Lotse.crews   the table of calls of the order window (work.Crews): an order's chopper and unloaders driven by helpers of the
      game (LotseCrewJob), each frame in Main:update.
-There is no user interface yet. For trying it out the developer console (game.xml: <development><controls>) has
+The order and its windows: Office.lua. For trying a drive out the developer console (game.xml: <development><controls>) has
   lotseShow     what VehicleReader reads of the vehicle one sits in
   lotseDrive    drives that vehicle along an example: straight on, a bend to each side, then straight backwards
 drive-lab/tests/test_game_code.lua.
@@ -78,6 +78,7 @@ function Lotse.example(reader)
 end
 
 local Main = {}
+local folder = g_currentModDirectory
 
 function Main:loadMap()
     g_currentMission.aiJobTypeManager:registerJobType(LotseCourseJob.NAME, g_i18n:getText("lotse_jobTitle"), LotseCourseJob)
@@ -87,14 +88,17 @@ function Main:loadMap()
     Lotse.crews = Lotse.require("work.Crews").new(Lotse.crewGame)
     addConsoleCommand("lotseShow", "What FS25_Lotse reads of the vehicle you sit in", "show", self)
     addConsoleCommand("lotseDrive", "A helper drives the vehicle you sit in along an example course", "driveExample", self)
+    Lotse.Office.load(folder)
 end
 
---- each frame, on the server: the crews decide, their helpers (LotseCrewTask) drive
+--- each frame: the order windows; on the server the crews decide, their helpers (LotseCrewTask) drive
 function Main:update(dt)
+    Lotse.Office.update(dt)
     if g_server ~= nil and Lotse.crews ~= nil then Lotse.crews.update(dt / 1000) end
 end
 
 function Main:deleteMap()
+    Lotse.Office.delete()
     removeConsoleCommand("lotseShow")
     removeConsoleCommand("lotseDrive")
 end

@@ -6,7 +6,8 @@ License: GNU General Public License v3.0 or later, see LICENSE.
 A name for each rig, to tell several of the same kind apart (features/orders.feature). It gets one by what it is and a
 number; the player can change it.
 
-Names.new(words) -> names                words: by kind of rig, in the player's language ({ chopper = "Chopper", ... })
+Names.new(words, given) -> names         words: by kind of rig, in the player's language ({ chopper = "Chopper", ... });
+                                         given: names.given of an earlier one ({ [id] = name }), kept with the savegame
 names:of(rig) -> its name                rig = { id, kind, machine (what the game calls it), known (a name it had elsewhere:
                                          taken over if the player has given it one, not the machine's own) }
 names:set(rig, name) -> true, or false: that is no name
@@ -14,7 +15,7 @@ names:set(rig, name) -> true, or false: that is no name
 local Names = {}
 Names.__index = Names
 
-function Names.new(words) return setmetatable({ words = words, given = {} }, Names) end
+function Names.new(words, given) return setmetatable({ words = words, given = given or {} }, Names) end
 
 local function trimmed(name) return (name or ""):match("^%s*(.-)%s*$") end
 

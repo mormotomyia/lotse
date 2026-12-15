@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8" standalone="no" ?>
+<GUI onOpen="onOpen" onClose="onClose" onCreate="onCreate">
+    <GuiElement profile="newLayer"/>
+    <GuiElement profile="fs25_dialogBg" size="1120px 460px" anchors="0.5 0.5 0.5 0.5">
+        <ThreePartBitmap profile="fs25_dialogBgMiddleSmall"/>
+        <ThreePartBitmap profile="fs25_dialogBgTopSmall"/>
+        <ThreePartBitmap profile="fs25_dialogBgBottom"/>
+
+        <GuiElement profile="fs25_dialogContentContainer">
+            <Text profile="lotse_title" text="$l10n_lotse_windowTitle"/>
+            <ThreePartBitmap profile="lotse_line" position="0px -66px"/>
+
+            <Text profile="lotse_label" position="40px -86px" text="$l10n_lotse_rigHeader"/>
+            <Text profile="lotse_head" position="200px -86px" id="rigName"/>
+            <Text profile="lotse_textGrey" position="200px -114px" id="rigMachine"/>
+            <Text profile="lotse_doing" position="200px -138px" id="rigDoing"/>
+
+            <ThreePartBitmap profile="lotse_lineSoft" position="0px -174px"/>
+
+            <Text profile="lotse_label" position="40px -190px" text="$l10n_lotse_columnOrder"/>
+            <Text profile="lotse_head" position="200px -190px" id="orderName"/>
+            <Text profile="lotse_label" position="40px -220px" text="$l10n_lotse_withLabel" id="withLabel"/>
+            <Text profile="lotse_text" position="200px -222px" id="orderWith"/>
+            <Text profile="lotse_label" position="40px -257px" text="$l10n_lotse_siloLabel" id="siloLabel"/>
+            <MultiTextOption profile="lotse_option" position="200px -254px" id="siloOption" onClick="onClickSilo" focusInit="onOpen"/>
+
+            <Text profile="lotse_notes" position="40px -302px" id="notes"/>
+        </GuiElement>
+
+        <BoxLayout profile="fs25_dialogButtonBox" id="buttonBox">
+            <Button profile="buttonCancel" text="$l10n_lotse_replaceNow" id="replaceButton" onClick="onClickReplace"/>
+            <Bitmap profile="fs25_dialogButtonBoxSeparator" id="replaceLine"/>
+            <Button profile="buttonOK" text="$l10n_lotse_putIn" id="firstButton" onClick="onClickFirst"/>
+            <Bitmap profile="fs25_dialogButtonBoxSeparator" id="firstLine"/>
+            <Button profile="buttonActivate" text="$l10n_lotse_start" id="startButton" onClick="onClickStart"/>
+            <Bitmap profile="fs25_dialogButtonBoxSeparator" id="startLine"/>
+            <Button profile="lotse_buttonExtra1" text="$l10n_lotse_rename" id="renameButton" onClick="onClickRename"/>
+            <Bitmap profile="fs25_dialogButtonBoxSeparator" id="renameLine"/>
+            <Button profile="lotse_buttonExtra2" text="$l10n_lotse_rigs" id="rigsButton" onClick="onClickRigs"/>
+            <Bitmap profile="fs25_dialogButtonBoxSeparator" id="rigsLine"/>
+            <Button profile="buttonBack" text="$l10n_lotse_back" onClick="onClickBack"/>
+        </BoxLayout>
+    </GuiElement>
+</GUI>

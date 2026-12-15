@@ -15,6 +15,7 @@ package.path = ROOT .. "/game/check/?.lua;" .. package.path
 local Build = dofile(ROOT .. "/game/build.lua")
 local Game = require("game")
 local Vehicle = require("vehicle")
+local Gui, Farm = require("gui"), require("farm")
 
 local DT = 16
 local SOURCE, FOLDER = Game.source(), Game.folder()
@@ -33,6 +34,9 @@ local function crew()
     if not SOURCE or not FOLDER then lu.skip("no game (tools/build-lotse.ps1)") end
     if not readable(CARGOS .. ".xml") then lu.skip("no Claas Cargos 750 in build/vehicles") end
     local game = Game.new(SOURCE)
+    -- (with its GUI and the farm: the mod's windows load with the map)
+    Gui.install(game, { folder = FOLDER, files = Build.files(ROOT) })
+    Farm.install(game, FOLDER)
     local env = game.loadMod("FS25_Lotse", Build.files(ROOT))
     for _, listener in ipairs(game.listeners) do listener:loadMap("map") end
     local function base(path, more)
