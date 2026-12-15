@@ -21,26 +21,26 @@ the corner inside) leaves the field outward over its edge, to the way round it, 
   nearest place where a track joins the road (FieldAccess.exits: both ends of each side, 6 m from the corners), by road to
   the silo from there (Trips:exitWay), back by the gate.
 
-## Measured: the sweep (notes/headland-tools/sweep.lua, 90 runs, on d736407)
+## Measured: the sweep (notes/headland-tools/sweep.lua, 90 runs, on 601b0a5 = the code of 0fbefd0)
 5 fields (120x130, 120x200, 160x220, 200x300, 230x180) x gate in the long side, the near and the far short side x
 { 2 unloaders with Fendt 1050 + Cargos 750, Fendt 930 + Cargos 760, Axion 960 + Cargos 750, Axion 960 + Cargos 760;
 1 and 3 unloaders with Fendt 1050 + Cargos 750 }, open ground 20 m, yard 80 m off, 20 s to unload.
-- 90 of 90 clean (39e94ed: 79, f900b31: 88): all in the wagons, no maize driven down, nobody touched, no breach of rule A,
-  nobody off the field but by the gate or over its edge onto the open ground.
+- 90 of 90 clean (39e94ed: 79): all in the wagons, no maize driven down, nobody touched, no breach of rule A, nobody off
+  the field but by the gate or over its edge onto the open ground.
 - Whole field, gate in the long side, Fendt 1050 + Cargos 750, unloaders 1 / 2 / 3: 120x130 1717 / 1338 / 1338 s,
   120x200 2502 / 1798 / 1770 s, 160x220 3846 / 2673 / 2607 s, 200x300 6759 / 4420 / 4133 s, 230x180 4508 / 2976 / 2983 s.
 
-## By road (notes/headland-tools/road.lua, the field at 1056.25, -1512 on networks/savegame3-snapshot.xml, Fendt 1050 + Cargos 750, 60 s to unload)
-The road runs along the far side only (and past the far ends of the long sides).
-- Clean: 120x200 with 2 (1933 s) and with 3 (1710 s), 160x220 with 2 (2903 s); 120x130 at -1464.5 (TestHeadland.testByARoad).
-- Red, as on 39e94ed: 120x200 with one unloader (round 1: alone behind the standing chopper, no way past it to a place to
-  leave; @wanted "One unloader on a big field"); 230x180 (full at the near right corner, no road near there, and with no
-  open ground round the field no other way: the user's "open nearly everywhere" would need open ground by road fields too);
-  200x300 (the gate in the left side: the second one drives into the maize at t = 31 s, 461 m^2: not looked into).
-- 120x130 at -1512 has no road within 90 m.
+## By road (notes/headland-tools/road.lua, networks/savegame3-snapshot.xml, Fendt 1050 + Cargos 750, 60 s to unload, open ground 20 m round the field: OPEN=0 none)
+Decided by the user: the field is open outward by roads too. The road of the network runs along one side only there.
+- Clean (0fbefd0): 120x200 with 1 (3509 s), with 2 (1972 s), 160x220 with 2 (2962 s), 230x180 with 2 (3391 s), all at
+  (1056.25, -1512); 200x300 with 2 at (1116.25, -1572) (4669 s); 120x130 with 2 at (1056.25, -1464.5) (1317 s).
+- Red: 120x200 with 3: rule A twice at t = 820 s, down to 4.38 m of 5 m (round 2: the third one, come in by the gate on
+  the far side on its way to a place beside row 10, stands on the outer lane 3.5 m beside the lane of the one at the pipe,
+  ahead of the crew). Without open ground (OPEN=0) that run is clean (1710 s).
+- At (1056.25, -1512) 200x300 lies over 67 nodes of the network (a road through the field): the lab refuses that now.
 
 ## What is red
-Nothing in the sweep or the suite (703 tests on d736407, all green). By road: the three runs above.
+Nothing in the sweep or the suite (705 tests on 0fbefd0, all green). By road: 120x200 with three unloaders.
 
 ## Fixed on 2026-12-15, second helper (TDD, one commit each)
 - 25bf366 The wagon at the pipe is not full just before the end of a row: it counted as lasting below 99.9 % reckoned,
@@ -57,6 +57,11 @@ Nothing in the sweep or the suite (703 tests on d736407, all green). By road: th
   level with the header, gap -0.08 m). Changing before the corner (5c3bd4d) halted the chopper before many corners and
   turned 10 sweep runs red; instead, while the chopper backs up nothing flows, so the pipe aims further forward into the
   wagon and it stands with its front 1 m behind the header (Rows:standsAt, clearOfHeader).
+- 12687f2 Open ground round a field by a road too (field.openAround): a full one goes over the edge and along the open
+  ground to the nearest place where a track joins the road (Rows:outward with an exit; Rows:isOpen).
+- 601b0a5 A way back that comes onto the lane ahead of the crew does not turn round on that lane 12 to 72 m beyond its
+  place (Rows:wayBack; 230x180 by road broke rule A). Keeping it off the whole lane ahead cost 11 sweep runs their way.
+- 0fbefd0 The lab refuses a field over the road network (the 200x300 run by road had a road through it).
 
 ## Fixed on the way (2026-12-15, first helper)
 - Rows:uncut took the whole last row of the first round as standing, also what was cut of it already.
@@ -68,7 +73,7 @@ Nothing in the sweep or the suite (703 tests on d736407, all green). By road: th
 - The lab: a way planned anew shorter than before no longer crashes the measuring (Course.project with a hint past its end).
 
 ## Next steps
-1. By road: the three red runs above (open ground round road fields? the second one into the maize at a side gate).
+1. By road with open ground: 120x200 with three unloaders (the third one waits too close to the crew's lane on round 2).
 2. test_game_loader-level checks of the new code (Trips is not in the game yet).
 3. The challenge in tools/make_beside.lua and the viewer of one whole field (tools/make_viewer.lua): not made.
 4. Squash the "wip" commits before merging.
