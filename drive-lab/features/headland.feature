@@ -77,9 +77,9 @@ Feature: The chopper cuts the headland itself (lesson 5: driving together)
   Scenario: Nearly full before a corner through the maize  [TestHeadland.testNearlyFullChangesBeforeTheCorner]
     Given a field of 160 m by 220 m and Axion 960s with Cargos 760s
     When the one at the pipe would be so full at a corner through the maize that it stood with its front beside the header
-    (the fuller, the further back the pipe aims, the further ahead it stands; it cannot stand further back, the pipe would not reach)
-    Then the next one takes over before that corner
-    And nobody comes closer to the chopper than rule A allows
+    (the fuller, the further back into its wagon the pipe aims, the further ahead it stands)
+    Then while the chopper backs up it stands further back, the pipe aiming further forward into its wagon: nothing flows then
+    And its front stays behind the header, nobody comes closer to the chopper than rule A allows
 
   Scenario: One unloader, and three  [TestHeadland.testOneUnloaderAndThree]
     Given a field of 120 m by 130 m

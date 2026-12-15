@@ -707,28 +707,18 @@ function Rows:standsAt(i, k, fill)
     local most = u.lateral * math.tan(chopper.pipe.maxAngle - B.angleMargin - pi / 2) - 0.5
     if least > most then return nil, "the pipe does not reach that far while the chopper backs up" end
     -- (as far back as the pipe reaches: a full one's front is that much ahead, and the chopper's header goes to the end of the row)
-    return self:place(k, fill, from + min(most, least + 0.3))
-end
-
---- how full unloader k may be at most at the end of row i to stand beside the chopper in the corner through the maize after it
---- (Rows:standsAt): the fuller, the further back into its wagon the pipe aims, the further ahead it stands; its front has to
---- stay `clearOfHeader` m behind the header, its way round the outside bends towards the chopper there (rule A) -> 0..1
-function Rows:holdsInCorner(i, k)
-    local row, nextRow, u = self.rows[i], self.rows[i + 1], self.units[k]
-    if not nextRow or not nextRow.curve or row.pass.opens or nextRow.pass.opens then return 1 end
-    local most = row.workTo + self.vehicle.headerAhead - self.D.clearOfHeader
-    local function clear(fill)
-        local s = self:standsAt(i, k, fill)
-        return not s or s + u.rig.tractorFront <= most
-    end
-    if clear(1) then return 1 end
-    if not clear(0) then return 0 end
-    local lo, hi = 0, 1
+    local at = from + min(most, least + 0.3)
+    -- (nothing flows while the chopper backs up: the pipe may aim further forward into its wagon than its fill has it, so
+    -- that it stands further back, its front `clearOfHeader` m behind the header: its way round the outside bends towards
+    -- the chopper right there, rule A; else nearly full it stood level with the header)
+    local front = row.workTo + chopper.headerAhead - D.clearOfHeader - u.rig.tractorFront
+    if self:place(k, fill, at) <= front then return self:place(k, fill, at) end
+    local lo, hi = 0, fill
     for _ = 1, 12 do
         local m = (lo + hi) / 2
-        if clear(m) then lo = m else hi = m end
+        if self:place(k, m, at) <= front then lo = m else hi = m end
     end
-    return lo
+    return self:place(k, lo, at)
 end
 
 --- unloader k's bend on the outside of the chopper's into the next row, from its line beside row i onto its lane there; stands: where it is
