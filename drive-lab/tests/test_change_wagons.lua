@@ -74,3 +74,27 @@ function TestChangeWagons:testMoreMaizeThanExpected()
     assertAllInTheWagons(r)
     lu.assertTrue(leftWith(r) > 0.99)
 end
+
+function TestChangeWagons:testNotFullJustBeforeTheEndOfARow()
+    local RowTeam, Beside = require("team.RowTeam"), require("team.Beside")
+    local capacity, litres, width = 51000, 10, 7.5
+    local perMetre = width * litres / capacity
+    -- nobody behind the one at the pipe, 12 m before it falls back into its bend at the end of a row of 145 m
+    local function crew(fillAtTheEnd)
+        local cut = 110
+        local row = { maize = 145, length = 145, pass = { width = width }, bendFrom = 125 }
+        local c = setmetatable({ rows = { rows = { row, { maize = 100, length = 100, pass = { width = width } } } },
+                                 rigs = { { trailerSpec = { load = { capacity = capacity } } } }, models = {}, litres = litres,
+                                 fills = { fillAtTheEnd - (145 - cut) * perMetre }, lead = 1, field = { gate = {} } },
+                { __index = RowTeam })
+        c.models[1] = c.rigs[1]
+        function c:alongRow() return 114 end
+        function c:toEnd() return 145 - cut end
+        return c, cut
+    end
+    -- (it stops at Beside's fullFill: reckoned just below that, it would be full a few metres before the end of the row)
+    local c, cut = crew(Beside.DEFAULTS.fullFill + 0.0005)
+    lu.assertTrue(c:isFullNow(1, cut), "full before the end of the row, as it falls back into its bend")
+    c, cut = crew(0.98)
+    lu.assertFalse(c:isFullNow(1, cut), "it lasts")
+end

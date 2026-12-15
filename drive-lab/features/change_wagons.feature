@@ -55,4 +55,10 @@ Feature: The wagon at the pipe is full, the next one takes over (lesson 5: drivi
     Then it drives off at once, and the chopper waits until the next one is there
     And none of the maize is lost
 
+  # (2026-12-15: reckoned 99.85 % full at the end of a row it was full 0.5 m before it, the crew stood in its turn)
+  Scenario: Not full just before the end of a row  [TestChangeWagons.testNotFullJustBeforeTheEndOfARow, TestHeadland.testOutOverTheEdgeOnTheSecondRound]
+    Given nobody is behind the one at the pipe, and as reckoned its wagon would be all but full at the end of the row
+    Then it counts as full where it begins to fall back into its bend, and the next one takes over there
+    And it is not full a few metres before the end of the row, with the crew already turning
+
   # The full one unloads and comes back, the places worked out again on the way: silo_trips.feature

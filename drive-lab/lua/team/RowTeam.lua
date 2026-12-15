@@ -1223,7 +1223,7 @@ function RowTeam:isFullNow(i, cut)
     -- (soon it begins to turn, and the wagon will not hold the rest of the row)
     local perMetre = r.pass.width * self.litres / self.rigs[lead].trailerSpec.load.capacity
     return self.fills[lead] >= Beside.DEFAULTS.fullFill
-            or r.bendFrom ~= nil and here > r.bendFrom - 12 and self.fills[lead] + (r.maize - cut) * perMetre > (throughNext and D.holds or 0.999)
+            or r.bendFrom ~= nil and here > r.bendFrom - 12 and self.fills[lead] + (r.maize - cut) * perMetre > (throughNext and D.holds or Changes.DEFAULTS.enough)
             -- (round a corner through the maize it begins to fall back long before the end of the row)
             or throughNext and r.bendFrom ~= nil and here > r.bendFrom - 12 and not self:canTurn()
             or self:toEnd() < D.holdAt + 3 and cut > D.lastsOut and not self:canTurn()
