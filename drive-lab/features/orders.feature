@@ -44,8 +44,10 @@ Feature: An order: a field, what is to be done there, and the vehicles for it
     Then not from its make: a wagon that takes only chopped crop, one that takes grain too, one with a pipe
     And a tractor alone is none
 
-  Scenario: The silo  [TestPlaces.testTheNearestSiloThatTakesIt, TestDesk.testTheSilo]
+  # (the user, 2026-12-15: bunker silos in the first version too; he compacts himself, the Lotse only tips)
+  Scenario: The silo  [TestPlaces.testTheNearestSiloThatTakesIt, TestDesk.testTheSilo, TestGameWindows.testChoosingTheSilo]
     Then the order has the nearest silo that takes the crop and that one gets to, and the player can choose another one
+    And bunker silos open for filling are among them, as well as the places that take the crop
 
   Scenario: A rig that cannot be used says why  [TestDesk.testARigThatCannotBeUsed, TestDeskTexts.testEveryReasonOfTheReader]
     Given the player sits in a rig the Lotse cannot drive
@@ -61,7 +63,7 @@ Feature: An order: a field, what is to be done there, and the vehicles for it
 
   # (decided by the user, 2026-12-15: rigs are added to a running order; taken out of it they are not, an unloader is
   # paused instead. A harvester is not added while it runs: the first version has one harvester)
-  Scenario: Rigs are added to a running order  [TestDesk.testAddedToARunningOrder]
+  Scenario: Rigs are added to a running order  [TestDesk.testAddedToARunningOrder, TestGameWindows.testAddedToARunningOrder]
     Given an order at work
     When the player sits in a free unloader and puts it in
     Then it belongs to the order, and whoever drives takes it on at once
@@ -73,9 +75,16 @@ Feature: An order: a field, what is to be done there, and the vehicles for it
     Then a running order can be ended; it is as it was before it started
     And when the field is done the player gets a message, and the rigs are free
 
-  Scenario: Order and names are kept with the savegame  [TestDesk.testKeptWithTheSavegame, TestDesk.testOfASavegameOnlyWhatIsStillThere]
+  Scenario: Order and names are kept with the savegame  [TestDesk.testKeptWithTheSavegame, TestDesk.testOfASavegameOnlyWhatIsStillThere, TestGameWindows.testSavedAndLoaded]
     Then both are there again when the game is loaded, without the rigs that are gone
     And an order that was at work goes on, and who was paused still is
+
+  Scenario: The windows in the game  [TestGameWindows.testTheKeyInARigAndOnFoot, TestGameWindows.testWhatItReadsOfTheGame, TestGameWindows.testEachButtonByMouseAndByKey, TestGameWindows.testRenaming, TestGameWindows.testGettingIn]
+    Given the game's own window scripts, and the player's vehicles read from their own files
+    When the player presses the Lotse's key in a rig
+    Then the window of that rig opens, and on foot the list of all rigs
+    And every button is pressed by the mouse and by its key: Enter, Space, Backspace, X, C, Esc
+    And a rig is renamed in the game's own dialog for a name, and a button in the list takes him into that rig
 
   Scenario: An order without a harvester cannot start  [TestOrder.testWithoutAHarvesterItCannotStart]
     Given an order "harvest" with two unloaders and no forage harvester or combine

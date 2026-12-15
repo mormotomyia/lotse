@@ -672,11 +672,13 @@ end
 
 function Screen:move(x, y) self.G.g_gui:mouseEvent(x, y, false, false, "MOUSE_BUTTON_NONE") end
 
---- the left button down and up in the middle of an element
+--- the left button down and up in the middle of an element, a frame or so in between (the arrows of an option go on in
+--- that frame)
 function Screen:click(element)
     local x, y = element.absPosition[1] + element.absSize[1] / 2, element.absPosition[2] + element.absSize[2] / 2
     self:move(x, y)
     self.G.g_gui:mouseEvent(x, y, true, false, "MOUSE_BUTTON_LEFT")
+    self:wait(50)
     self.G.g_gui:mouseEvent(x, y, false, true, "MOUSE_BUTTON_LEFT")
     self:wait(50)
 end

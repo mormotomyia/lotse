@@ -1,0 +1,388 @@
+--[[
+The order window and the list of rigs in the game's own GUI (features/orders.feature, "The windows in the game"): the mod
+as it is built, its windows loaded, laid out and drawn by the game's GUI scripts (game/check/gui.lua), a farm with a
+field, silos and real vehicles from their own files (game/check/farm.lua). What the windows show is order.Desk's
+(test_order_desk.lua); here: that the game part reads the game right, shows it and passes on what is pressed.
+
+Skipped where there is no game: tools/build-lotse.ps1 unpacks its scripts and the user's Claas Cargos 750 into build/.
+]]
+local lu = require("luaunit")
+
+local ROOT = LAB .. "/.."
+package.path = ROOT .. "/game/check/?.lua;" .. package.path
+local Build = dofile(ROOT .. "/game/build.lua")
+local Game, Gui, Farm, Vehicle = require("game"), require("gui"), require("farm"), require("vehicle")
+
+local SOURCE, FOLDER = Game.source(), Game.folder()
+local CARGOS = ROOT .. "/build/vehicles/cargos750"
+local FENDT = "/data/vehicles/fendt/vario1000/vario1000"
+local JAGUAR = "/data/vehicles/claas/jaguar990TT/jaguar990TT"
+
+local function readable(path)
+    local f = io.open(path, "rb")
+    if f then f:close() end
+    return f ~= nil
+end
+
+local function needs()
+    if not SOURCE then lu.skip("the game's scripts are not in build/gamesource (tools/build-lotse.ps1)") end
+    if not FOLDER then lu.skip("no installed game") end
+    if not readable(CARGOS .. ".xml") then lu.skip("no Claas Cargos 750 in build/vehicles") end
+end
+
+local files
+local function modFiles()
+    files = files or Build.files(ROOT)
+    return files
+end
+
+--- crews that do what they are told and write it down
+local function crews(Lotse)
+    local said = {}
+    for _, name in ipairs({ "start", "stop", "pause", "replace", "goOn", "add" }) do
+        Lotse.crews[name] = function(_, id, how)
+            said[#said + 1] = table.concat({ name, id, how }, " ")
+            return true
+        end
+    end
+    Lotse.crews.reaches = function() return nil end
+    Lotse.crews.isDone = function() return false end
+    return said
+end
+
+--- the game with the mod, a map loaded: field 12 with ripe maize, a bunker silo and a biogas plant, and the player's
+--- vehicles: a Jaguar 990, two Fendt 1050 with a Cargos 750 each, a Fendt 1050 alone.
+--- q: language ("en"), saved (files of a savegame, as gui.saved has them), savegame (its folder)
+local function play(q)
+    q = q or {}
+    local game = Game.new(SOURCE)
+    game.language = q.language or "en"
+    Gui.install(game, { folder = FOLDER, files = modFiles(), saved = q.saved })
+    local farm = Farm.install(game, FOLDER)
+    game.G.g_currentMission.missionInfo.savegameDirectory = q.savegame
+    local env = game.loadMod("FS25_Lotse", modFiles())
+    game.texts.button_ok = "OK"
+    for _, listener in ipairs(game.listeners) do listener:loadMap("map") end
+    -- (the game registers the player's keys when he is on foot or gets into a vehicle)
+    game.G.PlayerInputComponent.registerGlobalPlayerActionEvents({})
+
+    farm:field(12, { x = 0, z = 0, size = 200, fruit = "MAIZE" })
+    farm:bunker("bunker", "Fahrsilo Hof", { x = 400, z = 0 })
+    farm:silo("biogas", "Biogasanlage", { x = -800, z = 0, fills = "CHAFF" })
+    farm:silo("grain", "Getreidesilo", { x = 300, z = 0, fills = "WHEAT MAIZE" })
+    local lab = { game = game, env = env, farm = farm, G = game.G, Office = env.Lotse.Office, said = crews(env.Lotse) }
+    local function load(path, specs)
+        local v = Vehicle.load(game, { xml = path .. ".xml", i3d = path .. ".i3d", specs = specs })
+        farm:abilities(v, path .. ".xml")
+        return v
+    end
+    lab.jaguar = farm:vehicle("jaguar", load(FOLDER .. JAGUAR, { "spec_combine" }))
+    farm:place(lab.jaguar, -20, 0)
+    for i, x in ipairs({ 10, 20 }) do
+        local tractor = load(FOLDER .. FENDT)
+        Vehicle.attach(game, tractor, load(CARGOS), "trailerLow")
+        lab["fendt" .. i] = farm:vehicle("fendt" .. i, tractor)
+        farm:place(tractor, x, 10)
+    end
+    lab.alone = farm:vehicle("alone", load(FOLDER .. FENDT))
+    farm:place(lab.alone, 30, 10)
+    return lab
+end
+
+--- the player in a vehicle (nil: on foot)
+local function sit(lab, vehicle) lab.G.g_localPlayer.vehicle = vehicle end
+
+--- the key of the mod, then the window that is open on top
+local function key(lab)
+    lab.game.gui:key("LOTSE_OPEN")
+    lab.game.gui:wait(300)
+    return lab.game.gui:top()
+end
+
+local function isA(window, class) return window ~= nil and getmetatable(window).__index == class end
+
+--- a key of the menus -> the button it pressed
+local function press(lab, action)
+    lab.game.gui:press(action)
+    return lab.game.gui.lastPressed
+end
+
+local function click(lab, element)
+    lab.game.gui:click(element)
+    lab.game.gui:wait(300)
+end
+
+local function shown(w)
+    return { name = w.rigName.text, machine = w.rigMachine.text, doing = w.rigDoing.text, order = w.orderName.text,
+             with = w.orderWith.text, notes = w.notes.text }
+end
+
+local function visible(element)
+    while element ~= nil do
+        if not element.visible then return false end
+        element = element.parent
+    end
+    return true
+end
+
+--- the buttons below that can be pressed: { [id] = text }
+local function pressable(w)
+    local out = {}
+    for _, id in ipairs({ "first", "start", "replace", "rename", "rigs" }) do
+        local b = w[id .. "Button"]
+        if visible(b) and not b.disabled then out[id] = b.text end
+    end
+    return out
+end
+
+TestGameWindows = {}
+
+-- Scenario: The windows in the game
+function TestGameWindows:testTheKeyInARigAndOnFoot()
+    needs()
+    local lab = play()
+    lu.assertTrue(lab.game.actions.LOTSE_OPEN)
+    sit(lab, lab.fendt1)
+    lu.assertTrue(isA(key(lab), lab.env.LotseOrderWindow))
+    -- open, the key opens nothing more
+    key(lab)
+    lu.assertEquals(#lab.G.g_gui.dialogs, 1)
+    press(lab, "MENU_BACK")
+    lu.assertNil(lab.game.gui:top())
+    -- on foot: the list
+    sit(lab, nil)
+    lu.assertTrue(isA(key(lab), lab.env.LotseRigList))
+    -- (in a tool hung on to a vehicle: the window of the whole rig)
+    lab.G.g_gui:closeAllDialogs()
+    sit(lab, lab.fendt1.childVehicles[2])
+    lu.assertEquals(shown(key(lab)).machine, "1000 Vario + CARGOS 750")
+end
+
+function TestGameWindows:testWhatItReadsOfTheGame()
+    needs()
+    local lab = play()
+    local rigs = {}
+    for _, rig in ipairs(lab.env.Lotse.Rigs.all(1)) do rigs[rig.id] = rig end
+    lu.assertEquals({ rigs.jaguar.kind, rigs.jaguar.machine }, { "chopper", "JAGUAR 990 TERRA TRAC" })
+    lu.assertEquals({ rigs.fendt1.kind, rigs.fendt1.machine, rigs.fendt1.plain }, { "loaderWagon", "1000 Vario + CARGOS 750", "1000 Vario" })
+    lu.assertTrue(rigs.fendt1.capacity > 40000, rigs.fendt1.capacity)
+    lu.assertNil(rigs.alone.kind)
+    lu.assertNil(rigs.jaguar.trouble)
+    lu.assertNil(rigs.fendt1.trouble)
+    -- a name given in AutoDrive
+    rawset(lab.fendt2, "ad", { stateModule = { getName = function() return "Max" end } })
+    lu.assertEquals(lab.env.Lotse.Rigs.all(1)[3].known, "Max")
+
+    local fields = lab.env.Lotse.Places.fields(1)
+    lu.assertEquals(#fields, 1)
+    lu.assertEquals({ fields[1].id, fields[1].crop.name, fields[1].crop.chopped, fields[1].crop.threshed }, { 12, "MAIZE", "CHAFF", "MAIZE" })
+    local silos = {}
+    for _, silo in ipairs(lab.env.Lotse.Places.silos(1)) do silos[silo.name] = silo end
+    lu.assertTrue(silos["Fahrsilo Hof"].takes("CHAFF"))
+    lu.assertFalse(silos["Fahrsilo Hof"].takes("WHEAT"))
+    lu.assertTrue(silos["Biogasanlage"].takes("CHAFF"))
+    lu.assertFalse(silos["Getreidesilo"].takes("CHAFF"))
+    -- a bunker silo that is closed takes nothing
+    lab.farm.bunkers[1].spec_bunkerSilo.bunkerSilo.state = lab.G.BunkerSilo.STATE_CLOSED
+    for _, silo in ipairs(lab.env.Lotse.Places.silos(1)) do
+        if silo.name == "Fahrsilo Hof" then lu.assertFalse(silo.takes("CHAFF")) end
+    end
+end
+
+--- each button by mouse and by its key; Enter, Space, Backspace, X, C, Esc
+function TestGameWindows:testEachButtonByMouseAndByKey()
+    needs()
+    local lab = play()
+    local desk = lab.Office.desk
+    sit(lab, lab.jaguar)
+    local w = key(lab)
+    lu.assertEquals(shown(w), { name = "Chopper 1", machine = "JAGUAR 990 TERRA TRAC", doing = "This rig would chop",
+                                order = "Suggested: Field 12 · chop Mais", with = "", notes = "" })
+    lu.assertEquals(pressable(w), { first = "MAKE ORDER", rename = "RENAME", rigs = "RIGS" })
+    click(lab, w.firstButton)
+    lu.assertEquals(shown(w).with, "Chopper 1")
+    lu.assertIs(press(lab, "MENU_ACCEPT"), w.firstButton)
+    lu.assertNil(desk.order, "taken out again: no order")
+    press(lab, "MENU_ACCEPT")
+    lu.assertEquals(shown(w).doing, "In the order: chops")
+    lu.assertEquals(shown(w).notes, "Somebody to haul the crop away is missing.")
+    press(lab, "MENU_BACK")
+
+    -- the wagons
+    sit(lab, lab.fendt1)
+    w = key(lab)
+    lu.assertEquals(shown(w).doing, "This rig would haul the crop away")
+    click(lab, w.firstButton)
+    sit(lab, lab.fendt2)
+    lab.G.g_gui:closeAllDialogs()
+    w = key(lab)
+    press(lab, "MENU_ACCEPT")
+    lu.assertEquals(shown(w).with, "Chopper 1, Unloader 1, Unloader 2")
+    lu.assertEquals(shown(w).notes, "")
+
+    -- started by Space, paused by Enter, replaced by Backspace, on again, stopped
+    lu.assertIs(press(lab, "MENU_ACTIVATE"), w.startButton)
+    lu.assertEquals(desk.order.state, "running")
+    lu.assertEquals(pressable(w), { first = "PAUSE", start = "END IT", rigs = "RIGS" })
+    press(lab, "MENU_ACCEPT")
+    lu.assertEquals(shown(w).doing, "paused, replaced in 30 s")
+    lu.assertIs(press(lab, "MENU_CANCEL"), w.replaceButton)
+    lu.assertEquals(shown(w).doing, "paused, replaced")
+    click(lab, w.firstButton)
+    click(lab, w.startButton)
+    lu.assertEquals(desk.order.state, "ready")
+    lu.assertEquals(lab.said, { "start", "pause fendt2", "replace fendt2", "goOn fendt2 next", "stop" })
+
+    -- X: another name, C: the list, Esc back to the window
+    lu.assertIs(press(lab, "MENU_EXTRA_1"), w.renameButton)
+    lu.assertEquals(#lab.game.gui.asked, 1)
+    lab.game.gui.asked[1].no()
+    lu.assertIs(press(lab, "MENU_EXTRA_2"), w.rigsButton)
+    lu.assertTrue(isA(lab.game.gui:top(), lab.env.LotseRigList))
+    press(lab, "MENU_BACK")
+    lu.assertIs(lab.game.gui:top(), w)
+    click(lab, w.rigsButton)
+    lu.assertTrue(isA(lab.game.gui:top(), lab.env.LotseRigList))
+end
+
+-- Scenario: Rigs are added to a running order
+function TestGameWindows:testAddedToARunningOrder()
+    needs()
+    local lab = play()
+    sit(lab, lab.jaguar)
+    press(lab, key(lab) and "MENU_ACCEPT")
+    lab.G.g_gui:closeAllDialogs()
+    sit(lab, lab.fendt1)
+    local w = key(lab)
+    press(lab, "MENU_ACCEPT")
+    press(lab, "MENU_ACTIVATE")
+    lab.G.g_gui:closeAllDialogs()
+    sit(lab, lab.fendt2)
+    w = key(lab)
+    lu.assertEquals(pressable(w), { first = "PUT IT IN", start = "END IT", rigs = "RIGS" })
+    press(lab, "MENU_ACCEPT")
+    lu.assertEquals(lab.said, { "start", "add fendt2" })
+    lu.assertEquals(shown(w).with, "Chopper 1, Unloader 1, Unloader 2")
+    lu.assertEquals(pressable(w).first, "PAUSE")
+end
+
+function TestGameWindows:testChoosingTheSilo()
+    needs()
+    local lab = play()
+    sit(lab, lab.jaguar)
+    local w = key(lab)
+    press(lab, "MENU_ACCEPT")
+    local option = w.siloOption
+    lu.assertTrue(visible(option))
+    -- the bunker silo, the nearest, and the plant; not the grain silo
+    lu.assertEquals(#option.texts, 2)
+    lu.assertStrContains(option.texts[1], "Fahrsilo Hof")
+    lu.assertStrContains(option.texts[2], "Biogasanlage")
+    lu.assertEquals(lab.Office.desk.order.silo.id, "bunker")
+    click(lab, option.rightButtonElement)
+    lu.assertEquals(lab.Office.desk.order.silo.id, "biogas")
+    lu.assertEquals(option.state, 2)
+    -- a running order keeps its silo
+    sit(lab, lab.fendt1)
+    lab.G.g_gui:closeAllDialogs()
+    w = key(lab)
+    press(lab, "MENU_ACCEPT")
+    press(lab, "MENU_ACTIVATE")
+    lu.assertTrue(w.siloOption.disabled)
+    lu.assertEquals(#w.siloOption.texts, 1)
+    lu.assertStrContains(w.siloOption.texts[1], "Biogasanlage")
+end
+
+function TestGameWindows:testRenaming()
+    needs()
+    local lab = play()
+    sit(lab, lab.fendt1)
+    local w = key(lab)
+    click(lab, w.renameButton)
+    local asked = lab.game.gui.asked[1]
+    lu.assertEquals({ asked.text, asked.most }, { "Unloader 1", 30 })
+    asked.ok("Hansi")
+    lu.assertEquals(shown(w).name, "Hansi")
+    -- in the list: the selected row
+    click(lab, w.rigsButton)
+    local list = lab.game.gui:top()
+    lu.assertEquals(list:chosenRow().name, "Chopper 1")
+    lab.game.gui:press("MENU_AXIS_UP_DOWN", -1)
+    lu.assertEquals(list:chosenRow().name, "Hansi")
+    press(lab, "MENU_EXTRA_1")
+    lab.game.gui.asked[2].ok("Max")
+    lu.assertEquals(list:chosenRow().name, "Max")
+    lab.game.gui.asked[2].no()
+    -- that is no name
+    press(lab, "MENU_EXTRA_1")
+    lab.game.gui.asked[3].ok("   ")
+    lu.assertEquals(list:chosenRow().name, "Max")
+end
+
+function TestGameWindows:testGettingIn()
+    needs()
+    local lab = play()
+    sit(lab, nil)
+    local list = key(lab)
+    local names = {}
+    for i, row in ipairs(list.rows) do names[i] = row.name end
+    lu.assertEquals(names, { "Chopper 1", "Unloader 1", "Unloader 2" }, "the tractor alone is none")
+    -- the button of a row
+    local cells = list.rigList.elements
+    lu.assertEquals(#cells, 3)
+    lu.assertEquals(cells[2]:getAttribute("name").text, "Unloader 1")
+    click(lab, cells[2]:getAttribute("enter"))
+    lu.assertIs(lab.farm.entered, lab.fendt1)
+    lu.assertNil(lab.game.gui:top(), "all of its windows are closed")
+    -- in a rig: not into that one again; the button below, and Enter, for the selected row
+    sit(lab, lab.fendt1)
+    list = key(lab) and (press(lab, "MENU_EXTRA_2") and lab.game.gui:top())
+    lu.assertTrue(isA(list, lab.env.LotseRigList))
+    click(lab, list.rigList.elements[2]:getAttribute("machine"))          -- (the row is chosen by a click on it)
+    lu.assertEquals(list:chosenRow().name, "Unloader 1")
+    lu.assertTrue(list.rigList.elements[2]:getAttribute("enter").disabled)
+    lu.assertTrue(list.enterButton.disabled)
+    lab.game.gui:press("MENU_AXIS_UP_DOWN", -1)
+    lu.assertIs(press(lab, "MENU_ACCEPT"), list.enterButton)
+    lu.assertIs(lab.farm.entered, lab.fendt2)
+    lu.assertEquals(#lab.G.g_gui.dialogs, 0)
+end
+
+-- Scenario: Order and names are kept with the savegame
+function TestGameWindows:testSavedAndLoaded()
+    needs()
+    local folder = "savegames/savegame3"
+    local lab = play({ savegame = folder })
+    sit(lab, lab.jaguar)
+    local w = key(lab)
+    press(lab, "MENU_ACCEPT")
+    click(lab, w.siloOption.rightButtonElement)
+    sit(lab, lab.fendt1)
+    press(lab, "MENU_ACCEPT")
+    sit(lab, lab.fendt2)
+    press(lab, "MENU_ACCEPT")
+    press(lab, "MENU_EXTRA_1")
+    lab.game.gui.asked[1].ok("Max")
+    press(lab, "MENU_ACTIVATE")
+    press(lab, "MENU_ACCEPT")
+    lu.assertEquals(shown(w).doing, "paused, replaced in 30 s")
+    -- the game saves
+    local missionInfo = lab.G.g_currentMission.missionInfo
+    lab.G.FSCareerMissionInfo.saveToXMLFile(missionInfo)
+    lu.assertNotNil(lab.game.gui.saved[folder .. "/FS25_Lotse.xml"])
+
+    -- and loads: the order goes on, the paused one is paused again
+    local again = play({ savegame = folder, saved = lab.game.gui.saved })
+    lu.assertEquals(again.said, {})
+    again.Office.update(16)
+    lu.assertEquals(again.said, { "start", "pause fendt2" })
+    sit(again, again.fendt2)
+    w = key(again)
+    lu.assertEquals(shown(w), { name = "Max", machine = "1000 Vario + CARGOS 750", doing = "paused, replaced in 30 s",
+                                order = "Field 12 · chop Mais", with = "Chopper 1, Unloader 1, Max", notes = "" })
+    lu.assertStrContains(w.siloOption.texts[w.siloOption.state], "Biogasanlage")
+    -- nothing saved: a game without the file
+    local none = play({ savegame = "savegames/savegame4" })
+    none.Office.update(16)
+    lu.assertNil(none.Office.desk.order)
+end
