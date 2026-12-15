@@ -521,7 +521,12 @@ function RowTeam:besides(i)
                 if place then return place + distance end
             end
             return (Pattern.along(r.pass, chopper.x, chopper.z))
-        end, function() return self:alongRow(atEnd, i) end)
+        end, function()
+            -- (on its lane: along the row itself; its way there is longer where it comes out onto the grass before a corner)
+            local a, v = self:alongRow(atEnd, i), rigs[atEnd]
+            if r.enters[atEnd] and a > r.enters[atEnd] + 1 then return (Pattern.along(r.pass, v.x, v.z)) end
+            return a
+        end)
     elseif atEnd then self.team[i] = Beside.new(self.chopper, rigs[atEnd], r.course, r.way) end
     if c and c.at then
         local out = Beside.new(self.chopper, rigs[c.from], r.course, r.wayOut)
