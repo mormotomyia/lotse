@@ -32,7 +32,7 @@ local SOURCES = {
     "drive-lab/lua/work/Crews.lua", "drive-lab/lua/work/FieldWork.lua", "drive-lab/lua/work/Silos.lua", "drive-lab/lua/work/Unloading.lua",
     "drive-lab/lua/work/FieldShape.lua", "drive-lab/lua/work/Approach.lua", "drive-lab/lua/team/SiloEnds.lua", "drive-lab/lua/team/Bunker.lua",
     "drive-lab/lua/team/Trips.lua", "drive-lab/lua/team/RowTeam.lua", "drive-lab/lua/team/Rows.lua", "drive-lab/lua/team/Alone.lua",
-    "drive-lab/lua/network/FieldAccess.lua", "drive-lab/lua/plan/Planner.lua",
+    "drive-lab/lua/network/FieldAccess.lua", "drive-lab/lua/plan/Planner.lua", "drive-lab/lua/team/Headland.lua",
     "game/FS25_Lotse/scripts/Crew.lua", "game/FS25_Lotse/scripts/CrewJob.lua", "game/FS25_Lotse/scripts/Network.lua",
     "game/FS25_Lotse/scripts/FieldReader.lua", "game/FS25_Lotse/scripts/Machines.lua", "game/FS25_Lotse/scripts/BunkerSilos.lua",
     "game/FS25_Lotse/scripts/VehicleReader.lua",

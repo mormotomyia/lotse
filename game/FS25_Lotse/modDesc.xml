@@ -139,6 +139,9 @@
         <text name="lotse_whyEdgeIn"><en>Its edge comes in by {1} m from a straight line, {2} m are allowed.</en><de>Sein Rand weicht {1} m von einer Geraden ab, {2} m sind erlaubt.</de></text>
         <text name="lotse_whyCornerMissing"><en>A corner is missing by {1} m, {2} m are allowed.</en><de>Eine Ecke fehlt um {1} m, {2} m sind erlaubt.</de></text>
         <text name="lotse_whyHeadland"><en>Harvest the headland first: {1} m round the field, {2} m are done.</en><de>Ernte zuerst das Vorgewende: {1} m rund ums Feld, {2} m sind fertig.</de></text>
+        <text name="lotse_whyNoHeadlandTurn"><en>The rigs do not get round a corner of the field, however wide the headland.</en><de>Die Gespanne kommen um keine Ecke des Feldes, wie breit das Vorgewende auch ist.</de></text>
+        <text name="lotse_whyHeadlandAllOrNothing"><en>Either all of the headland is harvested already, or none of it.</en><de>Entweder ist das ganze Vorgewende schon geerntet oder nichts davon.</de></text>
+        <text name="lotse_whyTooSmallForHeadland"><en>The field is too small for the headland its rigs need.</en><de>Das Feld ist zu klein für das Vorgewende, das seine Gespanne brauchen.</de></text>
         <text name="lotse_whyFieldAndRoad"><en>Between field and road: {1}</en><de>Zwischen Feld und Straße: {1}</de></text>
         <text name="lotse_whyNoTurn"><en>No way to turn at the end of row {1}: {2}</en><de>Am Ende von Reihe {1} kein Weg zum Wenden: {2}</de></text>
         <text name="lotse_whyNoWayToStart"><en>{1} finds no way to where it begins: {2}</en><de>{1} findet keinen Weg zu seinem Anfang: {2}</de></text>
@@ -168,6 +171,11 @@
         <text name="lotse_whyTooClose"><en>Too close to the crop or the edge.</en><de>Zu nah am Bestand oder am Rand.</de></text>
         <text name="lotse_whyFullNotOff"><en>The full one does not get away.</en><de>Der volle Abfahrer kommt nicht weg.</de></text>
         <text name="lotse_whyNoSequence"><en>There is no sequence in which all of them get through.</en><de>Es gibt keine Reihenfolge, in der alle durchkommen.</de></text>
+        <text name="lotse_whyPipeNotThatFar"><en>The pipe does not reach that far while the chopper backs up.</en><de>Das Rohr reicht nicht so weit, während der Häcksler zurücksetzt.</de></text>
+        <text name="lotse_whyNoRoomOutside"><en>No room on the outside of the bend.</en><de>Kein Platz außen in der Kurve.</de></text>
+        <text name="lotse_whyNearCorner"><en>Too near the corner for the full one.</en><de>Zu nah an der Ecke für den vollen Wagen.</de></text>
+        <text name="lotse_whyStripNarrow"><en>The strip round the field is too narrow.</en><de>Der Streifen rund ums Feld ist zu schmal.</de></text>
+        <text name="lotse_whyRowShortForGrass"><en>The row is too short to come out onto the grass.</en><de>Die Reihe ist zu kurz, um auf das Gras hinauszufahren.</de></text>
         <text name="lotse_whyNoGate"><en>The field has no way in from the road.</en><de>Das Feld hat keine Einfahrt von der Straße.</de></text>
         <text name="lotse_whyNoWayOff"><en>No way off the field.</en><de>Kein Weg vom Feld.</de></text>
         <text name="lotse_whyNoRoomForTwo"><en>No way round the chopper for two.</en><de>Kein Weg um den Häcksler für zwei.</de></text>
@@ -204,6 +212,7 @@
         <text name="lotse_whyOtherInWagon"><en>There is something else in its wagon.</en><de>In seinem Wagen ist etwas anderes.</de></text>
         <text name="lotse_whyNoWagon"><en>It has no wagon that takes the crop.</en><de>Es hat keinen Wagen, der die Ernte nimmt.</de></text>
         <text name="lotse_whyNoDischarge"><en>It cannot unload.</en><de>Es kann nicht abladen.</de></text>
+        <text name="lotse_whyNeverTips"><en>The wagon never tips to the ground.</en><de>Der Wagen kippt nie auf den Boden.</de></text>
         <text name="lotse_whyCannotTip"><en>The wagon cannot tip to the ground now.</en><de>Der Wagen kann gerade nicht auf den Boden kippen.</de></text>
         <text name="lotse_whyNotOnThisLand"><en>The farm may not tip on this land.</en><de>Auf diesem Land darf der Hof nicht abkippen.</de></text>
         <text name="lotse_whyNoRoomOnGround"><en>There is no room on the ground here.</en><de>Hier ist auf dem Boden kein Platz.</de></text>
