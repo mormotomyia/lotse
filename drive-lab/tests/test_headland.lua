@@ -264,6 +264,13 @@ function TestHeadland:testOutOverTheEdgeOnTheSecondRound()
     end
 end
 
+-- Scenario: Nearly full before a corner through the maize
+function TestHeadland:testNearlyFullChangesBeforeTheCorner()
+    local r = whole(160, 220, "near", { tractor = "axion960", trailer = "cargos760" })
+    assertClean(r)
+    assertNoUnloaderReverses(r)
+end
+
 -- Scenario: One unloader, and three
 function TestHeadland:testOneUnloaderAndThree()
     local one, two, three = whole(120, 130, "left", { unloaders = 1 }), whole(120, 130, "left"), whole(120, 130, "left", { unloaders = 3 })

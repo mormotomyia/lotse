@@ -73,6 +73,14 @@ Feature: The chopper cuts the headland itself (lesson 5: driving together)
     Then it leaves the field outward over its edge, to the way round it, and takes the load away
     And the whole field is harvested just so
 
+  # (2026-12-15: 160x220, Axion 960 + Cargos 760: 98 % full it stood with its front beside the header, gap -0.08 m)
+  Scenario: Nearly full before a corner through the maize  [TestHeadland.testNearlyFullChangesBeforeTheCorner]
+    Given a field of 160 m by 220 m and Axion 960s with Cargos 760s
+    When the one at the pipe would be so full at a corner through the maize that it stood with its front beside the header
+    (the fuller, the further back the pipe aims, the further ahead it stands; it cannot stand further back, the pipe would not reach)
+    Then the next one takes over before that corner
+    And nobody comes closer to the chopper than rule A allows
+
   Scenario: One unloader, and three  [TestHeadland.testOneUnloaderAndThree]
     Given a field of 120 m by 130 m
     Then with one unloader the chopper waits while that one unloads, and with three the third one comes when it is needed

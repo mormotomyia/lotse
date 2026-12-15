@@ -109,6 +109,7 @@ Rows.DEFAULTS = {
     roadAside = 2,          -- m beside the middle of the open ground round the field its way along it may be too (Rows:outward) ...
     outwardOn = { 24, 34 }, -- ... and m further on than where it sets off it is on that way
     exitsTried = 6,         -- by a road of the network: so many of the nearest places to leave over the edge are tried
+    clearOfHeader = 1,      -- m its front stays behind the chopper's header, standing beside it in a corner through the maize
     with = { 10, 12, 14 }, against = { 3, 4.5 },    -- team.Round's, with several crews: two can always pass each other
     toMiddle = 24,          -- m before its end in which a full one comes to the middle of that lane
     opensIn = 5,            -- m straight before that lane, after the bend into it
@@ -707,6 +708,27 @@ function Rows:standsAt(i, k, fill)
     if least > most then return nil, "the pipe does not reach that far while the chopper backs up" end
     -- (as far back as the pipe reaches: a full one's front is that much ahead, and the chopper's header goes to the end of the row)
     return self:place(k, fill, from + min(most, least + 0.3))
+end
+
+--- how full unloader k may be at most at the end of row i to stand beside the chopper in the corner through the maize after it
+--- (Rows:standsAt): the fuller, the further back into its wagon the pipe aims, the further ahead it stands; its front has to
+--- stay `clearOfHeader` m behind the header, its way round the outside bends towards the chopper there (rule A) -> 0..1
+function Rows:holdsInCorner(i, k)
+    local row, nextRow, u = self.rows[i], self.rows[i + 1], self.units[k]
+    if not nextRow or not nextRow.curve or row.pass.opens or nextRow.pass.opens then return 1 end
+    local most = row.workTo + self.vehicle.headerAhead - self.D.clearOfHeader
+    local function clear(fill)
+        local s = self:standsAt(i, k, fill)
+        return not s or s + u.rig.tractorFront <= most
+    end
+    if clear(1) then return 1 end
+    if not clear(0) then return 0 end
+    local lo, hi = 0, 1
+    for _ = 1, 12 do
+        local m = (lo + hi) / 2
+        if clear(m) then lo = m else hi = m end
+    end
+    return lo
 end
 
 --- unloader k's bend on the outside of the chopper's into the next row, from its line beside row i onto its lane there; stands: where it is
