@@ -1,37 +1,61 @@
-# Where the Lotse stands (2026-12-14, late evening)
+# Where the Lotse stands (2026-12-15, evening)
 
-Current state: branch `plan-in-slices` (worktree `fs25-ai-perf-lanes`). Everything is local, nothing pushed. `main` is still
-the state of 2026-12-13 (710fa56). All 697 tests pass, also with the modules as the mod has them.
+Current state: branch `plan-in-slices` (worktree `fs25-ai-perf-lanes`). Everything is local, nothing pushed, nothing installed.
+`main` is still the state of 2026-12-13 (710fa56). Merged into it today: `crews-in-game`, `order-window`, `bunker-silo`, and
+wired together. Not merged: `headland` (still worked on elsewhere).
+Suite at b7ba24a: 857 luaunit and 34 Pester tests green (luajit drive-lab/tests/run.lua); the touched ones (field work, crews, bunker, silos, order, silo trips, silo by road) also with the modules as converted for the game (game/check/lab_in_game_lua.lua). The mod builds (`tools/build-lotse.ps1`, dist/FS25_Lotse.zip, not installed) and the mod as
+built passes all 83 `test_game_*` tests with the game's own scripts.
 
-Works in the lab: one to four choppers, a pool of unloaders, 60 of 60 fields and the 6 big ones without a breach or a
-standstill; a full one drives over the real AutoDrive network to a silo and back; planning a little each frame.
-Works for the game (checked with its scripts, never run in it): the mod builds (`tools/build-lotse.ps1`), a helper drives one
-vehicle along a course, what waits is converted as the game has no coroutines.
+The first version in the game, agreed with the user: `features/orders.feature`. Status notes of the merged branches (kept for
+their details): `crews-in-game-status.md`, `order-window-status.md`, `bunker-silo-status.md`.
 
-The first version in the game, agreed with the user: `features/orders.feature`.
+## What is in (lab and the checked game environment)
+- The order window and the list of rigs (Left Alt + L) in the game's own GUI; ending an order is asked once; rigs can be put into
+  a running order (not a harvester); the chopper has no pause button but a line why; an unloader is paused, replaced at once or
+  after 30 s, or let go on.
+- Behind the window the real crews: `Lotse.crews` is `work.Crews` (the stand-in `Link.lua` is gone). The desk uses what they
+  answer: a refused start, put in, pause, go on or replace leaves the rig as it was (paused rigs keep their place) and the window
+  says why; `crews.why(order, id)` (the rig's trouble, else its crew's) is shown in that rig's window; when nobody gets to any
+  silo that takes the crop (no AutoDrive, no marker near) the window says that. A rig's id is the vehicle's unique id on both
+  sides (`Crew.vehicleOf` is `Rigs.vehicle`).
+- One chopper with any number of unloaders (`work.FieldWork`): to their places, harvest, by the AutoDrive network to the silo and
+  back, pause / go on / replace / add / stop, the end of an order (unloaders park by the silo, the chopper folds at the field edge).
+- The silo: `work.Silos` is the one place that knows its kind. An unloading trigger: unload standing at the marker. A bunker silo
+  open at both ends (`Lotse.BunkerSilos` finds them, `team.SiloEnds` by the game's rays, the order window offers only those): the
+  full ones drive through it on a free lane, tip while they drive (`team.Trips`, `team.Bunker`), out of the other end and back by
+  road; at the end of an order they tip and park on the way back. One closed at an end is refused with the reason. In the game
+  `Crew.apply` tips and stops through `Lotse.BunkerSilos` as the player's key does. The player compacts himself.
+- The crew sees every other vehicle within 150 m by its outline (`Crew.others`): rule A towards them, and a lane of the bunker
+  silo is only taken when it is free of the player's compactor.
 
-Begun, each on its own branch with a status note in `drive-lab/notes`:
-- `headland`: the chopper cuts the headland itself, then goes round
-- `order-window`: the window in the rig and the list of rigs; the user wants to see pictures before anything goes in
-- `crews-in-game`: the crews drive real vehicles
+## Only assumed about the game (the zip of its scripts does not have it, or it never ran)
+- Nothing has run in the real game. `FieldReader` and `Machines` never ran on the game's code (fields, density maps, header,
+  pipe, wagon are replaced in `test_game_crew.lua`); the crew was driven in the check only up to the first row, not by road.
+- `raycastAll` calls back before it returns and, without a collision mask, hits a placeable's walls (Courseplay relies on both).
+- `setDischargeState(DISCHARGE_STATE_GROUND)` from a script while driving tips as the player's key does; the
+  `getCanDischargeTo*` checks are recorded in the check, not run; the tip animation's start (0.5 to 2 s) is not in the lab.
+- Others' outline from `vehicle.size` (width, length, lengthOffset about the root node).
+- The GUI: the YesNoDialog and TextInputDialog are not in the zip (called as Courseplay does); textures and key names guessed.
+- AutoDrive's network read from `FS25_AutoDrive.ADGraphManager` (seen in the user's log, 2026-12-14).
 
-Then: merge the three, unload at the real silo, a first build the user can look at.
-Open: single frames of 7 to 14 ms in Luau, measured on a busy machine (`game/check/luau_times.lua`, again when it is idle);
-gap breaches between other rigs at three junctions of the network (lesson 4, see `features/silo_by_road.feature`).
+## Left before a first build the user can try
+- Merge `headland`: the chopper cuts the headland itself. Without it the field's headland has to be cut already.
+- Bug found today, not fixed: at the end of an order an unloader that is empty and still on the field is sent off it and drives in
+  circles there (by road, an unloading trigger as well as a bunker silo): `TestCrewsCalls` world with the user's network, place
+  x 1026.25, z -1424.5, yaw 0, no fills: B "leaving" for ever. `testAnOrderWithABunkerSilo` starts with full wagons around it.
+- What whoever drives says (why-texts of `work.Crews`, `FieldWork`, `Silos`) is English words in a German window too.
+- The marker of a bunker silo has to lie before one of its ends, outside it; ending the way by road before a marker inside is
+  not built.
+- Frames: single frames of 7 to 14 ms in Luau were measured on a busy machine (`game/check/luau_times.lua`): to be measured
+  again when it is idle (ceiling 5 ms for the whole mod, 3 wanted).
+- Rigs that stand elsewhere at the start (also after loading a savegame): only from the headland. Combines are not driven.
+- Then: build, install only after the user's go, restart FS25 (the game keeps mods read at start).
 
-## The begun branches when the computer went off (2026-12-14)
-- `headland` (0250ee7): whole fields beginning with nothing cut come through with a Fendt 1050 and a Cargos 750. Red: "no way
-  off the field" in round 2 with an Axion 960 or a Fendt 930 (4 of the last 9 runs), 3 gap breaches with Fendt 930 and Cargos 760,
-  tests/test_headland.lua not written. Ask the user: nobody can turn round in the first round, so if it holds more than all the
-  wagons there, the mod does not start and says so; is that all right?
-- `order-window` (3ff04b3): both windows draw in the game's own GUI scripts, pictures in drive-lab/notes/order-window (two of them
-  shown to the user, no verdict yet). Red: test_game_code.lua (its setup has no GUI or farm yet). Ask the user: the key
-  (Left Alt + L), a button that ends a running order, rigs and silo fixed while it runs.
-- `crews-in-game` (0c7217f): drive-lab/lua/work turns a map polygon into the crew's field and drives one chopper with one or two
-  unloaders, by road to the silo too, with simulated vehicles. No crew drives real vehicles yet. Red: 2 of 16 in
-  test_game_code.lua; the three new game scripts have never run; pause, go on, replace and stop untested; run the full suite first
-  (ADNetwork, FieldAccess and Junctions changed). Its table of calls and the one of `order-window` (Lotse.crews, Desk.lua)
-  have to be made one. Ask the user: are silos with an unloading trigger enough at first, without bunker silos?
+## Still open from before
+- `headland` (0250ee7 when last seen here): red "no way off the field" in round 2 with an Axion 960 or a Fendt 930, gap breaches
+  with Fendt 930 and Cargos 760, `tests/test_headland.lua` not written. To ask the user: nobody can turn round in the first round,
+  so if it holds more than all the wagons there, the mod does not start and says so; is that all right?
+- Gap breaches between other rigs at three junctions of the network (lesson 4, `features/silo_by_road.feature`).
 
 ## Noted by the user (2026-12-15), for later
 In the bunker-silo viewer the second unloader drives along behind the crew the whole time. The user finds that okay for
