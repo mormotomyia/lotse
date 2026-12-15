@@ -1,34 +1,43 @@
-# The order window: where it stands (2026-12-14, branch order-window, work in progress)
+# The order window: where it stands (2026-12-15, branch order-window)
 
 ## What works (and how it was checked)
 - The decisions, `drive-lab/lua/order`: Kinds (what a rig is by what it can do), Places (field, work, silo), Desk (what both
   windows show, what can be pressed, saving), Troubles (why a rig cannot be driven), texts in English and German in
-  modDesc.xml. Tests: `TEST_ONLY=test_order` (46) and `test_features` are green; bound in orders.feature.
-- The two windows load, lay themselves out and draw in the game's own GUI scripts and profiles, outside the game
-  (`game/check/gui.lua`, `font.lua`: the game's own font, `farm.lua`: fields, silos, vehicles, `xml_files.lua`). Tried by
-  hand only with a real Fendt 1000 + Cargos 750 and a Jaguar 990 from their files: kind, name, field, suggestion are right.
-- Pictures (German, example data, one pixel for one of the game's): `drive-lab/notes/order-window/*.png`, made by
-  `luajit game/check/pictures.lua <folder>` (.bmp, then turned into .png). Texts, places, sizes, colours come from the game's
-  scripts; the shapes of its textures (the dialog's body, keys, arrows) and the names of the keys are guessed.
+  modDesc.xml. Tests: `TEST_ONLY=test_order` (47) and `test_features`; bound in orders.feature.
+- The two windows in the game's own GUI scripts and profiles, outside the game (`game/check/gui.lua`, `font.lua`: the game's
+  own font, `farm.lua`: fields, silos, bunker silos, vehicles, `xml_files.lua`), with a real Jaguar 990 and Fendt 1000 Vario
+  + Cargos 750 read from their files: `drive-lab/tests/test_game_windows.lua` (11): the key in a rig and on foot, each
+  button by mouse and by its key, choosing the silo (bunker silo or a place that takes the crop), renaming in the game's
+  dialog, getting in from the list, saved and loaded with the savegame, a rig put into a running order, no text cut off and
+  no row of buttons wider than its window in English and German, no name of the windows that the game's dialogs use.
+- `test_game_code.lua` (17) green again: its game has the GUI and a farm. New: every function the mod calls on one of the
+  game's managers is one the game's scripts call or have (`game.calls`, `game.defines`).
+- Pictures (German, example data, one pixel for one of the game's): `drive-lab/notes/order-window/*.png` (7), made by
+  `luajit game/check/pictures.lua <folder>` (.bmp, then turned into .png with PowerShell's System.Drawing). Texts, places,
+  sizes, colours come from the game's scripts; the shapes of its textures (the dialog's body, keys, arrows) and the names of
+  the keys are guessed.
 
-## Red or unfinished
-- `test_game_code.lua` is RED (all 16): its `play()` has no GUI, farm and missionInfo; Office.load needs them. So
-  `tools/build-lotse.ps1` fails too. Not a fault of the driving part.
-- `test_game_luau.lua` and the whole suite have not been run since the game part was added.
-- No test yet of the game part: Rigs, Places, Savegame, Office, OrderWindow, RigList, Link, and of the new check files.
-- A paused rig: the row of buttons is some 60 pixels wider than the window (with the guessed long names of keys).
-- The list: the text of the selected row is olive on green instead of nearly black, reason not looked for yet (alpha or
-  the state of the row); the button "Einsteigen" in it is dark because the player sits in that rig.
+## Decided by the user on 2026-12-15 (built)
+- The key stays Left Alt + L. A running order can be ended with a button. Its silo is fixed while it runs.
+- Rigs are put into a running order (Desk: button "Put it in" while it runs; the crews are told with `crews.add(order, id)`;
+  refused: the rig stays out and the window says why). Not a harvester (one harvester in the first version). Taken out of a
+  running order a rig is not; an unloader is paused instead.
+- Bunker silos are in the first version: the silo choice lists bunker silos open for filling and the places that take the
+  crop, each with its distance from the field ("Fahrsilo Hof - 420 m", as the crow flies, in tens of metres). The player
+  compacts himself; the tipping is the driving part's (branch bunker-silo).
 
-## Next steps, in this order
-1. `test_game_code.lua`: `Gui.install` and `Farm.install` in `play()`, green again.
-2. `drive-lab/tests/test_game_windows.lua` (the headers of the scripts name it already): the key on foot and in a rig, each
-   button by mouse and by key, choosing the silo, renaming, getting in, saved and loaded, kinds of real vehicles from their
-   files, no text wider than its place and no row of buttons wider than the window, in both languages.
-3. A test that no method or id of the windows has a name the game's GUI uses (`selected` did: an error in the game).
-4. A test that every function called on a manager of the game exists in its scripts.
-5. Width of the buttons, colour of the selected row, distance behind the silo's name ("Fahrsilo Hof - 420 m").
-6. Luau check, README (the mod part), bind the game tests in orders.feature, whole suite.
+## Fixed today
+- The row of buttons of a paused rig was 70 px wider than the window (with the guessed long names of keys): the window is
+  1120 px wide now (was 1020).
+- The selected row of the list: its text is nearly black, as the game's profile says; the pictures blended the edges of
+  texts as light, which made dark text on the green a faint olive (game/check/picture.lua, not the mod).
+- A click in the check holds the button down for a frame: the arrows of the game's options go on only then.
+
+## Open
+- Nothing known red. Whole suite 2026-12-15: 743 luaunit tests and 34 Pester tests green (21 min; it ran before the last
+  two commits, which touched only the windows' test and the pictures). `tools/build-lotse.ps1` builds again: the mod as
+  built passes the 69 `test_game_*` tests, dist/FS25_Lotse.zip (not installed).
+- A harvester sitting in it while an order runs gets no button at all (proposal: maybe a note why).
 
 ## The key
 Left Alt + L (action LOTSE_OPEN). Not used by the base game, AutoDrive, Courseplay or any of the mods installed, nor in the
@@ -40,18 +49,19 @@ user's inputBinding.xml. In a rig it opens the window, on foot the list. In the 
     pause(order, id) -> true | false, why
     replace(order, id)                     pressed or after 30 s, once for each pause
     goOn(order, id, how)                   how: "asBefore", "next"
+    add(order, id) -> true | false, why    a rig put into the order while it runs (not a harvester)
     stateOf(order, id) -> "toField", "waits", "works", "toSilo", "unloads", "comesBack" or nil
     reaches(field, silo) -> false: no way; true or nil: not known
     isDone(order) -> is the field done
-order has rigs[n].id (Lotse.Rigs.vehicle(id)), roleOf, field, crop, fill, silo.placeable. The desk calls order:update.
-The driving part sets its own table Lotse.crews in a file that modDesc.xml names after Link.lua.
+order has rigs[n].id (Lotse.Rigs.vehicle(id)), roleOf, field, crop, fill, silo.placeable (a bunker silo: its placeable with
+spec_bunkerSilo). The desk calls order:update. The driving part sets its own table Lotse.crews in a file that modDesc.xml
+names after Link.lua.
 
 ## Only assumed about the game
-What the zip of its scripts leaves out: Gui.REBUILT in game/check/gui.lua, the header of game/check/farm.lua. Further:
-FieldState:update, supportedFillTypes of an unloading station, TextInputDialog.show (as Courseplay calls it).
+What the zip of its scripts leaves out: Gui.REBUILT and Gui.NOT_IN_THE_ZIP (TextInputDialog, as Courseplay calls it) in
+game/check/gui.lua, the header of game/check/farm.lua. Further: FieldState:update, supportedFillTypes of an unloading
+station.
 
 ## For the user to decide
-- A running order can be ended with a button (added: there was no way out otherwise).
-- Rigs are neither added to a running order nor taken out, and its silo is fixed.
 - A chopper without anybody to haul away cannot start; nor an order for a field with nothing ripe.
 - The last rig taken out: the order is gone. Renaming while an order runs only in the list.
