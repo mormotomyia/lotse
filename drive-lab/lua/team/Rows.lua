@@ -104,6 +104,7 @@ Rows.DEFAULTS = {
     stopsRound = 48,        -- ... and on the headland's first round: from there it can still change to the other side of the lane
     stopsBefore = 22,       -- m before the end of the row one that is on its way alone stops at the latest
     parks = 45,             -- m back into its bed a chopper reverses when that is done
+    clearAhead = 5,         -- m ... until then it stands at the end of the bed: so far ahead of its header nobody drives (rule A)
     oneWay = { 4.5, 5.2, 3.8 },                     -- team.Round's, on the first rounds of the headland
     sideMargin = 0.3,       -- m it keeps to the standing chopper on its way off from behind it (and team.Round's clear: rule A at the side)
     roadAside = 2,          -- m beside the middle of the open ground round the field its way along it may be too (Rows:outward) ...
@@ -1107,10 +1108,11 @@ end
 function Rows:goesHome(k)
     local u = self.units[k]
     newSection(u.list)
-    -- (not where the chopper reverses to and stays)
+    -- (not where the chopper reverses to and stays, nor before its header while it still stands at the end of the bed)
     local row, half = self.rows[u.ends.row], self.vehicle.headerWidth / 2 + 0.5
+    local ahead = row.length + self.vehicle.headerDepth + self.D.clearAhead
     local parked = area(row.pass, { { row.length - self.D.parks - self.vehicle.bodyRear - 2, -half },
-                                    { row.length, -half }, { row.length, half },
+                                    { ahead, -half }, { ahead, half },
                                     { row.length - self.D.parks - self.vehicle.bodyRear - 2, half } })
     local ok, why = self:leave(k, u.ends.row, u.ends.along, self:laneOf(u.ends.row, k), nil, parked)
     if not ok then u.list[#u.list] = nil end

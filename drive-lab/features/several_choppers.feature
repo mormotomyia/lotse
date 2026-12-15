@@ -65,3 +65,10 @@ Feature: Several choppers on one field, a bed each (lesson 5: driving together)
   Scenario: The chopper that has done its bed is in nobody's way  [TestSeveralChoppers.testDoneItIsInNobodysWay]
     When a chopper has cut the last of its bed
     Then it reverses into its own bed and stays there, and its unloaders drive to the yard
+
+  # (field 51 of tools/sweep_several.lua, since the next one takes over at the end of a row where there is no room to
+  # change in, 2026-12-15: the one at the pipe turned off the field 4.7 m in front of the chopper standing at its bed's end)
+  Scenario: Off the field at the end of a bed clear of the chopper  [TestSeveralChoppers.testOffAtTheEndOfABedClearOfTheChopper]
+    Given three choppers on a field of 200 m by 300 m, seven Fendt 930 with Cargos 750, 90 s to unload, 8 % more maize than reckoned
+    When a chopper has cut the last of its bed and its unloader leaves the field from there
+    Then its way off keeps rule A to the chopper standing at the end of the bed, as to anyone ahead

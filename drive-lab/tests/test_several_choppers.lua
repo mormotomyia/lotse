@@ -66,6 +66,21 @@ function TestSeveralChoppers:testOnePool()
     lu.assertTrue(shared >= 3, shared .. " unloaders worked for more than one chopper")
 end
 
+function TestSeveralChoppers:testOffAtTheEndOfABedClearOfTheChopper()
+    local Lab = require("Lab")
+    local field = { beds = 3, across = 200, length = 300, width = 7.5, headland = 22.5, strip = 4, litresPerSquareMetre = 10,
+                    expected = 10 / 1.08, unload = 90 }
+    field.gate = F.gateAt(field, "near")
+    local vehicles = {}
+    for c = 1, 3 do vehicles[c] = { name = "H" .. c, vehicle = "chopper", headerWidth = 7.5, speed = F.CHOPPER, bed = c } end
+    for i = 1, 7 do
+        vehicles[3 + i] = { name = string.char(64 + i), vehicle = "rig", tractor = "fendt930", trailer = "cargos750",
+                            beside = { of = "H" .. ((i - 1) % 3 + 1) } }
+    end
+    local r = Lab.runMany({ field = field, vehicles = vehicles, maxTime = 9000 }, { compact = true, sampleEvery = 5 })
+    F.assertAllInTheWagons(r, "field 51")
+end
+
 function TestSeveralChoppers:testDoneItIsInNobodysWay()
     local r = two()
     for _, v in ipairs(r.vehicles) do
