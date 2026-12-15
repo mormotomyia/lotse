@@ -5,6 +5,7 @@ field, silos and real vehicles from their own files (game/check/farm.lua). What 
 (test_order_desk.lua); here: that the game part reads the game right, shows it and passes on what is pressed.
 
 Skipped where there is no game: tools/build-lotse.ps1 unpacks its scripts and the user's Claas Cargos 750 into build/.
+LOTSE_MOD=<folder>: the mod as it was built there, instead of one put together here (the build checks itself so).
 ]]
 local lu = require("luaunit")
 
@@ -30,9 +31,22 @@ local function needs()
     if not readable(CARGOS .. ".xml") then lu.skip("no Claas Cargos 750 in build/vehicles") end
 end
 
+--- the mod's files: { [path in the mod] = text }; LOTSE_MOD=<folder>: the mod as it was built there
 local files
 local function modFiles()
-    files = files or Build.files(ROOT)
+    if files then return files end
+    local dir = os.getenv("LOTSE_MOD")
+    if not dir then
+        files = Build.files(ROOT)
+        return files
+    end
+    files = {}
+    local pipe = io.popen('dir /s /b /a-d "' .. dir:gsub("/", "\\") .. '"')
+    for line in pipe:lines() do
+        local path = line:gsub("%s+$", ""):gsub("\\", "/")
+        files[path:sub(#dir + 2)] = Game.read(path)
+    end
+    pipe:close()
     return files
 end
 

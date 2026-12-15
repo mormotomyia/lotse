@@ -39,8 +39,10 @@ powershell -ExecutionPolicy Bypass -File .\tools\test.ps1
 
 ## The mod FS25_Lotse
 
-`game/FS25_Lotse` is the link between the game and `drive-lab/lua` (behaviour: `drive-lab/features/game_link.feature`).
-So far a helper of the game drives one vehicle along a given course; no user interface, no harvest.
+`game/FS25_Lotse` is the link between the game and `drive-lab/lua` (behaviour: `drive-lab/features/game_link.feature`,
+`orders.feature`). So far a helper of the game drives one vehicle along a given course, and the player makes an order
+(field + work), puts his rigs into it and starts it, in two windows: Left Alt + L in a rig opens its window, on foot the
+list of all rigs. Starting does not drive anything yet: the driving part plugs into `Lotse.crews` (`Link.lua`).
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\tools\build-lotse.ps1
@@ -57,9 +59,13 @@ This puts `dist/FS25_Lotse.zip` together and checks it; it installs nothing.
 | `.../Controls.lua` | Curvature and speed from `drive.Driver` to steering wheel and pedals. |
 | `.../CourseTask.lua`, `CourseJob.lua` | The helper's job. |
 | `.../Main.lua` | `Lotse.drive(vehicle, sections, options)`; console commands `lotseShow` and `lotseDrive`. |
-| `game/check/` | The game outside the game: its own scripts from `sdk/debugger/gameSource.zip`, its Lua's library, its scene graph, real vehicles from their files, and their motion. |
+| `.../Office.lua`, `OrderWindow.lua`, `RigList.lua`, `gui/` | The two windows, in the game's own GUI; what they show and what can be pressed is `drive-lab/lua/order/Desk.lua`. |
+| `.../Rigs.lua`, `Places.lua`, `Savegame.lua` | The player's vehicles, fields and silos (bunker silos too) as `order` takes them; order and names in the savegame. |
+| `.../Link.lua` | `Lotse.crews`: the calls from the order to whoever drives (start, stop, pause, replace, goOn, add ...). |
+| `game/check/` | The game outside the game: its own scripts from `sdk/debugger/gameSource.zip`, its Lua's library, its scene graph, real vehicles from their files, and their motion; its GUI with its own font and profiles (`gui.lua`, `font.lua`), a farm with fields, silos and vehicles (`farm.lua`). |
 
 The checks are the tests `drive-lab/tests/test_game_*.lua`; those that need the game are skipped without it.
+`luajit game/check/pictures.lua <folder>` draws the windows with example data, in German (`drive-lab/notes/order-window`).
 `luajit game/check/lab_in_game_lua.lua` runs all of the lab's tests with the modules as the mod has them.
 
 What the game's Lua is (read from its program file, build of 2026-11-23): Luau, interpreted. It has no `require`, `io`,
@@ -79,7 +85,9 @@ doing so; the build converts them (`game/convert/convert.lua` says how):
 With `LOTSE_LUAU=<luau.exe>` (or one in `build/luau*/bin`) `test_game_luau.lua` checks the result in the official Luau.
 
 Only assumed, as the game's scripts leave it out or the engine does it: `Game.REBUILT` in `game/check/game.lua`, how the
-tyres turn these angles into a curve, and how hard the vehicle accelerates and brakes.
+tyres turn these angles into a curve, and how hard the vehicle accelerates and brakes; `Gui.REBUILT` and
+`Gui.NOT_IN_THE_ZIP` in `game/check/gui.lua` (the dialog for a name as Courseplay calls it), the header of
+`game/check/farm.lua`, the shapes of the game's textures and the names of its keys in the pictures.
 
 ## Measuring
 
