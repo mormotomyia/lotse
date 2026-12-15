@@ -24,7 +24,7 @@ The calls of order.Desk, each a function of its own (crews.start(order) ...):
    pause(order, id) -> true, or false, why            replace(order, id)            goOn(order, id, how) -> true, or false, why
    add(order, id) -> true, or false, why              a rig put into a running order (the user, 2026-12-15)
    stateOf(order, id) -> "toField", "waits", "works", "toSilo", "unloads", "comesBack", or nil (paused, done, not at work)
-   reaches(field, silo) -> false: no way known there; nil: not known yet; true: a crew has found its way there
+   reaches(field, silo) -> false, why: no way known there; nil: not known yet; true: a crew has found its way there
    isDone(order) -> is the field done
    why(order, id) -> words: why the rig, or its crew, stands or cannot do what it is to (its own trouble first; the crew's:
                                     work.FieldWork.why, also why it failed); nil: nothing to say
@@ -180,9 +180,12 @@ function Crews.new(game)
 
     function crews.reaches(_, silo)
         local _, why = Silos.place(nil, silo)
-        if why ~= "no AutoDrive network" then return false end
-        local network = game.network()
-        if not network or not Silos.place(network, silo) then return false end
+        if why ~= "no AutoDrive network" then return false, why end
+        local network, because = game.network()
+        if not network then return false, because or "no AutoDrive network" end
+        local at
+        at, why = Silos.place(network, silo)
+        if not at then return false, why end
         if found[silo.id] then return true end
         return nil
     end

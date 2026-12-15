@@ -101,6 +101,24 @@ function TestOrder:testReplacedAtOnce()
     lu.assertFalse(o:replaceNow(4), "only a paused one")
 end
 
+--- whoever drives could not have it replaced (no silo, say): it keeps its place, paused; time does not replace it again, a
+--- press does try again
+function TestOrder:testNotReplacedItKeepsItsPlace()
+    local o = running()
+    o:pause(3)
+    lu.assertEquals(o:update(31), { 3 })
+    o:keep(3)
+    lu.assertTrue(o:isPaused(3))
+    lu.assertFalse(o:isReplaced(3))
+    lu.assertTrue(o:isKept(3))
+    lu.assertEquals(o:update(60), {}, "not by time again")
+    lu.assertFalse(o:isReplaced(3))
+    lu.assertTrue(o:replaceNow(3))
+    lu.assertEquals(o:update(0.05), { 3 }, "pressed: once more")
+    lu.assertEquals(o:goOn(3), "next")
+    lu.assertFalse(o:isKept(3))
+end
+
 function TestOrder:testLetGoOnInTimeItGoesOnWhereItWas()
     local o = running()
     o:pause(3)

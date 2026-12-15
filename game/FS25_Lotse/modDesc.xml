@@ -26,7 +26,6 @@
         <sourceFile filename="scripts/CrewJob.lua" />
         <sourceFile filename="scripts/CourseTask.lua" />
         <sourceFile filename="scripts/CourseJob.lua" />
-        <sourceFile filename="scripts/Link.lua" />
         <sourceFile filename="scripts/Rigs.lua" />
         <sourceFile filename="scripts/Places.lua" />
         <sourceFile filename="scripts/Savegame.lua" />
@@ -64,6 +63,7 @@
         <text name="lotse_free"><en>free</en><de>frei</de></text>
         <text name="lotse_pausedFor"><en>paused, replaced in {1} s</en><de>Pause, wird in {1} s ersetzt</de></text>
         <text name="lotse_replaced"><en>paused, replaced</en><de>Pause, ist ersetzt</de></text>
+        <text name="lotse_paused"><en>paused</en><de>Pause</de></text>
         <text name="lotse_doChop"><en>chop</en><de>häckseln</de></text>
         <text name="lotse_doThresh"><en>harvest</en><de>dreschen</de></text>
         <text name="lotse_doHaul"><en>haul the crop away</en><de>abfahren</de></text>

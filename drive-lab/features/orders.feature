@@ -50,6 +50,7 @@ Feature: An order: a field, what is to be done there, and the vehicles for it
     Then the order has the nearest silo that takes the crop and that one gets to, and the player can choose another one
     And bunker silos open for filling are among them, as well as the places that take the crop
     And a bunker silo closed at one end is not among them, however near (bunker_silo_ends.feature)
+    And if some take the crop but nobody gets to any of them (no AutoDrive, no marker near), the window says why
 
   Scenario: A rig that cannot be used says why  [TestDesk.testARigThatCannotBeUsed, TestDeskTexts.testEveryReasonOfTheReader]
     Given the player sits in a rig the Lotse cannot drive
@@ -62,6 +63,12 @@ Feature: An order: a field, what is to be done there, and the vehicles for it
   Scenario: Pause, replace, go on in the window  [TestDesk.testPauseReplaceGoOn, TestDesk.testAfterAWhileItIsReplaced]
     Given the player sits in an unloader of an order at work
     Then he can pause it, and then have it replaced at once or let it go on
+
+  Scenario: Whoever drives cannot let it go on, or have it replaced  [TestDesk.testGoOnOrReplaceRefused, TestOrder.testNotReplacedItKeepsItsPlace]
+    Given an unloader of an order at work is paused
+    When it is let go on, or replaced (pressed or after 30 seconds), and whoever drives cannot do that
+    Then it stays paused and keeps its place, and the window says why
+    And it is not asked again by time; pressing "Replace at once" tries once more
 
   # (the user, 2026-12-15: no button for it, but a line why)
   Scenario: A harvester at work says why there is nothing to press for it  [TestDesk.testAHarvesterAtWorkSaysWhy]

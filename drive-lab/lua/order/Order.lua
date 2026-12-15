@@ -19,7 +19,9 @@ order:stop()                         as it was before it started: nobody is paus
 order:pause(id) -> true, or false, why ("notInOrder", "notRunning", "notThisRole": only those that haul, so far)
 order:replaceNow(id) -> true, or false: it is not paused, or replaced already
 order:goOn(id) -> "asBefore" (it goes on where it was), "next" (its place is taken: the next one in the queue), nil: not paused
-order:isPaused(id), order:isReplaced(id)
+order:keep(id)                       whoever drives could not have it replaced: it keeps its place, paused; time does not replace
+                                     it again, order:replaceNow does try again
+order:isPaused(id), order:isReplaced(id), order:isKept(id)
 order:update(dt) -> the ids whose place somebody else is to take from now on (each once)
 ]]
 local Order = {}
@@ -125,6 +127,12 @@ function Order:goOn(id)
     return p.replaced and "next" or "asBefore"
 end
 
+function Order:keep(id)
+    local p = self.pauses[id]
+    if p then p.replaced, p.said, p.kept = false, false, true end
+end
+
+function Order:isKept(id) return self.pauses[id] ~= nil and self.pauses[id].kept == true end
 function Order:isPaused(id) return self.pauses[id] ~= nil end
 function Order:isReplaced(id) return self.pauses[id] ~= nil and self.pauses[id].replaced end
 
@@ -134,7 +142,7 @@ function Order:update(dt)
         local p = self.pauses[rig.id]
         if p then
             p.time = p.time + dt
-            if p.time >= self.D.replacedAfter then p.replaced = true end
+            if p.time >= self.D.replacedAfter and not p.kept then p.replaced = true end
             if p.replaced and not p.said then
                 p.said = true
                 out[#out + 1] = rig.id

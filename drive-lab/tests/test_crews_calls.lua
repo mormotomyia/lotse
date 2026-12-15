@@ -165,6 +165,13 @@ function TestCrewsCalls:testWhichSilosItReaches()
     lu.assertFalse(crews.reaches({ id = 7 }, bunkerSilo(silage.x + 36, silage.z + 5.75, "front")))
     local _, _, without = world()
     lu.assertFalse(without.reaches({ id = 7 }, { id = "s", name = "Silage", x = silage.x, z = silage.z }))
+    -- and why not, in words for the window
+    lu.assertEquals({ without.reaches({ id = 7 }, { id = "s", name = "Silage", x = silage.x, z = silage.z }) },
+                    { false, "no AutoDrive network" })
+    lu.assertEquals({ crews.reaches({ id = 7 }, { id = "f", name = "Far off", x = 1e5, z = 1e5 }) },
+                    { false, "AutoDrive has no marker near Far off: set one where the crop is unloaded" })
+    lu.assertEquals({ crews.reaches({ id = 7 }, bunkerSilo(silage.x + 36, silage.z + 5.75, "front")) },
+                    { false, "the bunker silo is closed at one end: the Lotse only drives through bunker silos open at both ends" })
 end
 
 --- a rig put into a running order (the user, 2026-12-15); joining at work by road: TestFieldWork.testOneMoreJoinsTheCrewAtWork

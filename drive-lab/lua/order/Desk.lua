@@ -41,13 +41,19 @@ order.Order that also knows field (as order.Places has it), crop, fill (what is 
                                                     why: a key of Desk.TEXTS, or words to be shown as they are
    crews.stop(order)                                all let go: they stand, the player can have them
    crews.pause(order, id) -> true, or false, why    it stops and the player can drive it
-   crews.replace(order, id)                         the next one takes its place: pressed, or after 30 s; once for each pause
-   crews.goOn(order, id, how)                       how: "asBefore" (it has kept its place), "next" (the next one in the queue)
+   crews.replace(order, id) -> true, or false, why  the next one takes its place: pressed, or after 30 s; once for each pause.
+                                                    Refused: it keeps its place, paused (order:keep), the window says why
+   crews.goOn(order, id, how) -> true, or false, why    how: "asBefore" (it has kept its place), "next" (the next one in the
+                                                    queue). Refused: it stays paused, the window says why
    crews.add(order, id) -> true, or false, why      a rig put into the order while it runs: it goes to work too.
                                                     Not a harvester (one harvester in the first version)
    crews.stateOf(order, id) -> what it does now: a key of Desk.STATES, or nil: just what its role says
-   crews.reaches(field, silo) -> false: nobody gets from this field to this silo; true, or nil: not known
+   crews.reaches(field, silo) -> false, why: nobody gets from this field to this silo; true, or nil: not known. If it
+                                                    reaches none that takes the crop, the window says why
    crews.isDone(order) -> is the field done
+   crews.why(order, id) -> words, or nil         why the rig, or its crew, stands: shown in the window of that rig
+Whoever drives is work.Crews (the mod: Lotse.crews, made in Main.lua with the game's part, scripts/Crew.lua). A rig's id is the
+vehicle's unique id (Vehicle:getUniqueId) on both sides.
 ]]
 local Order, Names, Places = require("order.Order"), require("order.Names"), require("order.Places")
 
@@ -62,7 +68,7 @@ Desk.TEXTS = {
     -- the order: {1} the field, {2} what stands there
     "orderChop", "orderThresh", "orderChopBare", "orderThreshBare", "noOrder", "noField", "here",
     -- what a rig would do, what it does
-    "would", "inOrder", "free", "pausedFor", "replaced",
+    "would", "inOrder", "free", "pausedFor", "replaced", "paused",
     "doChop", "doThresh", "doHaul", "doTransfer", "doEdge", "doesChop", "doesThresh", "doesHaul", "doesTransfer", "doesEdge",
     "toField", "waits", "works", "toSilo", "unloads", "comesBack",
     -- why not
@@ -120,9 +126,9 @@ end
 --- the silos that take what this order hauls, and the one chosen: the player's, otherwise the nearest one
 function Desk:silosOf(order)
     local reaches = self.crews.reaches and function(silo) return self.crews.reaches(order.field, silo) end
-    local silos = Places.silos(self.world.silos, order.field, order.fill, reaches)
+    local silos, why = Places.silos(self.world.silos, order.field, order.fill, reaches)
     for n, silo in ipairs(silos) do if silo.id == order.siloId then return silos, n end end
-    return silos, 1
+    return silos, 1, why
 end
 
 function Desk:refresh()
@@ -214,6 +220,7 @@ function Desk:doing(id)
     local role = order and order:roleOf(id)
     if not role then return { "free" } end
     if order:isReplaced(id) then return { "replaced" } end
+    if order:isKept(id) then return { "paused" } end
     if order:isPaused(id) then
         return { "pausedFor", math.ceil(order.D.replacedAfter - order.pauses[id].time) }
     end
@@ -249,6 +256,13 @@ function Desk:wouldDo(rig)
     return Order.new({ field = order.field, work = work }):wouldDo(rig), work
 end
 
+--- why the crews refused: a key, or words as they are
+local function reason(why)
+    if why == nil then return { "notLinked" } end
+    for _, key in ipairs(Desk.TEXTS) do if key == why then return { why } end end
+    return why
+end
+
 --- why the order cannot start: texts, none: it can
 function Desk:obstacles()
     local order, out = self.order, {}
@@ -270,16 +284,11 @@ function Desk:obstacles()
     if order.mine and not Places.fits(order.work, order.crop) then
         out[#out + 1] = { "nothingRipe", order.field.name }
     elseif not order.silo then
-        out[#out + 1] = { "noSilo" }
+        -- (some take it, but whoever drives gets to none of them: why)
+        local _, _, why = self:silosOf(order)
+        out[#out + 1] = why and reason(why) or { "noSilo" }
     end
     return out
-end
-
---- why the crews refused: a key, or words as they are
-local function reason(why)
-    if why == nil then return { "notLinked" } end
-    for _, key in ipairs(Desk.TEXTS) do if key == why then return { why } end end
-    return why
 end
 
 function Desk:make(rig)
@@ -348,9 +357,17 @@ function Desk:pause(id)
     end
 end
 
+--- refused: it stays paused as it was, and the window says why
 function Desk:goOn(id)
-    local how = self.order:goOn(id)
-    if how then self.crews.goOn(self.order, id, how) end
+    local order = self.order
+    local was = order.pauses[id]
+    local how = order:goOn(id)
+    if not how then return end
+    local ok, why = self.crews.goOn(order, id, how)
+    if not ok then
+        order.pauses[id] = was
+        self.refused = reason(why)
+    end
 end
 
 function Desk:replaceNow(id)
@@ -358,8 +375,16 @@ function Desk:replaceNow(id)
     self:replaceDue(0)
 end
 
+--- refused: it keeps its place, paused, and the window says why
 function Desk:replaceDue(dt)
-    for _, id in ipairs(self.order:update(dt)) do self.crews.replace(self.order, id) end
+    local order = self.order
+    for _, id in ipairs(order:update(dt)) do
+        local ok, why = self.crews.replace(order, id)
+        if not ok then
+            order:keep(id)
+            self.refused = reason(why)
+        end
+    end
 end
 
 --- the buttons and what each does: { [button] = { text, on, act } }
@@ -440,6 +465,9 @@ function Desk:window()
     if isIn then
         out.rig.doing = order.state == "ready" and { "inOrder", self:doing(rig.id) } or self:doing(rig.id)
         if order.state == "running" and order:roleOf(rig.id) == "harvest" then note({ "noPauseHarvester" }) end
+        -- (why it, or its crew, stands: in the words of whoever drives)
+        local why = order.state == "running" and self.crews.why and self.crews.why(order, rig.id)
+        if why then note(reason(why)) end
     elseif rig and rig.kind then
         out.rig.doing = { "free" }
     end

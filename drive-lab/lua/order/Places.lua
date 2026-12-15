@@ -17,8 +17,8 @@ Places.distance(field, x, z) -> 0 on it, otherwise m to its border
 Places.field(fields, x, z, kind) -> the one a rig there would work on: the one it stands on, otherwise the nearest one
      with something for this kind to harvest, otherwise the nearest one; nil: there is none. fields: those the player may
      work on
-Places.silos(silos, field, fill, reaches) -> those that take it, the nearest one first. reaches(silo): false leaves it out
-     (the crew knows no way there)
+Places.silos(silos, field, fill, reaches) -> those that take it, the nearest one first. reaches(silo) -> false, why leaves it
+     out (the crew knows no way there); none left: also why, for the nearest one that takes it
 ]]
 local Places = {}
 
@@ -82,9 +82,17 @@ end
 function Places.silos(silos, field, fill, reaches)
     local out = {}
     if fill == nil then return out end
+    local refused, nearest = nil, math.huge
     for _, silo in ipairs(silos) do
-        if silo.takes(fill) and not (reaches and reaches(silo) == false) then
-            out[#out + 1] = { silo = silo, distance = math.sqrt((silo.x - field.x) ^ 2 + (silo.z - field.z) ^ 2) }
+        if silo.takes(fill) then
+            local distance = math.sqrt((silo.x - field.x) ^ 2 + (silo.z - field.z) ^ 2)
+            local can, why
+            if reaches then can, why = reaches(silo) end
+            if can ~= false then
+                out[#out + 1] = { silo = silo, distance = distance }
+            elseif distance < nearest then
+                refused, nearest = why, distance
+            end
         end
     end
     table.sort(out, function(a, b)
@@ -92,6 +100,7 @@ function Places.silos(silos, field, fill, reaches)
         return tostring(a.silo.id) < tostring(b.silo.id)
     end)
     for n, s in ipairs(out) do out[n] = s.silo end
+    if #out == 0 then return out, refused end
     return out
 end
 

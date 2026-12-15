@@ -58,6 +58,7 @@ local function crews(answers)
         end
     end
     function c.stateOf(_, id) return c.states and c.states[id] end
+    function c.why(_, id) return c.whys and c.whys[id] end
     return c
 end
 
@@ -271,6 +272,12 @@ function TestDesk:testTheSilo()
     local c = crews()
     function c.reaches(f, s) return f.id == 12 and s.id ~= "Fahrsilo Hof" end
     lu.assertEquals(silos(made({ crews = c }):window()).names, { "Biogasanlage - 900 m" })
+    -- nobody gets to any of them: the window says why, in the words of whoever drives
+    c = crews()
+    function c.reaches() return false, "AutoDrive is not running" end
+    local w = made({ crews = c }):window()
+    lu.assertNil(w.silo)
+    lu.assertEquals(notes(w), { "AutoDrive is not running" })
 end
 
 -- Scenario: All rigs in a list, each with a name
@@ -344,6 +351,49 @@ function TestDesk:testPauseReplaceGoOn()
     -- nothing to pause for the chopper so far, and for one that is not in it (it can be put in: below)
     lu.assertNil(sit(d, "j").buttons.first)
     lu.assertEquals(say(sit(d, "f2").buttons.first.text), "In den Auftrag")
+end
+
+--- whoever drives refuses to let it go on, or to replace it: the window says why, it stays paused and keeps its place
+function TestDesk:testGoOnOrReplaceRefused()
+    local d = made({ crews = crews({ goOn = { false, "Er findet nicht zurück." }, replace = { false, "Ohne Silo kann keiner übernehmen." } }) })
+    d:press("start")
+    d:press("first")
+    d:update(10)
+    d:press("first")
+    lu.assertTrue(d.order:isPaused("f1"))
+    local w = d:window()
+    lu.assertEquals(notes(w), { "Er findet nicht zurück." })
+    lu.assertEquals(say(w.rig.doing), "Pause, wird in 20 s ersetzt", "its time goes on")
+    lu.assertEquals(pressable(w), { first = "Weiter", replace = "Sofort ersetzen", start = "Beenden", rigs = "Gespanne" })
+    -- replaced at once: refused
+    d:press("replace")
+    w = d:window()
+    lu.assertEquals(notes(w), { "Ohne Silo kann keiner übernehmen." })
+    lu.assertEquals(say(w.rig.doing), "Pause")
+    lu.assertEquals(pressable(w), { first = "Weiter", replace = "Sofort ersetzen", start = "Beenden", rigs = "Gespanne" })
+    -- after 30 s: refused too, and not asked again and again
+    d = made({ crews = crews({ replace = { false, "Ohne Silo kann keiner übernehmen." } }) })
+    d:press("start")
+    d:press("first")
+    for _ = 1, 40 do d:update(1) end
+    lu.assertEquals(d.crews.said, { "start", "pause f1", "replace f1" })
+    lu.assertEquals(notes(d:window()), { "Ohne Silo kann keiner übernehmen." })
+    lu.assertEquals(say(d:window().rig.doing), "Pause")
+    lu.assertEquals(say({ "paused" }, "en"), "paused")
+end
+
+-- Scenario: Why a crew or a rig stands
+function TestDesk:testWhyARigStands()
+    local d = made()
+    d.crews.whys = { f1 = "Nothing takes the crop where it stands.", j = "Nobody gets on." }
+    lu.assertEquals(notes(d:window()), {}, "not before it runs")
+    d:press("start")
+    lu.assertEquals(notes(d:window()), { "Nothing takes the crop where it stands." })
+    lu.assertEquals(notes(sit(d, "j")), { "Eine Erntemaschine kann noch nicht angehalten werden.", "Nobody gets on." })
+    -- one that is not in the order: nothing
+    lu.assertEquals(notes(sit(d, "f2")), {})
+    d.crews.whys = {}
+    lu.assertEquals(notes(sit(d, "f1")), {})
 end
 
 -- Scenario: Rigs are added to a running order

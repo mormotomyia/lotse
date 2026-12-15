@@ -133,7 +133,7 @@ Feature: A chopper and its unloaders on a real field, from where they stand to t
     Then every unloader with crop in its wagon drives through the silo, tips, and drives on to a place to rest on the way back
     And then the chopper folds and drives to the edge of the field
 
-  Scenario: Why a crew or a rig stands  [TestCrewsCalls.testWhyItStands]
+  Scenario: Why a crew or a rig stands  [TestCrewsCalls.testWhyItStands, TestDesk.testWhyARigStands]
     Given an order at work
     When a rig cannot do what it is to (nothing takes its crop, it finds no way back), or the crew cannot go on (no way by
       road, nobody gets on, it failed)

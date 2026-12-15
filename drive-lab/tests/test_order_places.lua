@@ -106,4 +106,9 @@ function TestPlaces:testTheNearestSiloThatTakesIt()
     -- (it does not know whether one gets there: it stays in)
     lu.assertEquals(ids(Places.silos(silos, field, "WHEAT", function() return nil end)), { "grain", "near" })
     lu.assertEquals(Places.silos(silos, field, nil), {})
+    -- nobody gets to any that takes it: why, for the nearest one
+    local none, why = Places.silos(silos, field, "CHAFF", function(s) return false, "no way to " .. s.id end)
+    lu.assertEquals(none, {})
+    lu.assertEquals(why, "no way to nowhere")
+    lu.assertNil(select(2, Places.silos(silos, field, "CHAFF", function(s) return s.id == "far" or false, "no" end)), "one is left")
 end
