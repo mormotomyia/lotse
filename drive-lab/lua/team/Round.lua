@@ -19,13 +19,15 @@ In the game it runs in time slices, as plan.Planner's plans (a frame must not wa
 
 q = { edge = { x0, x1, z0, z1 } (the outer edge of what may be driven on), gate = { x, z, yaw (out of the field: one of
   the four directions), width, road (m of straight road beyond it, from there on it is the network's: network.FieldAccess;
-  nil: the yard) }, standing = { x0, x1, z0, z1 } (the maize; nil: none is left), around = polygons (more
+  nil: the yard; yard, opens: m of road from it to the yard and to where that opens out, if not as Round.DEFAULTS) },
+  standing = { x0, x1, z0, z1 } (the maize; nil: none is left), around = polygons (more
   to keep off), withOnly = true (only the choppers' way round: the next crew comes from the other side), place (which
   place in the yard is its own: 1), with, against (several crews: the lanes round the field, below; nil: one crew alone, any way), others = { { trace, at (s: where on it the other one is
   when this one sets off; < 0: so long before it sets off), drivesOn = true (it does not stay at the end of its trace) } } (who else
   is on a way then: never close to each other) }
 Round.off(rig (a model of it; it stays as it is), q + { from = { x, z, yaw } (along one side, the maize on its right),
-  ahead = true (it may not turn back before the end of its lane) }) -> points { x, z } from `from` to the yard, length, s it takes, trace (where
+  ahead = true (it may not turn back before the end of its lane), out = { m, ... } (it leaves the field outward over its
+  edge: q.edge is that of the open ground round it, its first pose on the way round it so many m on) }) -> points { x, z } from `from` to the yard, length, s it takes, trace (where
   it is every `checkEvery` s: { x, z, tx, tz }); or nil where there is no such way
 Round.back(rig, q + { to = { x, z, yaw } (along one side, the maize on its right), onRoad = { x, z, yaw } (it waits on the road
   before the gate: from there), from = the same (a place on the field
@@ -153,7 +155,7 @@ end
 --- network begins beyond the gate (gate.road): the end of the straight piece before that
 function Round.yard(gate, place)
     if gate.road then return onRoad(gate, gate.road) end
-    local p = onRoad(gate, Round.DEFAULTS.yard)
+    local p = onRoad(gate, gate.yard or Round.DEFAULTS.yard)
     local aside = Round.DEFAULTS.bays * ((place or 1) - 1)
     p.x, p.z = p.x - cos(gate.yaw) * aside, p.z + sin(gate.yaw) * aside
     return p
@@ -170,7 +172,7 @@ local function intoYard(poses, gate, place)
     local p = Round.yard(gate, place)
     if (place or 1) > 1 and not gate.road then
         local back = Round.DEFAULTS.straightIn
-        poses[#poses + 1] = onRoad(gate, Round.DEFAULTS.road)
+        poses[#poses + 1] = onRoad(gate, gate.opens or Round.DEFAULTS.road)
         poses[#poses + 1] = { x = p.x - sin(gate.yaw) * back, z = p.z - cos(gate.yaw) * back, yaw = p.yaw }
     end
     poses[#poses + 1] = p
@@ -1119,8 +1121,10 @@ local function off(q, search)
         for _, straight in ipairs(D.straight) do
             for _, inset in ipairs(lanes(q, false)) do
                 local corner = cornersOf(q.edge, inset)
-                local function way(n, straightOff)
+                local function way(n, straightOff, out)
                     local poses = { from }
+                    -- (outward over the edge, q.out: straight onto the way round the field, so many m on)
+                    if out then poses[2] = onLane(corner, first, from.x, from.z, out) end
                     if straightOff and n > 0 then
                         poses[2] = onLane(corner, first % 4 + 1, from.x, from.z, radius)
                         roundCorners(poses, corner, first % 4 + 1, n - 1, radius)
@@ -1132,14 +1136,18 @@ local function off(q, search)
                     add(poses)
                 end
                 for n = 0, 4 do
-                    if (first + n - last) % 4 == 0 then
+                    if (first + n - last) % 4 == 0 and q.out then
+                        for _, out in ipairs(q.out) do way(n, false, out) end
+                        -- (close to the next corner: straight onto the way round it beyond)
+                        if n > 0 then way(n, true) end
+                    elseif (first + n - last) % 4 == 0 then
                         way(n)
                         if n > 0 then way(n, true) end
                     end
                 end
             end
             -- (the gate in the next side: from its lane to it, without the lane there)
-            if (first + 1 - last) % 4 == 0 then add(intoYard({ from, onRoad(G, straight) }, G, q.place)) end
+            if (first + 1 - last) % 4 == 0 and not q.out then add(intoYard({ from, onRoad(G, straight) }, G, q.place)) end
             for _, inset in ipairs((q.ahead or q.withOnly) and {} or lanes(q, true)) do
                 local corner = cornersOf(q.edge, inset)
                 for _, on in ipairs(D.turn) do

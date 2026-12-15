@@ -33,3 +33,5 @@ A.speed=function(crew,i,along) local v=sp(crew,i,along); local c=crew.called; n=
 for k,v in (os.getenv("ROWS") or ""):gmatch("(%w+)=([%-%.%d]+)") do Rows.DEFAULTS[k]=tonumber(v) end
 if os.getenv("WB") then local wb=Rows.wayBack
 Rows.wayBack=function(self,k,i,along,st,waits,others) local w,met=wb(self,k,i,along,st,waits,others); local r,c=1,0 if self.atRow then r,c=self.atRow() end print(string.format("      wayBack k%d row %d along %.1f waits %s now row %d cut %.1f -> %s",k,i,along,tostring(waits),r,c,w and string.format("%.0f s",w.seconds) or "none met "..tostring(met))) return w,met end end
+if os.getenv("OFF") then local R=require("team.Round"); local off=R.off
+R.off=function(rig,q) local p,l,s,t=off(rig,q); if q.gate.yard then print(string.format("      outward from %.1f,%.1f y%.0f edge %.0f %.0f %.0f %.0f gate %.1f,%.1f lanes %s around %d -> %s",q.from.x,q.from.z,math.deg(q.from.yaw),q.edge.x0,q.edge.x1,q.edge.z0,q.edge.z1,q.gate.x,q.gate.z,table.concat(q.oneWay,","),#(q.around or {}),p and string.format("%.0f m",l) or "none")) end return p,l,s,t end end

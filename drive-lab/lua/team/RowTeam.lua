@@ -200,6 +200,7 @@ function RowTeam.newCrew(field, makeChopper, makeRigs, opts)
     self.before = {}                        -- (full ones that drive on ahead of the others in their lane)
     self.followers = {}                     -- (full ones in the lane between two beds, behind the others: in which row)
     self.goRound = {}                       -- (full ones behind the others on the first round of the headland, to its end: since which row)
+    self.outward = {}                       -- (full ones of those that leave the field outward over its edge once the others are by)
     self.state, self.ways, self.zeroS, self.rigSpeeds = pool.state, pool.ways, pool.zeroS, pool.speeds
     self.row, self.beside, self.time, self.cut = 1, true, 0, 0
     -- (a field by a road with nothing cut: there is room for one behind the chopper before the gate)
@@ -557,7 +558,8 @@ function RowTeam:change()
     local change = self.rows.rows[self.row].change
     if change and change.follows then
         self.followers[self.lead] = self.row
-        self.goRound[self.lead] = self.rows.rows[self.row].pass.round == 1 and self.row or nil
+        self.goRound[self.lead] = self.rows.rows[self.row].pass.round == 1 and not change.outward and self.row or nil
+        self.outward[self.lead] = change.outward or nil
     end
     self.before[self.lead] = change and not change.follows and not change.out or nil
     self.state[self.lead] = "leaving"
@@ -1318,7 +1320,7 @@ function RowTeam:update(fills, dt)
             end
         end
         if self.state[k] == "leaving" and finished and not (trips and trips:isOff(k)) then
-            self.state[k], self.free[k], self.followers[k], self.goRound[k] = "yard", nil, nil, nil
+            self.state[k], self.free[k], self.followers[k], self.goRound[k], self.outward[k] = "yard", nil, nil, nil, nil
         end
         local isBack = self.state[k] == "yard" and finished and fills[k] <= 0.001 and math.abs(rig.speed) < 0.01
         if trips then isBack = trips:isBack(k) end
@@ -1358,8 +1360,13 @@ function RowTeam:update(fills, dt)
         local last = next2 and rows[j].enters[next2] and next2 or lead
         if last and rows[j].enters[last] then
             local ahead = self:alongRow(last, j) - self:alongRow(k, j)
-            speeds[k] = math.min(speeds[k], Beside.stopWithin(ahead - behind(self.rigs[last], self.rigs[k], 0),
-                    self.rigs[k].deceleration, 1))
+            if self.outward[k] and ahead > behind(self.rigs[last], self.rigs[k], 0) then
+                -- (the others are by: out over the edge on its own way, traffic.Traffic sees to the rest)
+                self.followers[k], self.outward[k] = nil, nil
+            else
+                speeds[k] = math.min(speeds[k], Beside.stopWithin(ahead - behind(self.rigs[last], self.rigs[k], 0),
+                        self.rigs[k].deceleration, 1))
+            end
         elseif self.row == j then
             speeds[k] = 0
         end

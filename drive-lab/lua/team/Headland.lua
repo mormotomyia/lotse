@@ -25,7 +25,6 @@ Headland.DEFAULTS = {
     most = 6,                   -- rounds
     least = 20,                 -- m the field inside has to be wide and long at least
     speed = 10 / 3.6, reverseSpeed = 2,     -- m/s, the chopper in thought
-    full = 0.97,                -- so full the wagons get on the first round
 }
 
 local at0 = { x = 0, z = 0, yaw = 0 }
@@ -66,16 +65,8 @@ function Headland.field(field, makeChopper, makeRigs)
     out.outer, out.headland, out.front = whole, wide, chopper.headerAhead + chopper.headerDepth
     out.block = { x0 = whole.x0 + wide, x1 = whole.x1 - wide, z0 = whole.z0 + wide, z1 = whole.z1 - wide }
     if out.block.x1 - out.block.x0 < D.least or out.block.z1 - out.block.z0 < D.least then return nil, "the field is too small for that headland" end
-    -- (nobody gets off the field before the first round is closed)
-    local litres, room = 0, 0
-    for _, p in ipairs(Rows.passes(out)) do
-        if p.round == 1 then litres = litres + (p.maize or p.length) * p.width * (field.expected or field.litresPerSquareMetre or 10) end
-    end
-    for _, make in ipairs(makeRigs) do room = room + D.full * make(at0).trailerSpec.load.capacity end
-    if litres > room then
-        return nil, string.format("the first round round the field is %.0f l, the wagons there hold %.0f l, and nobody gets off the field before it is closed",
-                litres, room)
-    end
+    -- (however much the first round holds: a full one leaves the field outward over its edge, team.Rows:leave; decided by
+    -- the user on 2026-12-15)
     return out
 end
 

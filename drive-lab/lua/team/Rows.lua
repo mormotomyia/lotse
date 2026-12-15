@@ -105,6 +105,8 @@ Rows.DEFAULTS = {
     stopsBefore = 22,       -- m before the end of the row one that is on its way alone stops at the latest
     parks = 45,             -- m back into its bed a chopper reverses when that is done
     oneWay = { 4.5, 5.2, 3.8 },                     -- team.Round's, on the first rounds of the headland
+    roadAside = 2,          -- m beside the middle of the open ground round the field its way along it may be too (Rows:outward) ...
+    outwardOn = { 24, 34 }, -- ... and m further on than where it sets off it is on that way
     with = { 10, 12, 14 }, against = { 3, 4.5 },    -- team.Round's, with several crews: two can always pass each other
     toMiddle = 24,          -- m before its end in which a full one comes to the middle of that lane
     opensIn = 5,            -- m straight before that lane, after the bend into it
@@ -969,15 +971,35 @@ function Rows:within(i)
     return pass.strip - self.D.crewsRoom
 end
 
---- unloader k's way goes on off the field, to the yard
---- most: m it may be at most (nil: any)
-function Rows:leave(k, i, along, aside, standingThen, lane, ahead, withOnly, most)
+--- the same request to team.Round, but outward over the edge of the field and on along the field road on the open ground
+--- round it (field.openAround), to the gate's road beyond the gate; nil where there is no open ground (or the gate leads to
+--- a road of the network: team.Trips)
+function Rows:outward(q)
+    local o, G, E = self.field.openAround, q.gate, q.edge
+    if not o or G.road then return nil end
+    local out = {}
+    for key, v in pairs(q) do out[key] = v end
+    out.edge = { x0 = E.x0 - o, x1 = E.x1 + o, z0 = E.z0 - o, z1 = E.z1 + o }
+    -- (the gate moved out onto the open ground: from there on its road is the same, so is the yard)
+    out.gate = { x = G.x + math.sin(G.yaw) * o, z = G.z + math.cos(G.yaw) * o, yaw = G.yaw, width = G.width,
+                 yard = Round.DEFAULTS.yard - o, opens = Round.DEFAULTS.road - o }
+    out.oneWay = { o / 2, o / 2 - self.D.roadAside, o / 2 + self.D.roadAside }
+    out.with, out.against, out.within, out.withOnly, out.out = nil, nil, nil, nil, self.D.outwardOn
+    return out
+end
+
+--- unloader k's way goes on off the field, to the yard. Where there is no way inside, it leaves the field outward over its
+--- edge (Rows:outward), if the field is open round it.
+--- most: m it may be at most on the field (nil: any). more = { around = polygons (more to keep clear of), outward = true
+--- (only outward: nobody can turn round inside) }
+function Rows:leave(k, i, along, aside, standingThen, lane, ahead, withOnly, most, more)
     local D, u, row, G = self.D, self.units[k], self.rows[i], self.field.gate
     if not G then return nil, "the field has no gate" end
     local x, z = Pattern.at(row.pass, along, aside)
     -- (others: who is on a way then: RowTeam:plan)
     local others = self.others or {}
-    local key = string.format("off %d %d %.2f %.2f %s %s", k, i, x, z, tostring(ahead), tostring(self.bothWays))
+    local key = string.format("off %d %d %.2f %.2f %s %s %s %s", k, i, x, z, tostring(ahead), tostring(self.bothWays),
+            tostring(most), tostring(more and more.outward))
     local known = #others > 0 and others or self.known
     local w = known[key]
     if w == nil then
@@ -988,19 +1010,29 @@ function Rows:leave(k, i, along, aside, standingThen, lane, ahead, withOnly, mos
                     withOnly = withOnly and self.field.whole and not self.bothWays and true or nil, oneWay = self:oneWay(i), within = self:within(i) }
         -- (what stands there now: its way may lead past it before the neighbour has cut it)
         for _, p in ipairs(othersOf(self.field, 0)) do q.around[#q.around + 1] = p end
-        local points, length, _, trace = Round.off(u.rig, q)
-        if not points and #others > 0 then
-            -- (they meet somewhere, whichever way: traffic.Traffic has to see to it)
-            q.others = nil
-            points, length, _, trace = Round.off(u.rig, q)
+        for _, p in ipairs(more and more.around or {}) do q.around[#q.around + 1] = p end
+        local function find(q)
+            local points, length, _, trace = Round.off(u.rig, q)
+            if not points and #others > 0 then
+                -- (they meet somewhere, whichever way: traffic.Traffic has to see to it)
+                q.others = nil
+                points, length, _, trace = Round.off(u.rig, q)
+            end
+            return points and { points = points, trace = trace, length = length } or false
         end
-        w = points and { points = points, trace = trace, length = length } or false
+        w = not (more and more.outward) and find(q) or false
+        if w and most and w.length > most then w = false end
+        if not w then
+            local out = self:outward(q)
+            w = out and find(out) or false
+            if w then w.outward = true end
+        end
         known[key] = w
     end
-    if not w or most and w.length > most then return nil, "no way off the field" end
+    if not w then return nil, "no way off the field" end
     for _, q in ipairs(w.points) do add(u.list[#u.list], q.x, q.z) end
     u.trace, u.traceAt = w.trace, 1
-    return true
+    return true, nil, w.outward
 end
 
 --- unloader k's way goes on from its end beside a row (the bed is done), off the field
@@ -1292,10 +1324,27 @@ function Rows:pullsOut(i, k, nextOne, begins, over, ahead)
     return out
 end
 
---- the full one on the first round of the headland follows the others round to its last row, and leaves by the gate there
+--- the full one on the first round of the headland: where the field is open round it, it leaves it outward over its edge
+--- from where it is (once the others are by); else it follows them round to its last row, and leaves by the gate there
 function Rows:followsRound(i, k, now)
     local D, u = self.D, self.units[k]
     local sec, lane = u.list[#u.list], self:laneOf(i, k)
+    if self:outward({ gate = self.field.gate, edge = Rows.edge(self.field) }) then
+        local at = now + 1
+        add(sec, Pattern.at(self.passes[i], at, lane))
+        -- (what stands of the first round; with nobody to take over the chopper stands meanwhile: it too)
+        local _, cut = i, 0
+        if self.atRow then _, cut = self.atRow() end
+        local around, C = self:uncut(i, cut), self.vehicle
+        if not (self.rows[i].change and self.rows[i].change.to) then
+            local body, header, axle = C.bodyWidth / 2 + D.chopperMargin, C.headerWidth / 2 + D.chopperMargin, cut - self.headerFront
+            around[#around + 1] = area(self.passes[i], { { axle - C.bodyRear - D.chopperMargin, -body }, { axle + C.headerAhead, -body },
+                                                         { axle + C.headerAhead, body }, { axle - C.bodyRear - D.chopperMargin, body } })
+            around[#around + 1] = area(self.passes[i], { { axle + C.headerAhead, -header }, { cut + 1, -header }, { cut + 1, header },
+                                                         { axle + C.headerAhead, header } })
+        end
+        return self:leave(k, i, at, lane, self:standingIn(i), nil, nil, nil, nil, { around = around, outward = true })
+    end
     local side = min(D.slotMost, self.vehicle.headerWidth / 2 - u.half - D.slotAir)
     local radius = u.radius * D.wider
     local at = now + 1
@@ -1398,8 +1447,11 @@ function Rows:turn(i, q)
     elseif c and c.now and row.pass.opens then
         local ok
         c.follows, row.leavesAt, row.fullAt = true, c.now, c.now
-        ok, why = self:followsOut(i, c.from, c.now)
+        local outward
+        ok, why, outward = self:followsOut(i, c.from, c.now)
         if not ok then return nil, why, true end
+        -- (over the edge: it waits only until the next one is by, if there is one)
+        if outward then c.follows, c.outward = c.to ~= nil, true end
     elseif c and c.now and c.now + D.pullOutOver + (next and next.curve and D.settleRound or D.settleOut) < L and not self:isNarrow(i, c.from)
             and not self:isWaitedAt(i, c.now, c.from) then
         local ok
