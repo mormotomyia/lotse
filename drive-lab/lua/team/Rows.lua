@@ -105,6 +105,7 @@ Rows.DEFAULTS = {
     stopsBefore = 22,       -- m before the end of the row one that is on its way alone stops at the latest
     parks = 45,             -- m back into its bed a chopper reverses when that is done
     oneWay = { 4.5, 5.2, 3.8 },                     -- team.Round's, on the first rounds of the headland
+    sideMargin = 0.3,       -- m it keeps to the standing chopper on its way off from behind it (and team.Round's clear: rule A at the side)
     roadAside = 2,          -- m beside the middle of the open ground round the field its way along it may be too (Rows:outward) ...
     outwardOn = { 24, 34 }, -- ... and m further on than where it sets off it is on that way
     with = { 10, 12, 14 }, against = { 3, 4.5 },    -- team.Round's, with several crews: two can always pass each other
@@ -245,7 +246,18 @@ function Rows:uncut(i, cut)
         local p = self.passes[j]
         if p.round > 1 then break end
         if p.maize then
-            for _, o in ipairs(p.others) do out[#out + 1] = polygon(o.x0, o.x1, o.z0, o.z1) end
+            -- (in the row it is in: what is left of it from where it has cut to)
+            local cx, cz = Pattern.at(p, j == i and cut or -math.huge, 0)
+            local fx, fz = math.sin(p.yaw), math.cos(p.yaw)
+            for _, o in ipairs(p.others) do
+                local x0, x1, z0, z1 = o.x0, o.x1, o.z0, o.z1
+                if j == i and math.abs(fz) > 0.5 then
+                    if fz > 0 then z0 = max(z0, cz) else z1 = min(z1, cz) end
+                elseif j == i then
+                    if fx > 0 then x0 = max(x0, cx) else x1 = min(x1, cx) end
+                end
+                if x1 > x0 and z1 > z0 then out[#out + 1] = polygon(x0, x1, z0, z1) end
+            end
         else
             local x0, z0 = Pattern.at(p, j == i and min(cut or 0, p.length - 1) or 0, -w)
             local x1, z1 = Pattern.at(p, p.length, w)
@@ -1330,16 +1342,18 @@ function Rows:followsRound(i, k, now)
     local D, u = self.D, self.units[k]
     local sec, lane = u.list[#u.list], self:laneOf(i, k)
     if self:outward({ gate = self.field.gate, edge = Rows.edge(self.field) }) then
-        local at = now + 1
+        -- (alone, close behind the standing chopper: from where it stands)
+        local alone = not (self.rows[i].change and self.rows[i].change.to)
+        local at = alone and now - 1 or now + 1
         add(sec, Pattern.at(self.passes[i], at, lane))
         -- (what stands of the first round; with nobody to take over the chopper stands meanwhile: it too)
         local _, cut = i, 0
         if self.atRow then _, cut = self.atRow() end
         local around, C = self:uncut(i, cut), self.vehicle
-        if not (self.rows[i].change and self.rows[i].change.to) then
-            local body, header, axle = C.bodyWidth / 2 + D.chopperMargin, C.headerWidth / 2 + D.chopperMargin, cut - self.headerFront
-            around[#around + 1] = area(self.passes[i], { { axle - C.bodyRear - D.chopperMargin, -body }, { axle + C.headerAhead, -body },
-                                                         { axle + C.headerAhead, body }, { axle - C.bodyRear - D.chopperMargin, body } })
+        if alone then
+            local body, header, axle = C.bodyWidth / 2 + D.sideMargin, C.headerWidth / 2 + D.sideMargin, cut - self.headerFront
+            around[#around + 1] = area(self.passes[i], { { axle - C.bodyRear - D.sideMargin, -body }, { axle + C.headerAhead, -body },
+                                                         { axle + C.headerAhead, body }, { axle - C.bodyRear - D.sideMargin, body } })
             around[#around + 1] = area(self.passes[i], { { axle + C.headerAhead, -header }, { cut + 1, -header }, { cut + 1, header },
                                                          { axle + C.headerAhead, header } })
         end

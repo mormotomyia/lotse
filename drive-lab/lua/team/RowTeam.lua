@@ -104,6 +104,9 @@ RowTeam.DEFAULTS = {
     beforeTurn = 20,            -- s ... where it has to get past the place they turn at before they come there
     turnTakes = 22,             -- s from the end of a row to the beginning of the next one, about
     fullAt = 0.97,              -- the one at the pipe drives off about then
+    fallsBehind = 1.2, fallsBehindSlack = 0.2,  -- m further back the one behind the chopper keeps before it leaves alone;
+                                -- m of the pipe's reach kept in hand; ...
+    fallsFrom = 0.93, fallsAfter = 10,          -- ... from so full on, so many m after it has come onto its lane
     thinksFor = 1,              -- s a way back takes to work out, about
 }
 local STEP_UNITS, POINTS_A_UNIT = 3, 8     -- of work a step driven in thought is; points of a course a unit is (team.Thinking)
@@ -1503,7 +1506,17 @@ function RowTeam:update(fills, dt)
         end
         return math.min(math.max(cc, before), chopperSpeed), speeds
     end
-    local cc, cr = self.team[i]:update(fills[lead])
+    local T = self.team[i]
+    if T.slack and not self.second and r.pass.opens and self.field.openAround then
+        -- (alone behind the chopper, full before the row ends: it keeps a little further back, so that it gets past the
+        -- standing chopper on its way out over the edge of the field, Rows:followsRound)
+        -- (once it is on its lane, and nearly full)
+        local perMetre = r.pass.width * self.litres / rig.trailerSpec.load.capacity
+        T.extra = fills[lead] > D.fallsFrom and r.enters[lead] and self:alongRow(lead, i) > r.enters[lead] + D.fallsAfter
+                and fills[lead] + (r.maize - self.cut) * perMetre > Beside.DEFAULTS.fullFill
+                and math.min(D.fallsBehind, T.slack - D.fallsBehindSlack) or nil
+    end
+    local cc, cr = T:update(fills[lead])
     speeds[lead] = math.min(cr, speeds[lead])
     -- (no further than where the order of the next turn begins before it does)
     local nextTurn = self.order[i]
