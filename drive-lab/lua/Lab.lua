@@ -170,7 +170,8 @@ function Recorder:observe(obstacles)
     local q
     if sec then
         local p = refPoint(v, sec)
-        q = Course.project(sec, p.x, p.z, self.hints[idx] or 1)
+        -- (the hint no further than the section goes: a way planned anew may be shorter than before)
+        q = Course.project(sec, p.x, p.z, math.min(self.hints[idx] or 1, #sec.points))
         self.hints[idx] = q.index
         if q.s > 1 and q.s < sec.length - 0.5 then
             local l = abs(q.lateral)
