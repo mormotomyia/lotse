@@ -17,6 +17,8 @@ package.path = ROOT .. "/game/check/?.lua;" .. package.path
 local Build = dofile(ROOT .. "/game/build.lua")
 local Luau = require("luau")
 local Game = require("game")
+local Gui = require("gui")
+local Farm = require("farm")
 local Vehicle = require("vehicle")
 
 local DT = 16           -- ms a frame
@@ -32,8 +34,9 @@ end
 
 local function needs(...)
     if not SOURCE then lu.skip("the game's scripts are not in build/gamesource (tools/build-lotse.ps1)") end
+    -- (its windows need the game's font and profiles, from the installed game)
+    if not FOLDER then lu.skip("no installed game") end
     for _, what in ipairs({ ... }) do
-        if what == "vehicles" and not FOLDER then lu.skip("no installed game") end
         if what == "cargos" and not readable(CARGOS .. ".xml") then lu.skip("no Claas Cargos 750 in build/vehicles") end
     end
 end
@@ -57,9 +60,11 @@ local function modFiles()
     return files
 end
 
---- the game with the mod in it, a map loaded
+--- the game with the mod in it, a map loaded (with its GUI and the farm: the mod's windows load with the map)
 local function play()
     local game = Game.new(SOURCE)
+    Gui.install(game, { folder = FOLDER, files = modFiles() })
+    Farm.install(game, FOLDER)
     local env = game.loadMod("FS25_Lotse", modFiles())
     for _, listener in ipairs(game.listeners) do listener:loadMap("map") end
     return game, env
@@ -163,11 +168,15 @@ function TestGameMod:testWhatItsDescriptionNamesIsThere()
             for _, t in ipairs(c.children) do texts[t.attrs.name] = #t.children end
         end
     end
-    -- and no script is left out there
+    -- and no script is left out there; every text of its own is there in English and German (the game's own ones, as
+    -- button_ok, it has itself)
     for path, text in pairs(files) do
         if path:match("^scripts/") then
             lu.assertTrue(named[path], path)
-            for key in text:gmatch('getText%("([%w_]+)"') do lu.assertEquals(texts[key], 2, key) end   -- en and de
+            for key in text:gmatch('getText%("(lotse_[%w_]+)"%)') do lu.assertEquals(texts[key], 2, key) end
+            for key in text:gmatch('words%("([%w_]+)"%)') do lu.assertEquals(texts["lotse_" .. key], 2, key) end
+        elseif path:match("^gui/") then
+            for key in text:gmatch('%$l10n_(lotse_[%w_]+)') do lu.assertEquals(texts[key], 2, path .. ": " .. key) end
         end
     end
 end
@@ -179,6 +188,7 @@ function TestGameMod:testItOnlyUsesWhatTheGameHas()
     local ours = { g_currentModDirectory = true, addModEventListener = true, coroutine = true }
     local function has(global)
         return Luau.BASE[global] or Luau.LIBRARY[global] or ours[global] or rawget(env, global) ~= nil or game.knows(global)
+            or Gui.NOT_IN_THE_ZIP[global] ~= nil
     end
     for _, name in ipairs(Build.list(ROOT .. "/game/FS25_Lotse/scripts")) do
         local source = Build.read(ROOT .. "/game/FS25_Lotse/scripts/" .. name .. ".lua")

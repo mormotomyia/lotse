@@ -22,6 +22,12 @@ local XmlFiles = require("xml_files")
 
 local Gui = {}
 
+--- what the game has but its zip leaves out altogether, and how other mods use it: assumed the same way here
+Gui.NOT_IN_THE_ZIP = {
+    TextInputDialog = "show(callback, target, text, prompt, title, most, confirm, args): callback(target, text, ok, args), "
+                      .. "as Courseplay calls it (CustomFieldManager:renameField, CpCourseManagerFrame)",
+}
+
 Gui.REBUILT = [[
   GuiUtils           getNormalizedScreenValues, ...XValue, ...YValue, getNormalizedValue ("12px", "1dp", "100%")
   GuiElement         updateAnchorDeltas, setAnchor, setPivot (where an element is, by its anchors, pivot, position, size),
