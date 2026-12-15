@@ -9,39 +9,16 @@ here. drive-lab/tests/test_game_windows.lua.
   Places.fields(farmId) -> { field ... }   those the farm may work on: its own ones, those of farms it works for, and
                                            the one of a contract it has taken
   Places.silos(farmId) -> { silo ... }     silos, plants and points of sale the farm may use, and bunker silos that are
-                                           open for filling and open at both ends; silo.placeable: the game's object
+                                           open for filling and open at both ends; silo.placeable: the game's object.
+                                           A bunker silo: kind "bunker", x, z the middle of its inner area, bunker = what
+                                           Lotse.BunkerSilos has of it (area, hitsItself, ...: work.Silos takes it)
 
-A bunker silo closed at one end is not used (the user, 2026-12-15; features/bunker_silo_ends.feature): team.SiloEnds
-says which, by two rays along the silo's middle that the game casts here (as Courseplay does). The same few lines are in
-the branch bunker-silo (scripts/BunkerSilos.lua, with what the driving needs of a bunker silo): the merge makes it one,
-Places then asks Lotse.BunkerSilos.
+A bunker silo closed at one end is not used (the user, 2026-12-15; features/bunker_silo_ends.feature): Lotse.BunkerSilos
+says which (team.SiloEnds, by the game's rays).
 ]]
 
 local Places = {}
 Lotse.Places = Places
-
---- a ray of team.SiloEnds as the game casts it: did it hit the bunker silo's own placeable. The game calls back for each
---- hit, nearest first: true goes on to the next one (a vehicle in the silo does not hide its end wall), false stops
-local Ray = {}
-Ray.__index = Ray
-
-function Ray:onHit(hitObjectId)
-    if g_currentMission:getNodeObject(hitObjectId) == self.placeable then
-        self.hit = true
-        return false
-    end
-    return true
-end
-
---- hitsItself(ray) of team.SiloEnds for a placeable: raycastAll from the ray's start, its height above the ground there
-local function hitsItself(placeable)
-    return function(ray)
-        local y = getTerrainHeightAtWorldPos(g_terrainNode, ray.x, 0, ray.z) + ray.height
-        local probe = setmetatable({ placeable = placeable, hit = false }, Ray)
-        raycastAll(ray.x, y, ray.z, ray.dx, 0, ray.dz, ray.length, "onHit", probe)
-        return probe.hit
-    end
-end
 
 local CHOPPING = "FORAGEHARVESTER"          -- what the game calls the list of what a chopper makes of each fruit
 local THRESHED = "COMBINE"                  -- and the category of what a combine has in its tank
@@ -96,37 +73,36 @@ function Places.fields(farmId)
 end
 
 --- the place and the name of what stands on the map; several things of one placeable: its id with a number
-local function silo(placeable, number, takes)
+local function silo(placeable, number, takes, bunker)
     local x, _, z = getWorldTranslation(placeable.rootNode)
+    if bunker ~= nil then
+        -- (several side by side on one placeable: each where its own area is)
+        local a = bunker.area
+        x, z = (a.wx + a.hx) / 2, (a.wz + a.hz) / 2
+    end
     local id = placeable:getUniqueId()
     return { id = number > 1 and id .. "#" .. number or id, name = placeable:getName(), x = x, z = z, placeable = placeable,
+             kind = bunker ~= nil and "bunker" or nil, bunker = bunker,
              takes = function(fill) return takes(g_fillTypeManager:getFillTypeIndexByName(fill)) end }
 end
 
 function Places.silos(farmId)
     local out, numbers = {}, {}
     local access = g_currentMission.accessHandler
-    local function add(placeable, takes)
+    local function add(placeable, takes, bunker)
         if placeable == nil or placeable:getUniqueId() == nil then return end
         numbers[placeable] = (numbers[placeable] or 0) + 1
-        out[#out + 1] = silo(placeable, numbers[placeable], takes)
+        out[#out + 1] = silo(placeable, numbers[placeable], takes, bunker)
     end
     for _, station in pairs(g_currentMission.storageSystem:getUnloadingStations()) do
         if access:canFarmAccess(farmId, station) then
             add(station.owningPlaceable, function(fill) return station.supportedFillTypes ~= nil and station.supportedFillTypes[fill] ~= nil end)
         end
     end
-    local SiloEnds = Lotse.require("team.SiloEnds")
-    for _, placeable in ipairs(g_currentMission.placeableSystem:getBunkerSilos()) do
-        if access:canFarmAccess(farmId, placeable) then
-            local one, several = placeable.spec_bunkerSilo, placeable.spec_multiBunkerSilo
-            for _, bunker in ipairs(several ~= nil and several.bunkerSilos or one ~= nil and { one.bunkerSilo } or {}) do
-                if SiloEnds.usable(bunker.bunkerSiloArea.inner, hitsItself(placeable)) then
-                    add(placeable, function(fill)
-                        return bunker.state == BunkerSilo.STATE_FILL and bunker.acceptedFillTypes[fill] == true
-                    end)
-                end
-            end
+    for _, bunker in ipairs(Lotse.BunkerSilos.all()) do
+        if bunker.usable and access:canFarmAccess(farmId, bunker.placeable) then
+            local game = bunker.bunkerSilo
+            add(bunker.placeable, function(fill) return game.state == BunkerSilo.STATE_FILL and game.acceptedFillTypes[fill] == true end, bunker)
         end
     end
     return out

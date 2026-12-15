@@ -216,3 +216,38 @@ function TestGameBunker:testTippingOnAndOff()
         allowed[what] = true
     end
 end
+
+--- the crew at a bunker silo (scripts/Crew.lua): what the decisions want (rig.wants.tip, team.Trips) is done with
+--- Lotse.BunkerSilos on the wagon; where the game does not let it tip, the rig says why
+function TestGameBunker:testTheCrewTipsAsTheDecisionsWant()
+    needs("vehicles", "cargos")
+    local game, env, _, wagon = rig()
+    local D = game.G.Dischargeable
+    local allowed = true
+    rawset(wagon, "getCanDischargeToGround", function() return allowed end)
+    rawset(wagon, "getCanDischargeToLand", function() return true end)
+    rawset(wagon, "getCanDischargeAtPosition", function() return true end)
+    rawset(wagon, "setDischargeState", function(self, state) self.spec_dischargeable.currentDischargeState = state end)
+    local worked = 0
+    local r = { wants = { tip = true }, game = { reader = { model = { kind = "rig" } },
+                                                machine = { object = wagon, work = function() worked = worked + 1 end } } }
+    local crewGame = env.Lotse.Crew.new()
+    crewGame.apply(r, 0.016)
+    lu.assertEquals(wagon:getDischargeState(), D.DISCHARGE_STATE_GROUND)
+    lu.assertNil(r.trouble)
+    r.wants.tip = false
+    crewGame.apply(r, 0.016)
+    lu.assertEquals(wagon:getDischargeState(), D.DISCHARGE_STATE_OFF)
+    -- the game does not let it: why, and once it can again, no more
+    allowed, r.wants.tip = false, true
+    crewGame.apply(r, 0.016)
+    lu.assertStrContains(r.trouble, "ground")
+    allowed = true
+    crewGame.apply(r, 0.016)
+    lu.assertNil(r.trouble)
+    lu.assertEquals(wagon:getDischargeState(), D.DISCHARGE_STATE_GROUND)
+    -- (an unloading trigger: wants.tip is not there, the machines do the rest)
+    r.wants = { unload = true }
+    crewGame.apply(r, 0.016)
+    lu.assertEquals(worked, 1)
+end

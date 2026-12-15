@@ -127,3 +127,26 @@ function TestGameCrew:testAnOrderDrivesRealVehicles()
     end
     lu.assertEquals(problems, {})
 end
+
+--- a rig's id is the vehicle's unique id on both sides: the windows' (Lotse.Rigs) and the crews' (Lotse.Crew)
+function TestGameCrew:testTheWindowsAndTheCrewsKnowARigByTheSameId()
+    local game, env, vehicles = crew()
+    for _, v in ipairs(vehicles) do
+        rawset(v, "getOwnerFarmId", function() return 1 end)
+        rawset(v, "spec_enterable", rawget(v, "spec_enterable") or {})
+    end
+    local ids = {}
+    for _, rig in ipairs(env.Lotse.Rigs.all(1)) do ids[#ids + 1] = rig.id end
+    lu.assertEquals(ids, { vehicles[1]:getUniqueId(), vehicles[2]:getUniqueId() })
+    for n, id in ipairs(ids) do
+        lu.assertIs(env.Lotse.Crew.vehicleOf(id), vehicles[n])
+        lu.assertIs(env.Lotse.Rigs.vehicle(id), vehicles[n])
+    end
+    lu.assertNil(env.Lotse.Crew.vehicleOf("nobody"))
+    -- the crews find it by that id
+    local Order = env.Lotse.require("order.Order")
+    local order = Order.new({ field = { id = 1, name = "1" }, work = "chop" })
+    local rig = assert(env.Lotse.crewGame.rig(ids[2], order))
+    lu.assertIs(rig.game.vehicle, vehicles[2])
+    lu.assertNotNil(game)
+end

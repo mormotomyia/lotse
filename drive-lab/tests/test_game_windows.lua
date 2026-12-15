@@ -86,7 +86,7 @@ local function play(q)
     farm:bunker("closed", "Fahrsilo Alt", { x = 380, z = 0, closed = "back" })
     farm:silo("biogas", "Biogasanlage", { x = -800, z = 0, fills = "CHAFF" })
     farm:silo("grain", "Getreidesilo", { x = 300, z = 0, fills = "WHEAT MAIZE" })
-    local lab = { game = game, env = env, farm = farm, G = game.G, Office = env.Lotse.Office, said = crews(env.Lotse) }
+    local lab = { game = game, env = env, farm = farm, G = game.G, Office = env.Lotse.Office, said = not q.realCrews and crews(env.Lotse) or nil }
     local function load(path, specs)
         local v = Vehicle.load(game, { xml = path .. ".xml", i3d = path .. ".i3d", specs = specs })
         farm:abilities(v, path .. ".xml")
@@ -213,6 +213,31 @@ function TestGameWindows:testWhatItReadsOfTheGame()
     for _, silo in ipairs(lab.env.Lotse.Places.silos(1)) do
         if silo.name == "Fahrsilo Hof" then lu.assertFalse(silo.takes("CHAFF")) end
     end
+    -- what the crews need of a bunker silo comes with it (Lotse.BunkerSilos): its kind, its inner area, the rays
+    local hof = silos["Fahrsilo Hof"]
+    lu.assertEquals(hof.kind, "bunker")
+    lu.assertEquals(hof.bunker.area, { sx = 405.75, sz = 0, wx = 394.25, wz = 0, hx = 405.75, hz = 58 })
+    lu.assertFalse(hof.bunker.hitsItself(lab.env.Lotse.require("team.SiloEnds").rays(hof.bunker.area)[1]))
+    lu.assertEquals({ hof.x, hof.z }, { 400, 29 }, "its middle")
+    lu.assertNil(silos["Biogasanlage"].bunker)
+end
+
+--- whoever drives in the mod (Lotse.crews, work.Crews) is the one the window talks to: without AutoDrive nobody gets to a
+--- silo, and the window says so
+function TestGameWindows:testTheCrewsOfTheMod()
+    needs()
+    local lab = play({ realCrews = true })
+    lu.assertIs(lab.Office.desk.crews, lab.env.Lotse.crews)
+    lu.assertNotNil(lab.env.Lotse.crews.why, "the crews of work.Crews, not a stand-in")
+    sit(lab, lab.jaguar)
+    press(lab, key(lab) and "MENU_ACCEPT")
+    lab.G.g_gui:closeAllDialogs()
+    sit(lab, lab.fendt1)
+    local w = key(lab)
+    press(lab, "MENU_ACCEPT")
+    lu.assertEquals(shown(w).with, "Chopper 1, Unloader 1")
+    lu.assertEquals(shown(w).notes, "AutoDrive is not running")
+    lu.assertNil(pressable(w).start, "it cannot start")
 end
 
 --- each button by mouse and by its key; Enter, Space, Backspace, X, C, Esc

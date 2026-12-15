@@ -11,7 +11,8 @@ game for it (LotseCrewJob), and let it go again. Nothing is decided here. drive-
   Lotse.Crew.machines         Lotse.Machines (the check of the game puts what its scripts cannot run in its place)
 
 A rig: { id, name, vehicle (VehicleReader's model), make, state, reads, speed, command, wants, game = { vehicle, reader,
-machine, order, fillType, job } }. Its helper (LotseCrewTask) applies rig.command every frame; read and apply here do the rest.
+machine, order, fillType, job } }. Its helper (LotseCrewTask) applies rig.command every frame; read and apply here do the rest:
+the machines (Lotse.Machines), and at a bunker silo the tipping (rig.wants.tip: Lotse.BunkerSilos.tip and stop).
 ]]
 
 local Crew = {}
@@ -21,12 +22,8 @@ Crew.machines = Lotse.Machines
 local STAND = { curvature = 0, speed = 0 }
 Crew.STAND = STAND
 
-function Crew.vehicleOf(id)
-    for _, vehicle in ipairs(g_currentMission.vehicleSystem.vehicles) do
-        if vehicle.getUniqueId ~= nil and vehicle:getUniqueId() == id then return vehicle end
-    end
-    return nil
-end
+--- (the same as the windows': a rig's id is the vehicle's unique id, Lotse.Rigs)
+function Crew.vehicleOf(id) return Lotse.Rigs.vehicle(id) end
 
 function Crew.new()
     local game, rigs = {}, {}
@@ -106,8 +103,25 @@ function Crew.new()
     end
 
     function game.apply(rig, dt)
-        local machine = rig.game.machine
-        if rig.game.reader.model.kind == "chopper" then machine:work(rig.wants or {}, rig.game.fillType) else machine:work(rig.wants or {}, dt * 1000) end
+        local machine, wants = rig.game.machine, rig.wants or {}
+        if rig.game.reader.model.kind == "chopper" then
+            machine:work(wants, rig.game.fillType)
+        elseif wants.tip ~= nil then
+            -- a bunker silo: it tips to the ground while it drives, as the player's key does (Lotse.BunkerSilos); where the game
+            -- does not let it, it says why
+            if wants.tip then
+                local ok, why = Lotse.BunkerSilos.tip(machine.object)
+                if not ok then rig.trouble, rig.game.tipWhy = why, why
+                elseif rig.game.tipWhy ~= nil then
+                    if rig.trouble == rig.game.tipWhy then rig.trouble = nil end
+                    rig.game.tipWhy = nil
+                end
+            else
+                Lotse.BunkerSilos.stop(machine.object)
+            end
+        else
+            machine:work(wants, dt * 1000)
+        end
     end
 
     --- the player has sent its helper away (LotseCrewJob:stop): to the crew it is paused
