@@ -42,12 +42,15 @@ their details): `crews-in-game-status.md`, `order-window-status.md`, `bunker-sil
 ## Only assumed about the game (the zip of its scripts does not have it, or it never ran)
 - Nothing has run in the real game. `FieldReader` and `Machines` never ran on the game's code (fields, density maps, header,
   pipe, wagon are replaced in `test_game_crew.lua`); the crew was driven in the check only up to the first row, not by road.
-- `raycastAll` calls back before it returns and, without a collision mask, hits a placeable's walls (Courseplay relies on both).
-- `setDischargeState(DISCHARGE_STATE_GROUND)` from a script while driving tips as the player's key does; the
-  `getCanDischargeTo*` checks are recorded in the check, not run; the tip animation's start (0.5 to 2 s) is not in the lab.
-- Others' outline from `vehicle.size` (width, length, lengthOffset about the root node).
-- The GUI: the YesNoDialog and TextInputDialog are not in the zip (called as Courseplay does); textures and key names guessed.
-- AutoDrive's network read from `FS25_AutoDrive.ADGraphManager` (seen in the user's log, 2026-12-14).
+- Checked against sources on 2026-12-15, see `notes/game-assumptions.md`. Confirmed: `raycastAll` calls back before it
+  returns, true goes on; tipping to the ground from a script while driving (AutoDrive does it so); others' outline from
+  `vehicle.size`; YesNoDialog (the game's own callers); AutoDrive's network from `FS25_AutoDrive.ADGraphManager`.
+  Fixed: the silo rays now carry a collision mask (walls are BUILDING; without a mask it is undocumented), and tipping
+  asks `getCanToggleDischargeToGround` and uses `setManualDischargeState`, as the key does.
+- Still only assumed: TextInputDialog (as Courseplay calls it; not in any game source readable); the values of
+  `DISCHARGE_STATE_*` (only named, so they do not matter); the `getCanDischargeTo*` checks are recorded in the check, not
+  run; the tip animation's start (0.5 to 2 s) and the discharge effect's fade (0.5 s) are not in the lab.
+- Textures and key names of the GUI guessed.
 
 ## Left before a first build the user can try
 - Merge `headland`: the chopper cuts the headland itself. Without it the field's headland has to be cut already.
