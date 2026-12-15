@@ -544,10 +544,15 @@ function RowTeam:isCloseBehind(n)
     local rows, k = self.rows.rows, self.lead
     -- (the full one, until they have gone on)
     if self.followers[n] == self.row then return true end
+    local before = rows[self.row - 1]
+    if k ~= n and self.state[n] == "leaving" and self.free[n] == self.row - 1 and before and before.pass.opens then
+        -- (full at the end of the headland's first round, close behind the chopper: until that has got away from it)
+        local c, v = self.chopper, self.rigs[n]
+        return (c.x - v.x) ^ 2 + (c.z - v.z) ^ 2 < (Behind.distance(c, v) + 8) ^ 2
+    end
     if k ~= n then return false end
     if self.beside and rows[self.row].pass.opens then return true end
     -- (in the turn, until the chopper has got away from it)
-    local before = rows[self.row - 1]
     if self.turning and before and before.pass.opens and rows[self.row].curve and not rows[self.row].pass.opens then
         return not self.gotAway
     end

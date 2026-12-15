@@ -1138,8 +1138,8 @@ local function off(q, search)
                 for n = 0, 4 do
                     if (first + n - last) % 4 == 0 and q.out then
                         for _, out in ipairs(q.out) do way(n, false, out) end
-                        -- (close to the next corner: straight onto the way round it beyond)
-                        if n > 0 then way(n, true) end
+                        -- (close to the next corner: straight onto the way round it beyond; the gate just ahead: straight to it)
+                        if n > 0 then way(n, true) else way(0) end
                     elseif (first + n - last) % 4 == 0 then
                         way(n)
                         if n > 0 then way(n, true) end
