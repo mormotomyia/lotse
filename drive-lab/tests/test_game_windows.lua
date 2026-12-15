@@ -236,7 +236,7 @@ function TestGameWindows:testTheCrewsOfTheMod()
     local w = key(lab)
     press(lab, "MENU_ACCEPT")
     lu.assertEquals(shown(w).with, "Chopper 1, Unloader 1")
-    lu.assertEquals(shown(w).notes, "AutoDrive is not running")
+    lu.assertEquals(shown(w).notes, "AutoDrive is not running.", "in the words of the mod")
     lu.assertNil(pressable(w).start, "it cannot start")
 end
 
@@ -563,6 +563,43 @@ function TestGameWindowsFit:testEverythingFitsItsPlace()
         look("paused")
         press(lab, "MENU_EXTRA_2")
         look("the list")
+        lu.assertEquals(seen, {})
+    end
+end
+
+--- what whoever drives says why (order.Reasons): each fits, in the chopper's window at work, under the line why it has no
+--- pause, in English and German
+function TestGameWindowsFit:testEveryReasonFitsItsPlace()
+    needs()
+    local Reasons = require("order.Reasons")
+    local all = {}
+    for why in pairs(Reasons.WORDS) do all[#all + 1] = why end
+    table.sort(all)
+    for _, why in ipairs(Reasons.EXAMPLES) do all[#all + 1] = why end
+    for _, language in ipairs({ "en", "de" }) do
+        local lab = play({ language = language })
+        local now
+        lab.env.Lotse.crews.why = function() return now end
+        sit(lab, lab.jaguar)
+        key(lab)
+        press(lab, "MENU_ACCEPT")
+        sit(lab, lab.fendt1)
+        press(lab, "MENU_BACK")
+        key(lab)
+        press(lab, "MENU_ACCEPT")
+        press(lab, "MENU_ACTIVATE")
+        press(lab, "MENU_BACK")
+        sit(lab, lab.jaguar)
+        local w = key(lab)
+        local seen = {}
+        for _, why in ipairs(all) do
+            now = why
+            lab.game.gui:wait(300)
+            local lines = select(2, w.notes.text:gsub("\n", "")) + 1
+            if lines ~= 2 then seen[#seen + 1] = string.format("%s: %d notes: %s", why, lines, w.notes.text) end
+            if language == "de" and w.notes.text:find(why, 1, true) then seen[#seen + 1] = "in English: " .. why end
+            for _, problem in ipairs(tooBig(w)) do seen[#seen + 1] = language .. ", " .. why .. ": " .. problem end
+        end
         lu.assertEquals(seen, {})
     end
 end

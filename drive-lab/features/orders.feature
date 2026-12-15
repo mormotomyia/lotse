@@ -60,6 +60,13 @@ Feature: An order: a field, what is to be done there, and the vehicles for it
     Then a missing harvester, a rig that cannot be driven and why, a field with nothing ripe, no silo
     And for chopping also when nobody takes the crop away (a chopper has no tank)
 
+  # (asked for 2026-12-15: whoever drives said why in English words, also in a German window)
+  Scenario: Whoever drives says why in the player's language  [TestReasons, TestDesk.testTheCrewsReasonsInThePlayersLanguage, TestGameWindowsFit.testEveryReasonFitsItsPlace]
+    Given an order the crews refuse to start, pause, let go on, replace or take one more into, or where a rig stands
+    Then the window says why in the player's language, in plain words as its other texts, a rig by its name
+    And every reason whoever drives can give has its words in English and German, and fits its place in the window
+    And words nobody knows yet are shown as they are, never hidden
+
   Scenario: Pause, replace, go on in the window  [TestDesk.testPauseReplaceGoOn, TestDesk.testAfterAWhileItIsReplaced]
     Given the player sits in an unloader of an order at work
     Then he can pause it, and then have it replaced at once or let it go on

@@ -38,7 +38,8 @@ list() = { rows = { { id, name, machine, order = text, doing = text, here (he si
 CREWS: whoever drives. One table of calls, the only place where this part and the driving meet; `order` is an
 order.Order that also knows field (as order.Places has it), crop, fill (what is hauled) and silo:
    crews.start(order) -> true, or false, why        its rigs go to work. Also after a savegame with a running order is loaded.
-                                                    why: a key of Desk.TEXTS, or words to be shown as they are
+                                                    why: a key of Desk.TEXTS, or words: order.Reasons says them in
+                                                    the player's language (each answer's why below too)
    crews.stop(order)                                all let go: they stand, the player can have them
    crews.pause(order, id) -> true, or false, why    it stops and the player can drive it
    crews.replace(order, id) -> true, or false, why  the next one takes its place: pressed, or after 30 s; once for each pause.
@@ -55,7 +56,7 @@ order.Order that also knows field (as order.Places has it), crop, fill (what is 
 Whoever drives is work.Crews (the mod: Lotse.crews, made in Main.lua with the game's part, scripts/Crew.lua). A rig's id is the
 vehicle's unique id (Vehicle:getUniqueId) on both sides.
 ]]
-local Order, Names, Places = require("order.Order"), require("order.Names"), require("order.Places")
+local Order, Names, Places, Reasons = require("order.Order"), require("order.Names"), require("order.Places"), require("order.Reasons")
 
 local Desk = {}
 Desk.__index = Desk
@@ -256,11 +257,12 @@ function Desk:wouldDo(rig)
     return Order.new({ field = order.field, work = work }):wouldDo(rig), work
 end
 
---- why the crews refused: a key, or words as they are
-local function reason(why)
+--- why the crews refused, or why a rig stands: a key, their words in the player's language (order.Reasons, a rig's id as its
+--- name), or words nobody knows as they are
+function Desk:reason(why)
     if why == nil then return { "notLinked" } end
     for _, key in ipairs(Desk.TEXTS) do if key == why then return { why } end end
-    return why
+    return Reasons.of(why, function(id) return self.rigs[id] and self:nameOf(id) or nil end)
 end
 
 --- why the order cannot start: texts, none: it can
@@ -286,7 +288,7 @@ function Desk:obstacles()
     elseif not order.silo then
         -- (some take it, but whoever drives gets to none of them: why)
         local _, _, why = self:silosOf(order)
-        out[#out + 1] = why and reason(why) or { "noSilo" }
+        out[#out + 1] = why and self:reason(why) or { "noSilo" }
     end
     return out
 end
@@ -313,7 +315,7 @@ function Desk:putIn(rig)
         local ok, why = self.crews.add(order, rig.id)
         if not ok then
             order:remove(rig.id)
-            self.refused = reason(why)
+            self.refused = self:reason(why)
         end
         return
     end
@@ -336,7 +338,7 @@ function Desk:start()
     local ok, why = self.crews.start(order)
     if not ok then
         order:stop()
-        self.refused = reason(why)
+        self.refused = self:reason(why)
     end
 end
 
@@ -353,7 +355,7 @@ function Desk:pause(id)
     local ok, why = self.crews.pause(order, id)
     if not ok then
         order:goOn(id)
-        self.refused = reason(why)
+        self.refused = self:reason(why)
     end
 end
 
@@ -366,7 +368,7 @@ function Desk:goOn(id)
     local ok, why = self.crews.goOn(order, id, how)
     if not ok then
         order.pauses[id] = was
-        self.refused = reason(why)
+        self.refused = self:reason(why)
     end
 end
 
@@ -382,7 +384,7 @@ function Desk:replaceDue(dt)
         local ok, why = self.crews.replace(order, id)
         if not ok then
             order:keep(id)
-            self.refused = reason(why)
+            self.refused = self:reason(why)
         end
     end
 end
@@ -467,7 +469,7 @@ function Desk:window()
         if order.state == "running" and order:roleOf(rig.id) == "harvest" then note({ "noPauseHarvester" }) end
         -- (why it, or its crew, stands: in the words of whoever drives)
         local why = order.state == "running" and self.crews.why and self.crews.why(order, rig.id)
-        if why then note(reason(why)) end
+        if why then note(self:reason(why)) end
     elseif rig and rig.kind then
         out.rig.doing = { "free" }
     end

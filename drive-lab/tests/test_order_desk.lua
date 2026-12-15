@@ -3,7 +3,7 @@ order.Desk: what the player sees in the two windows and what he can press (featu
 game's own windows: test_game_windows.lua.
 ]]
 local lu = require("luaunit")
-local Desk, Troubles = require("order.Desk"), require("order.Troubles")
+local Desk, Troubles, Reasons = require("order.Desk"), require("order.Troubles"), require("order.Reasons")
 
 local ROOT = LAB .. "/.."
 
@@ -272,12 +272,12 @@ function TestDesk:testTheSilo()
     local c = crews()
     function c.reaches(f, s) return f.id == 12 and s.id ~= "Fahrsilo Hof" end
     lu.assertEquals(silos(made({ crews = c }):window()).names, { "Biogasanlage - 900 m" })
-    -- nobody gets to any of them: the window says why, in the words of whoever drives
+    -- nobody gets to any of them: the window says why, what whoever drives says in the player's language
     c = crews()
     function c.reaches() return false, "AutoDrive is not running" end
     local w = made({ crews = c }):window()
     lu.assertNil(w.silo)
-    lu.assertEquals(notes(w), { "AutoDrive is not running" })
+    lu.assertEquals(notes(w), { "AutoDrive läuft nicht." })
 end
 
 -- Scenario: All rigs in a list, each with a name
@@ -501,6 +501,42 @@ function TestDesk:testTheCrewsRefuse()
     lu.assertEquals(notes(d:window()), { "Losfahren kann der Lotse noch nicht." })
 end
 
+-- Scenario: Whoever drives says why in the player's language
+function TestDesk:testTheCrewsReasonsInThePlayersLanguage()
+    -- refused: start, pause, go on, replace, put in
+    local d = made({ crews = crews({ start = { false, "f1: as many helpers as the game allows are at work" },
+                                     pause = { false, "the chopper cannot be paused yet" } }) })
+    d:press("start")
+    lu.assertEquals(notes(d:window()), { "Abfahrer 1: Es arbeiten schon so viele Helfer, wie das Spiel erlaubt." }, "the rig by its name")
+    d.crews.start = function() return true end
+    d:press("start")
+    sit(d, "f1")
+    d:press("first")
+    lu.assertEquals(notes(d:window()), { "Ein Häcksler kann noch nicht angehalten werden." })
+    d = made({ crews = crews({ goOn = { false, "it is 75 m from where it was: drive it nearer than 60 m first" },
+                               replace = { false, "nobody can take over here" } }) })
+    d:press("start")
+    d:press("first")
+    d:press("first")
+    lu.assertEquals(notes(d:window()), { "Es ist 75 m von seinem Platz weg: Fahr es erst näher als 60 m heran." })
+    d:press("replace")
+    lu.assertEquals(notes(d:window()), { "Hier kann keiner seinen Platz übernehmen." })
+    d = made({ crews = crews({ add = { false, "a crew at work takes one more only if there is a silo" } }) })
+    d:press("start")
+    sit(d, "f2")
+    d:press("first")
+    lu.assertEquals(notes(d:window()), { "Ein laufender Auftrag nimmt nur mit Silo noch einen dazu." })
+    -- why it stands
+    d = made()
+    d:press("start")
+    d.crews.whys = { f1 = "no way by road to the silo: there is none" }
+    lu.assertEquals(notes(sit(d, "f1")), { "Kein Weg über die Straße: Zum Silo: Das AutoDrive-Netz hat keine Route dorthin." })
+    -- why no silo is reached
+    local c = crews()
+    function c.reaches() return false, "AutoDrive has no marker near Biogasanlage: set one where the crop is unloaded" end
+    lu.assertEquals(notes(made({ crews = c }):window()), { "AutoDrive hat kein Ziel bei Biogasanlage: Setz eins, wo abgeladen wird." })
+end
+
 -- Scenario: Order and names are kept with the savegame
 function TestDesk:testKeptWithTheSavegame()
     local d = made()
@@ -554,6 +590,7 @@ function TestDeskTexts:testEveryTextInBothLanguages()
     local keys = {}
     for _, key in ipairs(Desk.TEXTS) do keys[key] = true end
     for _, key in pairs(Troubles.KEYS) do keys[key] = true end
+    for key in pairs(Reasons.KEYS) do keys[key] = true end
     keys.troubleOther = true
     for _, key in ipairs(Desk.STATES) do lu.assertTrue(keys[key], key) end
     for key in pairs(keys) do
