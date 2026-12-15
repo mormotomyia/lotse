@@ -150,3 +150,35 @@ function TestGameCrew:testTheWindowsAndTheCrewsKnowARigByTheSameId()
     lu.assertIs(rig.game.vehicle, vehicles[2])
     lu.assertNotNil(game)
 end
+
+--- the others near a crew (the player's compactor in the bunker silo, a stranger on the way) are what the crew sees of them:
+--- their outline as boxes in the field's frame (work.FieldWork's others: work.Ahead, and whether a lane of the silo is free).
+--- Not the crew's own rigs, nor what hangs on them; nothing far off
+function TestGameCrew:testTheOthersNearACrew()
+    local game, env, vehicles, motions = crew()
+    local other = Vehicle.load(game, { xml = FOLDER .. "/data/vehicles/fendt/vario1000/vario1000.xml",
+                                       i3d = FOLDER .. "/data/vehicles/fendt/vario1000/vario1000.i3d" })
+    game.farm:place(other, 40, 5, math.pi / 2)
+    local far = Vehicle.load(game, { xml = FOLDER .. "/data/vehicles/fendt/vario1000/vario1000.xml",
+                                     i3d = FOLDER .. "/data/vehicles/fendt/vario1000/vario1000.i3d" })
+    game.farm:place(far, 2000, 0, 0)
+    local Order = env.Lotse.require("order.Order")
+    local order = Order.new({ field = { id = 1, name = "1" }, work = "chop" })
+    order:add({ id = vehicles[1]:getUniqueId(), kind = "chopper", capacity = 0 })
+    order:add({ id = vehicles[2]:getUniqueId(), kind = "loaderWagon", capacity = 32000 })
+    lu.assertTrue(order:start())
+    lu.assertTrue(env.Lotse.crews.start(order))
+    local work = env.Lotse.crews.workOf(order)
+    play(game, motions, 60, function() return work.field ~= nil end)
+    play(game, motions, 0.1)
+    lu.assertEquals(#work.others, 1, "only the one near, not the crew's own")
+    local box, at = work.others[1], work.field.at
+    local x, z = FieldShape.seenFrom(at, 40, 5)
+    lu.assertAlmostEquals(box.x, x, 0.01)
+    lu.assertAlmostEquals(box.z, z, 0.01)
+    lu.assertAlmostEquals(box.yaw, math.pi / 2 - at.yaw, 0.01)
+    lu.assertAlmostEquals(box.width, other.size.width, 1e-9)
+    lu.assertAlmostEquals(box.front + box.rear, other.size.length, 1e-9)
+    lu.assertAlmostEquals(box.front - box.rear, 2 * other.size.lengthOffset, 1e-9)
+    env.Lotse.crews.stop(order)
+end

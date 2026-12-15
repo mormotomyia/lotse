@@ -6,7 +6,7 @@ License: GNU General Public License v3.0 or later, see LICENSE.
 What only the game can do for the crews (work.Crews, Lotse.crews): find a rig, read it and its machines, hire a helper of the
 game for it (LotseCrewJob), and let it go again. Nothing is decided here. drive-lab/tests/test_game_crew.lua.
 
-  Lotse.Crew.new() -> game, as work.Crews.new takes it (rig, field, network, seenFrom, hire, pauses, letGo, read, apply)
+  Lotse.Crew.new() -> game, as work.Crews.new takes it (rig, field, network, seenFrom, hire, pauses, letGo, read, apply, others)
   Lotse.Crew.vehicleOf(id) -> the vehicle whose unique id that is, or nil
   Lotse.Crew.machines         Lotse.Machines (the check of the game puts what its scripts cannot run in its place)
 
@@ -25,8 +25,10 @@ Crew.STAND = STAND
 --- (the same as the windows': a rig's id is the vehicle's unique id, Lotse.Rigs)
 function Crew.vehicleOf(id) return Lotse.Rigs.vehicle(id) end
 
+local NEAR = 150            -- m from one of its rigs: others further off are not looked at
+
 function Crew.new()
-    local game, rigs = {}, {}
+    local game, rigs, frames, boxes = {}, {}, {}, {}
 
     function game.rig(id, order)
         local vehicle = Crew.vehicleOf(id)
@@ -57,9 +59,51 @@ function Crew.new()
     function game.network() return Lotse.Network.graph() end
 
     function game.seenFrom(order, at)
+        frames[order] = at
         for _, rig in pairs(rigs) do
             if rig.game.order == order then rig.game.reader:seenFrom(at) end
         end
+    end
+
+    --- every other vehicle within NEAR m of one of the order's rigs, as a box in the field's frame (work.FieldWork's others);
+    --- the boxes are kept from frame to frame
+    function game.others(order)
+        local frame, out = frames[order], boxes[order] or {}
+        boxes[order] = out
+        local n = 0
+        if frame ~= nil then
+            local mine, near = {}, {}
+            for _, rig in pairs(rigs) do
+                if rig.game.order == order then
+                    mine[rig.game.vehicle] = true
+                    local x, _, z = getWorldTranslation(rig.game.vehicle.rootNode)
+                    near[#near + 1] = x
+                    near[#near + 1] = z
+                end
+            end
+            local sin, cos = math.sin(frame.yaw), math.cos(frame.yaw)
+            for _, vehicle in ipairs(g_currentMission.vehicleSystem.vehicles) do
+                local size = vehicle.size
+                if size ~= nil and not mine[vehicle.rootVehicle or vehicle] then
+                    local x, _, z = getWorldTranslation(vehicle.rootNode)
+                    local close = false
+                    for i = 1, #near, 2 do
+                        if (near[i] - x) ^ 2 + (near[i + 1] - z) ^ 2 < NEAR * NEAR then close = true break end
+                    end
+                    if close then
+                        local dirX, _, dirZ = localDirectionToWorld(vehicle.rootNode, 0, 0, 1)
+                        local dx, dz = x - frame.x, z - frame.z
+                        n = n + 1
+                        local box = out[n] or {}
+                        out[n] = box
+                        box.x, box.z, box.yaw = dx * cos - dz * sin, dx * sin + dz * cos, math.atan2(dirX, dirZ) - frame.yaw
+                        box.width, box.front, box.rear = size.width, size.length / 2 + size.lengthOffset, size.length / 2 - size.lengthOffset
+                    end
+                end
+            end
+        end
+        for i = #out, n + 1, -1 do out[i] = nil end
+        return out
     end
 
     function game.hire(rig)

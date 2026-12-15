@@ -16,6 +16,8 @@ Crews.new(game) -> crews        game: what only the game part can do (game/FS25_
    game.seenFrom(order, at)        from now on the order's rigs are read in the field's frame
    game.letGo(id)                  optional: the rig is free again (its helper goes)
    game.read(rig, dt), game.apply(rig, dt)   optional: each frame before and after the crews decide (else whoever runs them does)
+   game.others(order) -> boxes        optional: each frame, the other vehicles near the order's rigs in the field's frame
+                                      (work.FieldWork's others: who is on the way, whether a lane of a bunker silo is free)
 crews.update(dt)                 each frame, all orders at work
 The calls of order.Desk, each a function of its own (crews.start(order) ...):
    start(order) -> true, or false, why (a key of order.Desk.TEXTS, or words)     also after a savegame is loaded: from where
@@ -114,6 +116,7 @@ function Crews.new(game)
             if not entry.free then
                 local work = entry.work
                 if game.read then for _, r in ipairs(work.rigs) do game.read(r, dt) end end
+                if game.others then work.others = game.others(entry.order) end
                 work:update(dt)
                 if game.apply then for _, r in ipairs(work.rigs) do game.apply(r, dt) end end
                 if work.trips and not work.trips.why and entry.silo then found[entry.silo.id] = true end

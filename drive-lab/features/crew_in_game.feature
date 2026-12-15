@@ -49,9 +49,11 @@ Feature: A chopper and its unloaders on a real field, from where they stand to t
     Then nobody drives, and it says why
 
   # (traffic.Traffic knows who drives by a course of the lab; of all others only where they are)
-  Scenario: Somebody else's vehicle on the way  [TestFieldWork.testAStrangerOnTheWay, TestAhead]
+  Scenario: Somebody else's vehicle on the way  [TestFieldWork.testAStrangerOnTheWay, TestAhead, TestGameCrew.testTheOthersNearACrew]
     Given the player's tractor stands in an unloader's lane
     Then the unloader stands before it, the chopper waits for its wagon, and they go on when it is gone
+    And in the game every other vehicle within 150 m of the crew is seen so, by its outline (also the player's compactor in a
+      bunker silo: a lane is only taken when it is free of it)
 
   # Pause, go on, replace (the user, 2026-12-14): a paused rig stands and the player may drive it; it must not forget where it
   # was. Pausing the chopper is put off on purpose.
