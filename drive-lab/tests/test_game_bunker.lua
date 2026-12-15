@@ -12,6 +12,7 @@ BunkerSilos.lua with the game's own scripts (game/check), the mod loaded as its 
 Skipped where there is no game (tools/build-lotse.ps1 unpacks its scripts and the Cargos into build/).
 ]]
 local lu = require("luaunit")
+local bit = require("bit")
 
 local ROOT = LAB .. "/.."
 package.path = ROOT .. "/game/check/?.lua;" .. package.path
@@ -81,8 +82,11 @@ local function play(silos)
             p.spec_bunkerSilo = { bunkerSilo = { bunkerSiloArea = { inner = area(s.x, s.z, w, l) } } }
         end
         if s.closed then
+            -- (its collision group as the walls of the game's bunker silos and of the user's FS25_BunkerSiloModularSet
+            -- have it: wallBackCollision collisionFilterGroup="0x1024", BUILDING + AI_BLOCKING + CAMERA_BLOCKING, no
+            -- STATIC_OBJECT; data/placeables/planET/bgaBunkerSilo/bgaBunkerSilo.i3d)
             local wall = { node = G.createTransformGroup("wall " .. i), x0 = s.x - w, x1 = s.x + w * (s.several or 1) + w,
-                           z = s.closed == "back" and s.z + l + 0.25 or s.z - 0.25 }
+                           z = s.closed == "back" and s.z + l + 0.25 or s.z - 0.25, group = 0x1024 }
             owner[wall.node] = p
             walls[#walls + 1] = wall
         end
@@ -91,14 +95,21 @@ local function play(silos)
     mission.placeableSystem = { getBunkerSilos = function() return placeables end }
     mission.getNodeObject = function(_, node) return owner[node] end
     G.getTerrainHeightAtWorldPos = function() return 0 end
-    -- (the engine: synchronous; for each hit, the nearest first, the callback; true goes on to the next one)
-    G.raycastAll = function(x, y, z, dx, dy, dz, distance, callback, target)
-        rays[#rays + 1] = { x = x, y = y, z = z, dx = dx, dy = dy, dz = dz, distance = distance }
+    -- (the engine: synchronous, the callbacks before it returns; for each hit, the nearest first, the callback; true
+    -- goes on to the next one: sdk/debugger/scriptBinding.xml "raycastAll", "-> boolean continueReporting", as
+    -- PushHandTool:playerRaycastCallback and Rideable:groundRaycastCallback use it. A shape is hit when the ray's
+    -- collision mask has a bit of the shape's group (sdk/collisionMasks.txt: for queries the mask selects one way).
+    -- What a ray without a mask hits is not documented: asked so, it fails here)
+    G.raycastAll = function(x, y, z, dx, dy, dz, distance, callback, target, mask)
+        assert(type(mask) == "number", "raycastAll without a collision mask: what it hits then is not documented")
+        rays[#rays + 1] = { x = x, y = y, z = z, dx = dx, dy = dy, dz = dz, distance = distance, mask = mask }
         local hits = {}
         for _, wall in ipairs(walls) do
             local t = math.abs(dz) > 1e-9 and (wall.z - z) / dz or -1
             local hx = x + dx * t
-            if t >= 0 and t <= distance and hx >= wall.x0 and hx <= wall.x1 then hits[#hits + 1] = { t = t, node = wall.node } end
+            if t >= 0 and t <= distance and hx >= wall.x0 and hx <= wall.x1 and bit.band(mask, wall.group) ~= 0 then
+                hits[#hits + 1] = { t = t, node = wall.node }
+            end
         end
         table.sort(hits, function(a, b) return a.t < b.t end)
         for i, h in ipairs(hits) do
@@ -129,6 +140,8 @@ function TestGameBunker:testTheMapsBunkerSilos()
     for _, ray in ipairs(rays) do
         lu.assertAlmostEquals(ray.y, 2, 1e-9)
         lu.assertAlmostEquals(ray.dy, 0, 1e-9)
+        -- (they ask for buildings, which the silos' walls are: shared/collisionMaskFlags.xml, bit 12)
+        lu.assertEquals(bit.band(ray.mask, 2 ^ 12), 2 ^ 12)
     end
     lu.assertAlmostEquals(rays[1].x, 100, 1e-9)
     lu.assertAlmostEquals(rays[1].z, 2, 1e-9)
@@ -145,9 +158,9 @@ function TestGameBunker:testAVehicleInTheSiloDoesNotHideItsEndWall()
     -- something else first along the ray (a vehicle in the silo), then the silo's back wall
     local engine = game.G.raycastAll
     local other = game.G.createTransformGroup("a vehicle")
-    game.G.raycastAll = function(x, y, z, dx, dy, dz, distance, callback, target)
+    game.G.raycastAll = function(x, y, z, dx, dy, dz, distance, callback, target, mask)
         if target[callback](target, other, x, y, z + 10, 10, 0, 0, -1, 0, other, false) then
-            engine(x, y, z, dx, dy, dz, distance, callback, target)
+            engine(x, y, z, dx, dy, dz, distance, callback, target, mask)
         end
     end
     lu.assertFalse(env.Lotse.BunkerSilos.all()[1].usable)
@@ -187,15 +200,21 @@ function TestGameBunker:testTippingOnAndOff()
     needs("vehicles", "cargos")
     local game, env, _, wagon = rig()
     local D, B = game.G.Dischargeable, env.Lotse.BunkerSilos
-    local calls, allowed = {}, { ground = true, land = true, position = true }
+    -- the Cargos may tip to the ground by the player's key: the game's own check, on its discharge node as loaded
+    -- (Dischargeable.lua:739, 743, 1342-1346: canDischargeToGround, not canStartGroundDischargeAutomatically)
+    lu.assertTrue(wagon:getCanToggleDischargeToGround())
+    local calls, allowed = {}, { toggle = true, ground = true, land = true, position = true }
     -- (what the game works out while it drives: the discharge node's raycast, the farmland, the density map)
+    rawset(wagon, "getCanToggleDischargeToGround", function() calls[#calls + 1] = "toggle"; return allowed.toggle end)
     rawset(wagon, "getCanDischargeToGround", function(_, node) calls[#calls + 1] = "ground"; lu.assertNotNil(node); return allowed.ground end)
     rawset(wagon, "getCanDischargeToLand", function() calls[#calls + 1] = "land"; return allowed.land end)
     rawset(wagon, "getCanDischargeAtPosition", function() calls[#calls + 1] = "position"; return allowed.position end)
-    rawset(wagon, "setDischargeState", function(self, state) calls[#calls + 1] = state; self.spec_dischargeable.currentDischargeState = state end)
+    -- (the key sets the state by setManualDischargeState, Dischargeable.actionEventToggleDischargeToGround; a Trailer
+    -- overwrites it, Trailer.lua:1184)
+    rawset(wagon, "setManualDischargeState", function(self, state) calls[#calls + 1] = state; self.spec_dischargeable.currentDischargeState = state end)
     lu.assertFalse(B.isTipping(wagon))
     lu.assertTrue(B.tip(wagon))
-    lu.assertEquals(calls, { "ground", "land", "position", D.DISCHARGE_STATE_GROUND })
+    lu.assertEquals(calls, { "toggle", "ground", "land", "position", D.DISCHARGE_STATE_GROUND })
     lu.assertTrue(B.isTipping(wagon))
     calls = {}
     lu.assertTrue(B.tip(wagon), "tipping already")
@@ -207,7 +226,7 @@ function TestGameBunker:testTippingOnAndOff()
     B.stop(wagon)
     lu.assertEquals(calls, {}, "stopped already")
     -- where the game does not let it tip, it does not, and says why
-    for what, words in pairs({ ground = "ground", land = "land", position = "room" }) do
+    for what, words in pairs({ toggle = "never tips to the ground", ground = "ground", land = "land", position = "room" }) do
         allowed[what] = false
         local ok, why = B.tip(wagon)
         lu.assertFalse(ok, what)
@@ -227,7 +246,7 @@ function TestGameBunker:testTheCrewTipsAsTheDecisionsWant()
     rawset(wagon, "getCanDischargeToGround", function() return allowed end)
     rawset(wagon, "getCanDischargeToLand", function() return true end)
     rawset(wagon, "getCanDischargeAtPosition", function() return true end)
-    rawset(wagon, "setDischargeState", function(self, state) self.spec_dischargeable.currentDischargeState = state end)
+    rawset(wagon, "setManualDischargeState", function(self, state) self.spec_dischargeable.currentDischargeState = state end)
     local worked = 0
     local r = { wants = { tip = true }, game = { reader = { model = { kind = "rig" } },
                                                 machine = { object = wagon, work = function() worked = worked + 1 end } } }

@@ -17,10 +17,13 @@ fields with a crop, silos, and the player's vehicles with the abilities their ty
 Rebuilt, as the zip leaves it out: Field, FieldState:update, how far a fruit has grown (the foliage files are not read:
 ripe is state 7, ready for chopping 6, cut 9), UnloadingStation, AccessHandler (a farm gets to its own things and to
 those of nobody). Of the engine: a flat terrain (getTerrainHeightAtWorldPos: 0), raycastAll (synchronous, level rays: it
-hits the end walls of bunker silos only, the nearest first; the callback returns true to go on to the next hit, as the
-game's PushHandTool:playerRaycastCallback has it), g_currentMission:getNodeObject (the placeable of a wall).
+hits the end walls of bunker silos only, the nearest first, where the ray's collision mask has a bit of the wall's group;
+the callback returns true to go on to the next hit, as the game's PushHandTool:playerRaycastCallback has it; a ray
+without a mask fails, as what the engine hits then is not documented), g_currentMission:getNodeObject (the placeable of a
+wall).
 ]]
 
+local bit = require("bit")
 local GiantsXml = require("giants_xml")
 local Scene = require("scene")
 
@@ -105,14 +108,17 @@ function Farm.install(game, folder)
     self.walls, self.rays, self.nodeObjects = {}, {}, {}
     mission.getNodeObject = function(_, node) return self.nodeObjects[node] end
     G.getTerrainHeightAtWorldPos = function() return 0 end
-    G.raycastAll = function(x, y, z, dx, dy, dz, distance, callback, target)
+    G.raycastAll = function(x, y, z, dx, dy, dz, distance, callback, target, mask)
+        assert(type(mask) == "number", "raycastAll without a collision mask: what it hits then is not documented")
         local hits = {}
         for _, wall in ipairs(self.walls) do
             -- (a wall across the silo at z = wall.z, from x0 to x1; the ray level)
             if math.abs(dy) < 1e-9 and math.abs(dz) > 1e-9 then
                 local t = (wall.z - z) / dz
                 local hx = x + dx * t
-                if t >= 0 and t <= distance and hx >= wall.x0 and hx <= wall.x1 then hits[#hits + 1] = { t = t, wall = wall } end
+                if t >= 0 and t <= distance and hx >= wall.x0 and hx <= wall.x1 and bit.band(mask, wall.group) ~= 0 then
+                    hits[#hits + 1] = { t = t, wall = wall }
+                end
             end
         end
         table.sort(hits, function(a, b) return a.t < b.t end)
@@ -194,7 +200,8 @@ function Farm:bunker(id, name, q)
                                          bunkerSiloArea = { inner = inner } } }
     if q.closed then
         local wall = { id = id, node = self.G.createTransformGroup(name .. " wall"), x0 = q.x - w / 2 - 0.5, x1 = q.x + w / 2 + 0.5,
-                       z = q.closed == "back" and q.z + l + 0.25 or q.z - 0.25 }
+                       z = q.closed == "back" and q.z + l + 0.25 or q.z - 0.25,
+                       group = 0x1024 }       -- (as the game's bunker silos' walls: BUILDING, AI_BLOCKING, CAMERA_BLOCKING)
         self.nodeObjects[wall.node] = p
         self.walls[#self.walls + 1] = wall
     end

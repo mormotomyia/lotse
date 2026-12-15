@@ -162,9 +162,11 @@ end
 
 --- its discharge nodes, as Dischargeable:onLoad and :loadDischargeNode read them (Dischargeable.lua:220-311, 722-765),
 --- its first configuration: spec_dischargeable = { dischargeNodes, currentDischargeNode, currentDischargeState,
---- isDischargeAllowed }, each node { node, fillUnitIndex, emptySpeed (l/ms), info = { node, width, length, zOffset,
---- yOffset } }. Rebuilt, as the zip leaves them out (Dischargeable.lua:14-39 are blank): DISCHARGE_STATE_OFF, _OBJECT,
---- _GROUND (0, 1, 2 as in FS22's scripts); Platform.gameplay.dischargeSpeedFactor (the engine's; 1 assumed). -> is there one
+--- isDischargeAllowed }, each node { node, fillUnitIndex, emptySpeed (l/ms), canDischargeToGround (true unless the file
+--- says false), canStartGroundDischargeAutomatically (false unless it says true; Dischargeable.lua:739, 743), info = {
+--- node, width, length, zOffset, yOffset } }. Rebuilt, as the zip leaves them out (Dischargeable.lua:14-39 are blank):
+--- DISCHARGE_STATE_OFF, _OBJECT, _GROUND (0, 1, 2 assumed: their values are nowhere readable, the mod and the game's
+--- scripts only name them; they need only differ, and fit SEND_NUM_BITS_DISCHARGE_STATE); Platform.gameplay.dischargeSpeedFactor (the engine's; 1 assumed). -> is there one
 local function loadDischargeable(G, vehicle, xml, components, mappings)
     local base = "vehicle.dischargeable.dischargeableConfigurations.dischargeableConfiguration(0)"
     if not lookup(xml.doc, base) then base = "vehicle.dischargeable" end
@@ -189,6 +191,8 @@ local function loadDischargeable(G, vehicle, xml, components, mappings)
         local capacity = unit and unit.attrs.capacity
         table.insert(spec.dischargeNodes, {
             node = node, fillUnitIndex = tonumber(a.fillUnitIndex),
+            canDischargeToGround = a.canDischargeToGround ~= "false",
+            canStartGroundDischargeAutomatically = a.canStartGroundDischargeAutomatically == "true",
             emptySpeed = tonumber(a.emptySpeed or capacity) / 1000 * G.Platform.gameplay.dischargeSpeedFactor,
             info = { node = infoNode, width = tonumber(i.width or 1) / 2, length = tonumber(i.length or 1) / 2,
                      zOffset = tonumber(i.zOffset or 0), yOffset = tonumber(i.yOffset or 2) } })

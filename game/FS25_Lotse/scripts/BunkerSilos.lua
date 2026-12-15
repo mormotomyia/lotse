@@ -26,15 +26,19 @@ Where it comes from (names as in the game's scripts):
                    PlaceableMultiBunkerSilo.lua:292); spec_bunkerSilo.bunkerSilo, spec_multiBunkerSilo.bunkerSilos
   inner area       BunkerSilo.lua:106-113, the corners' world positions read once when it is loaded
   open ends        the rays of team.SiloEnds, cast with raycastAll as Courseplay casts them (BunkerSiloWrapper.lua,
-                   CpBunkerSilo:initialize): from the terrain's height + 2 m; a hit whose node object is the silo's own
-                   placeable (g_currentMission:getNodeObject) closes the far end. Other hits (a vehicle standing in the
+                   CpBunkerSilo:initialize): from the terrain's height + 2 m, but with a collision mask; the
+                   callbacks come before raycastAll returns (sdk/debugger/scriptBinding.xml); a hit whose node object
+                   is the silo's own placeable (g_currentMission:getNodeObject; Placeable:finalizePlacement maps each
+                   rigid body of it) closes the far end. Other hits (a vehicle standing in the
                    silo) are passed by: the callback's true goes on to the next hit (as PushHandTool:playerRaycastCallback)
   discharge        Dischargeable:getCurrentDischargeNode(): emptySpeed (l/ms, the file's l/s / 1000 times the
                    platform's dischargeSpeedFactor, Dischargeable.lua:749), info.width (half the file's, line 764),
                    info.node and info.zOffset (the line lies across info.node there, Dischargeable.lua:1031-1032)
-  tipping          as the player's key: getCanDischargeToGround, getCanDischargeToLand, getCanDischargeAtPosition, then
-                   setDischargeState(Dischargeable.DISCHARGE_STATE_GROUND); off: DISCHARGE_STATE_OFF. A trailer
-                   starts and stops its tipping animation on that (Trailer:onDischargeStateChanged)
+  tipping          as the player's key: getCanToggleDischargeToGround, getCanDischargeToGround, getCanDischargeToLand,
+                   getCanDischargeAtPosition, then setManualDischargeState(Dischargeable.DISCHARGE_STATE_GROUND); off:
+                   DISCHARGE_STATE_OFF (AutoDrive 3.0.1.4 tips into bunker silos while driving by setDischargeState,
+                   TrailerModule.lua:701). A trailer starts and stops its tipping animation on that
+                   (Trailer:onDischargeStateChanged)
 The same lines that cast the rays are in the branch order-window (scripts/Places.lua): the merge makes them one, Places
 then asks this file.
 ]]
@@ -60,7 +64,10 @@ local function hitsItself(placeable)
     return function(ray)
         local y = getTerrainHeightAtWorldPos(g_terrainNode, ray.x, 0, ray.z) + ray.height
         local probe = setmetatable({ placeable = placeable, hit = false }, Ray)
-        raycastAll(ray.x, y, ray.z, ray.dx, 0, ray.dz, ray.length, "onHit", probe)
+        -- (what it hits: the silos' walls are buildings, collisionFilterGroup 0x1024 in the game's bunkerSilo*.i3d and
+        -- the modular sets; static objects too. Never without a mask: what the engine hits then is not documented)
+        raycastAll(ray.x, y, ray.z, ray.dx, 0, ray.dz, ray.length, "onHit", probe,
+                   CollisionFlag.BUILDING + CollisionFlag.STATIC_OBJECT)
         return probe.hit
     end
 end
@@ -109,15 +116,16 @@ end
 function BunkerSilos.tip(object)
     if BunkerSilos.isTipping(object) then return true end
     local node = object:getCurrentDischargeNode()
+    if not object:getCanToggleDischargeToGround() then return false, "the wagon never tips to the ground" end
     if not object:getCanDischargeToGround(node) then return false, "the wagon cannot tip to the ground now" end
     if not object:getCanDischargeToLand(node) then return false, "the farm may not tip on this land" end
     if not object:getCanDischargeAtPosition(node) then return false, "there is no room on the ground here" end
-    object:setDischargeState(Dischargeable.DISCHARGE_STATE_GROUND)
+    object:setManualDischargeState(Dischargeable.DISCHARGE_STATE_GROUND)
     return true
 end
 
 function BunkerSilos.stop(object)
     if object:getDischargeState() ~= Dischargeable.DISCHARGE_STATE_OFF then
-        object:setDischargeState(Dischargeable.DISCHARGE_STATE_OFF)
+        object:setManualDischargeState(Dischargeable.DISCHARGE_STATE_OFF)
     end
 end

@@ -202,7 +202,18 @@ function Game.new(source)
     end
     G.XMLValueType = setmetatable({}, { __index = function(_, name) return name end })
     G.SMOOTHING_SPEED_SCALE = 0.002       -- (WheelsUtil: how fast the accelerator follows; the value is not in the zip)
-    G.CollisionFlag = setmetatable({}, { __index = function() return 1 end })
+    -- (the engine's: each flag its bit of shared/collisionMaskFlags.xml of the installed game, "exported from script";
+    -- the game's scripts add them up into masks, PlaceableHusbandryAnimals.lua:1109)
+    G.CollisionFlag = {}
+    for name, b in pairs({ DEFAULT = 0, STATIC_OBJECT = 1, CAMERA_BLOCKING = 2, GROUND_TIP_BLOCKING = 3, PLACEMENT_BLOCKING = 4,
+                           AI_BLOCKING = 5, PRECIPITATION_BLOCKING = 6, TERRAIN = 8, TERRAIN_DELTA = 9,
+                           TERRAIN_DISPLACEMENT = 10, TREE = 11, BUILDING = 12, ROAD = 13, AI_DRIVABLE = 14, VEHICLE = 16,
+                           VEHICLE_FORK = 17, DYNAMIC_OBJECT = 18, TRAFFIC_VEHICLE = 19, PLAYER = 20, ANIMAL = 21,
+                           ANIMAL_POSITIONING = 22, ANIMAL_NAV_MESH_BLOCKING = 23, TRAFFIC_VEHICLE_BLOCKING = 24,
+                           INTERACTABLE_TARGET = 28, TRIGGER = 29, FILLABLE = 30, WATER = 31 }) do
+        G.CollisionFlag[name] = 2 ^ b
+    end
+    setmetatable(G.CollisionFlag, { __index = function(_, name) error("no collision flag " .. tostring(name), 2) end })
 
     --- runs a file of the game (dataS/...) or of a mod, as the engine's source()
     local ofTheGame = {}        -- (its paths are written out in full, whatever `source` is)

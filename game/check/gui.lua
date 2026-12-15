@@ -28,7 +28,8 @@ Gui.NOT_IN_THE_ZIP = {
     TextInputDialog = "show(callback, target, text, prompt, title, most, confirm, args): callback(target, text, ok, args), "
                       .. "as Courseplay calls it (CustomFieldManager:renameField, CpCourseManagerFrame)",
     YesNoDialog = "show(callback, target, text, title, yesText, noText, type, yesSound, noSound, args): callback(target, yes, args); "
-                  .. "its script in the zip has only inputEvent. As Courseplay (CourseEditor:onClickExit) and fs25-root-crop-store call it",
+                  .. "its script in the zip has only inputEvent; the game's own callers call it so (PalletFiller.lua:1353, "
+                  .. "PlaceableTrainSystem.lua:619), as do Courseplay (CourseEditor:onClickExit) and fs25-root-crop-store",
 }
 
 Gui.REBUILT = [[
