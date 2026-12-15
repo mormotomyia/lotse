@@ -184,6 +184,8 @@ local function tracks(lanes, E, G, q, way)
         local d = (n.x - from.x) ^ 2 + (n.z - from.z) ^ 2
         if d < D.reach ^ 2 then
             local points, length = track(E, G, from, there, way, q.radius * D.wider)
+            -- (sampled, its bend added, looked at beside the lane: about a unit for three of its points)
+            if points then Thinking.spend(#points / 3) end
             if points and staysBeside(points, there) then
                 local on = way * ((n.x - G.x) * sin(l.yaw) + (n.z - G.z) * cos(l.yaw))
                 local cost = D.track * length - on
