@@ -108,6 +108,7 @@ Rows.DEFAULTS = {
     sideMargin = 0.3,       -- m it keeps to the standing chopper on its way off from behind it (and team.Round's clear: rule A at the side)
     roadAside = 2,          -- m beside the middle of the open ground round the field its way along it may be too (Rows:outward) ...
     outwardOn = { 24, 34 }, -- ... and m further on than where it sets off it is on that way
+    exitsTried = 6,         -- by a road of the network: so many of the nearest places to leave over the edge are tried
     with = { 10, 12, 14 }, against = { 3, 4.5 },    -- team.Round's, with several crews: two can always pass each other
     toMiddle = 24,          -- m before its end in which a full one comes to the middle of that lane
     opensIn = 5,            -- m straight before that lane, after the bend into it
@@ -1008,7 +1009,8 @@ function Rows:outwardGate()
 end
 
 --- unloader k's way goes on off the field, to the yard. Where there is no way inside, it leaves the field outward over its
---- edge (Rows:outward), if the field is open round it.
+--- edge (Rows:outward), if the field is open round it; by a road of the network over its edge where a track joins the road
+--- (field.exits: team.Trips), the nearest first (u.exit: which one).
 --- most: m it may be at most on the field (nil: any). more = { around = polygons (more to keep clear of), outward = true
 --- (only outward: nobody can turn round inside) }
 function Rows:leave(k, i, along, aside, standingThen, lane, ahead, withOnly, most, more)
@@ -1046,9 +1048,25 @@ function Rows:leave(k, i, along, aside, standingThen, lane, ahead, withOnly, mos
             w = out and find(out) or false
             if w then w.outward = true end
         end
+        if not w and G.road and self.field.exits then
+            local exits = {}
+            for _, e in ipairs(self.field.exits) do exits[#exits + 1] = e end
+            table.sort(exits, function(a, b)
+                return (a.gate.x - x) ^ 2 + (a.gate.z - z) ^ 2 < (b.gate.x - x) ^ 2 + (b.gate.z - z) ^ 2
+            end)
+            for n = 1, math.min(D.exitsTried, #exits) do
+                local e = {}
+                for key2, v in pairs(q) do e[key2] = v end
+                e.gate = exits[n].gate
+                w = find(e)
+                if w and most and w.length > most then w = false end
+                if w then w.exit, w.outward = exits[n], true; break end
+            end
+        end
         known[key] = w
     end
     if not w then return nil, "no way off the field" end
+    u.exit = w.exit
     for _, q in ipairs(w.points) do add(u.list[#u.list], q.x, q.z) end
     u.trace, u.traceAt = w.trace, 1
     return true, nil, w.outward
@@ -1197,7 +1215,7 @@ end
 function Rows:takeBack(k, w)
     local D, u, row = self.D, self.units[k], self.rows[w.row]
     local sec = u.stands and self:goesOnHere(u) or newSection(u.list)
-    u.spot = nil
+    u.spot, u.exit = nil, nil
     for _, q in ipairs(w.points) do add(sec, q.x, q.z) end
     u.trace, u.traceAt, u.toRow, u.field = w.trace, 1, w.row, self.field
     -- (where it was before it left does not count any more)

@@ -25,7 +25,10 @@ The ways by road are the same each time: worked out once for rigs of the same ra
 (team.Thinking). rig.roadSpeed (m/s): as fast as it may drive by road (in the game: what is set in AutoDrive).
 
 Trips.connect(network, field, at, silo, rig (a model)) -> { g (the network in the field's frame, the track in it), gate (for the
-  field), out, back (node ids of the track's ends), silo }, or nil, why
+  field), out, back (node ids of the track's ends), silo, exits (network.FieldAccess.exits: where a full one may leave over the
+  edge onto the road elsewhere, field.exits; their tracks in g too) }, or nil, why
+A full one that has left over the edge (its unit's `exit`, team.Rows:leave) goes by road from there; its way there is worked
+out when it sets off (Trips:exitWay), it comes back by the gate.
 Trips.new(pool (RowTeam.newPool's), q (what connect gave), { areas, maxCut, prepare })      prepare(k, course section, route,
                                  tick) -> { routeS, wide }: what the traffic needs of a way for rigs like k (Traffic:prepareRoad)
                                  (pool.atSilo: empty unloaders that begin at the silo)
@@ -74,7 +77,9 @@ function Trips.connect(network, field, at, silo, rig)
                                               back = backOf(rig), ahead = field.roundsCut == 0 and Trips.DEFAULTS.aheadOfGate or nil })
     if not access then return nil, why end
     g = FieldAccess.join(g, access)
-    return { g = g, gate = access.gate, out = access.out.first, back = access.back.last, silo = silo, access = access }
+    local exits = FieldAccess.exits(g, { edge = Rows.edge(field), silo = silo, radius = RouteCourse.minRadius(rig), back = backOf(rig) })
+    g = FieldAccess.joinExits(g, exits)
+    return { g = g, gate = access.gate, out = access.out.first, back = access.back.last, silo = silo, access = access, exits = exits }
 end
 
 function Trips.new(pool, q, opts)
@@ -245,6 +250,28 @@ function Trips:plan(ways, k, rig, radius)
     ways.out, ways.back = out, back
 end
 
+--- the way by road to the silo from where a full one left over the edge, for rigs like k: the leg, or nil while it is worked
+--- out (a little each frame), false if there is none
+function Trips:exitWay(k, exit)
+    local ways = self.ways[k]
+    ways.exits = ways.exits or {}
+    local e = ways.exits[exit]
+    if e == nil then
+        e = { }
+        ways.exits[exit] = e
+        local rig = self.pool.models[k]
+        e.job = self.pool.thinking:start(function()
+            local radius = RouteCourse.minRadius(rig)
+            local m = { id = 0, at = exit.out.first, radius = radius,
+                        steerRadius = max(rig.minTurningRadius + 1, self.fleet.p.steerShare * radius) }
+            local leg = self:leg(k, m, self.q.silo, ways.speed)
+            if leg then leg.parts = cutUp(leg, {}) end
+            e.leg = leg or false
+        end)
+    end
+    return e.leg
+end
+
 ---------------------------------------------------------------------------------------------------------------------
 -- who is where
 
@@ -270,15 +297,15 @@ function Trips:add(k, leg, first, last)
     team:newWay(k, { road = road })
 end
 
---- m beyond the gate, along the track
-function Trips:beyondGate(v)
-    local G = self.gate
+--- m beyond the gate (or another one: G), along the track
+function Trips:beyondGate(v, G)
+    G = G or self.gate
     return (v.x - G.x) * sin(G.yaw) + (v.z - G.z) * cos(G.yaw)
 end
 
---- does unloader k's way lead off the field to where the road begins
-function Trips:leadsOff(k)
-    local list, e = self.pool.units[k].list, Round.yard(self.gate)
+--- does unloader k's way lead off the field to where the road begins (of the gate, or of another one: G)
+function Trips:leadsOff(k, G)
+    local list, e = self.pool.units[k].list, Round.yard(G or self.gate)
     local p = list[#list].points[#list[#list].points]
     return (p.x - e.x) ^ 2 + (p.z - e.z) ^ 2 < 1
 end
@@ -328,11 +355,17 @@ function Trips:update(dt, fills)
         local state, owner, t, ways = pool.state[k], pool.owner[k], self.trip[k], self.ways[k]
         if owner then self.team[k] = owner end
         if state == "leaving" and not t then
-            if ways.out and self:beyondGate(rig) > self.D.pastGate and self:leadsOff(k) then
-                self.trip[k] = { k = k, off = self.time }
+            -- (over the edge elsewhere: from there; its way by road is worked out as it sets off)
+            local exit = pool.units[k].exit
+            local out = ways.out
+            if exit then out = self:exitWay(k, exit) end
+            local G = exit and exit.gate or self.gate
+            if out and self:beyondGate(rig, G) > self.D.pastGate and self:leadsOff(k, G) then
+                self.trip[k] = { k = k, off = self.time, exit = exit }
                 self.log[#self.log + 1] = self.trip[k]
+                pool.units[k].exit = nil
                 owner.free[k] = nil             -- (nobody turning waits for it any more)
-                self:add(k, ways.out, 1, 1)
+                self:add(k, out, 1, 1)
             end
         elseif state == "yard" and t then
             t.silo = t.silo or self.time

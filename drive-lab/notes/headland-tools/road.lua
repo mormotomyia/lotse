@@ -1,5 +1,5 @@
 package.path="lua/?.lua;tests/?.lua;"..package.path
-local Lab=require("Lab"); dofile("notes/headland-tools/inspect.lua")
+local Lab=require("Lab"); dofile("notes/headland-tools/inspect.lua"); if os.getenv("EXTRA") then dofile(os.getenv("EXTRA")) end
 local a,l,n=tonumber(arg[1]),tonumber(arg[2]),tonumber(arg[3]); local unload=tonumber(arg[4] or 60)
 local vs={{name="H",vehicle="chopper",headerWidth=7.5,speed=10/3.6}}
 for i=1,n do vs[1+i]={name=string.char(64+i),vehicle="rig",tractor="fendt1050",trailer="cargos750",beside={of="H"}} end

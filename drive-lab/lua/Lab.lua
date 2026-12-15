@@ -696,7 +696,15 @@ function Lab.byRoad(g, challenge)
             end
         end
     end
+    -- (the straight pieces of track beyond the places where a full one may leave over the edge: team.Trips)
+    local straights = {}
+    for _, e in ipairs(road.exits or {}) do straights[#straights + 1] = e.gate end
     function road.isOnRoad(x, z)
+        for _, G in ipairs(straights) do
+            local on = (x - G.x) * math.sin(G.yaw) + (z - G.z) * math.cos(G.yaw)
+            local aside = (x - G.x) * math.cos(G.yaw) - (z - G.z) * math.sin(G.yaw)
+            if on > -1 and on < G.road + 2 and math.abs(aside) < (G.width or 20) / 2 then return true end
+        end
         for _, l in ipairs(cells[cellOf(x, z)] or {}) do
             local a, b = l[1], l[2]
             local dx, dz = b.x - a.x, b.z - a.z
@@ -837,6 +845,7 @@ function Lab.runMany(challenge, opts)
             for k, val in pairs(challenge) do if k ~= "field" then like[k] = val end end
             for k, val in pairs(challenge.field) do like.field[k] = val end
             like.field.gate = road.gate
+            like.field.exits = road.exits
             challenge = like
         end
         if traffic then

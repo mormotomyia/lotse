@@ -310,3 +310,23 @@ function TestHeadland:testByARoad()
     local s = B.samples[1]
     lu.assertTrue(math.sqrt((s.x - G.x) ^ 2 + (s.z - G.z) ^ 2) > 30, "B begins at the gate")
 end
+
+-- Scenario: Out over the edge to the road beside the field
+function TestHeadland:testOutOverTheEdgeToTheRoad()
+    local vehicles = { { name = "H", vehicle = "chopper", headerWidth = WIDTH, speed = F.CHOPPER } }
+    for i = 1, 2 do
+        vehicles[1 + i] = { name = string.char(64 + i), vehicle = "rig", tractor = "fendt1050", trailer = "cargos750", beside = { of = "H" } }
+    end
+    -- (the road of the network runs along its far side only)
+    local field = { pattern = "spiral", across = 120, length = 200, width = WIDTH, strip = STRIP, roundsCut = 0,
+                    litresPerSquareMetre = 10, unload = 60, silo = "Silage-1", at = { x = 1056.25, z = -1512, yaw = 0 } }
+    local r = Lab.runMany({ network = "networks/savegame3-snapshot.xml", field = field, vehicles = vehicles, maxTime = 9000 },
+            { stuckTime = 240 })
+    lu.assertEquals(table.concat(r.failures, "; "), "")
+    lu.assertTrue(r.finished)
+    lu.assertTrue(r.field.harvested >= 0.995, "harvested " .. r.field.harvested)
+    -- somebody went onto the road elsewhere than by the gate
+    local elsewhere = false
+    for _, trip in ipairs(r.trips) do if trip.exit then elsewhere = true end end
+    lu.assertTrue(elsewhere, "nobody left the field but by the gate")
+end
