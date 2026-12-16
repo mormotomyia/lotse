@@ -10,9 +10,16 @@ looks for minutes. So first what a driver would do is tried, all of it made of b
   a chopper (nothing behind it that swings) also: backwards in a bend to somewhere behind its place, then forwards there; or
   forwards to somewhere near, backwards in a bend, forwards there
 The shortest that keeps `gap` is taken, only then the planner is asked.
+Asked for it (backIn), a rig also: on a little, backwards in a bend onto the line behind its place, forwards there; backwards
+its trailer's axle follows the bend (drive.Driver), as a driver backs into a track off the open ground (work.Around).
 
-Approach.find(vehicle (sim.Vehicles, where it stands), make(pose), goal { x, z, yaw }, obstacles (polygons), gap)
+Approach.find(vehicle (sim.Vehicles, where it stands), make(pose), goal { x, z, yaw }, obstacles (polygons), gap, opts)
   -> { sections } or nil, why            in a job of team.Thinking it hands on
+  opts = { quick = true (not the planner: only what a driver would do), backIn = true (a rig may back in, as above), last = m
+    (a chopper: straight onto its place at least so far, where it has to stand there exactly) }
+Approach.radius(vehicle) -> m: the bends its ways are made of
+Approach.drives(make, vehicle, sections, goal, obstacles, gap) -> does the vehicle, driven along them in thought from where it
+  stands, keep `gap` and come to `goal`
 ]]
 local Course = require("drive.Course")
 local Driver = require("drive.Driver")
@@ -29,6 +36,8 @@ Approach.DEFAULTS = {
     behind = { 4, 8, 12, 16 },      -- m behind its place it may come to backwards, ...
     aside = { 0, -3, 3, -6, 6, -10, 10 }, turned = { 0, 25, -25, 50, -50 },    -- ... so far beside it, turned by (degrees)
     ahead = { 5, 10, 16, 22, 28 },  -- m straight on before it goes backwards
+    onBefore = { 0, 8, 16, 26, 38, 52, 68 }, asideIn = { 0, 4, -4 }, -- a rig backing in: m on first, so far to the side, ...
+    behindIn = { 0, 3, 6, 9 }, lastIn = 3, -- ... backwards to so far behind its place (0: into it), straight on there at last
     near = { -24, -16, -8, 8, 16, 24 }, behindNear = { 0, 6, 12 }, -- m beside and behind its place, where it turns round on the way
     reverse = 1.5, change = 12,     -- a metre backwards counts as many forwards, a change of direction as many m
     step = 1,                       -- m between the places looked at
@@ -37,7 +46,7 @@ Approach.DEFAULTS = {
     planner = 1,                    -- units of team.Thinking one of plan.Planner's is
 }
 
-local sin, cos, pi, max, min, abs = math.sin, math.cos, math.pi, math.max, math.min, math.abs
+local sin, cos, pi, max, min, abs, sqrt = math.sin, math.cos, math.pi, math.max, math.min, math.abs, math.sqrt
 
 local function on(p, along, aside, turned)
     local s, c = sin(p.yaw), cos(p.yaw)
@@ -55,22 +64,33 @@ local function straight(from, length)
     return { from = from, length = abs(length), reverse = length < 0 }
 end
 
+--- how many steps of `step` m at most a piece is cut into
+local function steps(piece, step)
+    if piece.path then return max(1, math.ceil(piece.length / step - 1e-9)) end
+    return max(1, math.ceil(piece.length / step))
+end
+
+--- the pose so far (m) on along a piece
+local function poseOn(piece, s)
+    if piece.path then
+        local q = Dubins.sample(piece.path, min(piece.length, s))
+        return { x = q.y, z = q.x, yaw = q.t - (piece.reverse and pi or 0) }
+    end
+    return on(piece.from, (piece.reverse and -1 or 1) * s)
+end
+
 --- the poses of a piece `step` m apart
 local function poses(piece, step)
-    local out = {}
-    if piece.path then
-        for i, q in ipairs(Dubins.sampleMany(piece.path, step)) do
-            out[i] = { x = q.y, z = q.x, yaw = q.t - (piece.reverse and pi or 0) }
-        end
-    else
-        local n = max(1, math.ceil(piece.length / step))
-        for i = 0, n do out[i + 1] = on(piece.from, (piece.reverse and -1 or 1) * piece.length * i / n) end
-    end
+    local out, n = {}, steps(piece, step)
+    for i = 0, n do out[i + 1] = poseOn(piece, piece.length * i / n) end
+    -- (a bend's point: about a fifth of a unit)
+    Thinking.spend(n / 5)
     return out
 end
 
---- the ways a driver would try
-local function waysOf(kind, at, goal, radius, trailerBehind)
+--- the ways a driver would try; tail: m from a rig's point that is on its way to its trailer's axle, when it may back in;
+--- lastChopper: m a chopper drives straight onto its place at least
+local function waysOf(kind, at, goal, radius, trailerBehind, tail, lastChopper)
     local D, out = Approach.DEFAULTS, {}
     local chopper = kind == "chopper"
     local function add(...)
@@ -85,12 +105,31 @@ local function waysOf(kind, at, goal, radius, trailerBehind)
         out[#out + 1] = way
     end
     local last, before, on2
-    for _, l in ipairs(chopper and { D.last } or D.lastRig) do
+    for _, l in ipairs(chopper and { lastChopper or D.last } or D.lastRig) do
         last, before = l, on(goal, -l)
         on2 = straight(before, last)
         add(bend(at, before, radius), on2)
         if trailerBehind then
             for _, d in ipairs(D.back) do add(straight(at, -d), bend(on(at, -d), before, radius), on2) end
+        end
+    end
+    if tail and trailerBehind then
+        -- (backwards its trailer's axle follows the bend: from behind where it stands to behind where it is to be; behind its
+        -- place 0: backwards right into it, where there is no room behind it. On first, to the side: out of the way of one that
+        -- stands by its place, or where the bend has more room)
+        for _, ahead in ipairs(D.onBefore) do
+            for _, aside in ipairs(ahead > 0 and D.asideIn or { 0 }) do
+                local from = on(at, ahead, aside)
+                local first = ahead > 0 and (aside == 0 and straight(at, ahead) or bend(at, from, radius)) or nil
+                for _, d in ipairs(D.behindIn) do
+                    local p = d > 0 and on(goal, -D.lastIn - d) or goal
+                    local back = bend(on(from, -tail), on(p, -tail), radius, true)
+                    if d > 0 and first then add(first, back, straight(p, d + D.lastIn))
+                    elseif d > 0 then add(back, straight(p, d + D.lastIn))
+                    elseif first then add(first, back)
+                    elseif ahead == 0 then add(back) end
+                end
+            end
         end
     end
     if not chopper then return out end
@@ -138,20 +177,23 @@ end
 --- does a chopper keep clear on the way
 local function isClear(v, way, ground, gap)
     for _, piece in ipairs(way.pieces) do
-        for i, p in ipairs(poses(piece, Approach.DEFAULTS.step)) do
+        -- (one pose after the other: most ways are given up at one of their first)
+        local n = steps(piece, Approach.DEFAULTS.step)
+        for i = 0, n do
+            local p = poseOn(piece, piece.length * i / n)
             v.x, v.z, v.yaw = p.x, p.z, p.yaw
-            Thinking.spend(1)
+            Thinking.spend(1.2)
             -- (where it stands now it may be nearer to something)
-            if not ground:boxesClear(v:outline(), piece == way.pieces[1] and i <= 3 and 0.02 or gap) then return false end
+            if not ground:boxesClear(v:outline(), piece == way.pieces[1] and i < 3 and 0.02 or gap) then return false end
         end
     end
     return true
 end
 
---- does a rig, driven along it in thought
-local function drives(make, vehicle, way, goal, ground, gap)
+--- does a rig, driven along its sections in thought (most: s at most)
+local function drivesAlong(make, vehicle, sections, goal, ground, gap, most)
     local v = make({ x = vehicle.x, z = vehicle.z, yaw = vehicle.yaw, articulation = vehicle.yaw - vehicle.trailerYaw })
-    local course = Course.new(sectionsOf(way), Thinking.SLICED)
+    local course = Course.new(sections, Thinking.SLICED)
     local d = Driver.new(v, course, { reverseSpeed = 1.5 })
     local t, driven = 0, 0
     while not d:isFinished() do
@@ -164,18 +206,40 @@ local function drives(make, vehicle, way, goal, ground, gap)
             driven = 0
             if not ground:boxesClear(v:outline(), v.distance < 3 and 0.02 or gap) then return false end
         end
-        if t > 180 or v:isJackknifed() then return false end
+        if t > (most or 180) or v:isJackknifed() then return false end
     end
     return (v.x - goal.x) ^ 2 + (v.z - goal.z) ^ 2 < 0.36 and cos(v.yaw - goal.yaw) > 0.995 and cos(v.trailerYaw - v.yaw) > 0.96
 end
 
-function Approach.find(vehicle, make, goal, obstacles, gap)
+local function drives(make, vehicle, way, goal, ground, gap)
+    return drivesAlong(make, vehicle, sectionsOf(way), goal, ground, gap)
+end
+
+function Approach.drives(make, vehicle, sections, goal, obstacles, gap)
+    local length = 0
+    for _, sec in ipairs(sections) do
+        for i = 2, #sec.points do
+            local a, b = sec.points[i - 1], sec.points[i]
+            length = length + sqrt((b.x - a.x) ^ 2 + (b.z - a.z) ^ 2)
+        end
+    end
+    -- (as long as it takes slowly, and then some)
+    return drivesAlong(make, vehicle, sections, goal, Obstacles.new(obstacles), gap, 60 + length)
+end
+
+function Approach.radius(vehicle)
+    local D = Approach.DEFAULTS
+    if vehicle.kind ~= "rig" then return max(D.radius, vehicle.minTurningRadius + 0.5) end
+    return D.wider + Planner.limits({ tractor = vehicle.tractor, trailer = vehicle.trailer }, function(n) Thinking.spend(n) end).rigRadius
+end
+
+function Approach.find(vehicle, make, goal, obstacles, gap, opts)
     local D, rig = Approach.DEFAULTS, vehicle.kind == "rig"
     local at = { x = vehicle.x, z = vehicle.z, yaw = vehicle.yaw }
-    local radius = rig and D.wider + Planner.limits({ tractor = vehicle.tractor, trailer = vehicle.trailer }, function(n) Thinking.spend(n) end).rigRadius
-            or max(D.radius, vehicle.minTurningRadius + 0.5)
+    local radius = Approach.radius(vehicle)
     local ground = Obstacles.new(obstacles)
-    local ways = waysOf(vehicle.kind, at, goal, radius, not rig or abs(sin(vehicle.yaw - vehicle.trailerYaw)) < 0.15)
+    local tail = rig and opts and opts.backIn and vehicle.hitchOffset + vehicle.drawbarLength or nil
+    local ways = waysOf(vehicle.kind, at, goal, radius, not rig or abs(sin(vehicle.yaw - vehicle.trailerYaw)) < 0.15, tail, opts and opts.last)
     table.sort(ways, function(a, b) return a.cost < b.cost end)
     local like = not rig and make(at)
     for n = 1, min(#ways, D.looks) do
@@ -183,6 +247,7 @@ function Approach.find(vehicle, make, goal, obstacles, gap)
         if rig then ok = drives(make, vehicle, ways[n], goal, ground, gap) else ok = isClear(like, ways[n], ground, gap) end
         if ok then return { sections = sectionsOf(ways[n]) } end
     end
+    if opts and opts.quick then return nil, "no way found" end
     local t = { vehicle = vehicle.kind, start = at, goal = goal, obstacles = obstacles, gap = gap, maxExpansions = D.most }
     if rig then
         t.tractor, t.trailer = vehicle.tractor, vehicle.trailer
