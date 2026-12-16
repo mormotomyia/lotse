@@ -176,11 +176,13 @@ Feature: A chopper and its unloaders on a real field, from where they stand to t
 
   # (the user, 2026-12-16: it always begins by the road. A field has no gate of its own: the gate is the place by the road
   # nearest to where the chopper stands, not the one with the best way by road to the silo, as the mod picked it up to now)
-  Scenario: The chopper begins by the road, where it is nearest to it  [TestFieldWork.testTheChopperBeginsWhereItStands]
+  # (a bug found 2026-12-16: the one for the pipe set off from further on along its way, the one fetched by road stood on the road)
+  Scenario: The chopper begins by the road, where it is nearest to it  [TestFieldWork.testTheChopperBeginsWhereItStands, TestFieldWork.testThePipeUnloaderOnTheTrackOfAnotherGate]
     Given a field with nothing cut by a road
     And the chopper stands by the road, far from the middle of that side
     When the work is started
     Then the gate is the place by the road nearest to it, and it begins the headland there
+    And the one for its pipe, on the track by another place of that side, comes to its own place on this gate's track
 
   # (beside the other sides of a field there are mostly other fields; at once: the coordinator 2026-12-16, the player waits for
   # nothing. Round a corner of the field the strip by the maize is too narrow even for the tightest bend of any of them)
@@ -196,8 +198,8 @@ Feature: A chopper and its unloaders on a real field, from where they stand to t
   # it faces, unless the other way round is shorter by more than turning round on the open ground costs; beyond the side by the
   # road already it does not go round the whole field. On the open ground it keeps to the middle of it (where somebody stands
   # there: beside him), clear of the maize and of the outer edge (beyond it are mostly other fields); by the gate the track
-  # beyond it is open too: there the chopper may turn, and the one for its pipe backs into it, past its place or a little
-  # further in on its way, and pulls forward to it)
+  # beyond it is open too: there the chopper may turn, and the one for its pipe backs into it, right to its place or past a
+  # place a little further in on its way, pulls forward to that, and backs straight on to its place)
   Scenario: Round the field to the road over open ground  [TestFieldWork.testRoundTheFieldToTheRoad, TestFieldWork.testThePipeUnloaderComesRoundToo, TestAround, TestApproach.testARigBacksIntoATrack]
     Given a field with nothing cut by a road, open ground round it
     And the chopper stands on a side of it away from the road
