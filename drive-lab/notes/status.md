@@ -102,6 +102,17 @@ their details): `crews-in-game-status.md`, `order-window-status.md`, `bunker-sil
   bend in by the gate, whose end further out is measured for steering ahead; backing a trailer still steers by the piece's
   heading, `work.Around`'s ways are measured with it). Now 3 cm inside its
   line at 20, 30, 60 and 144 frames a second, every square cut (`TestFieldWork.testNothingCutAtAnyFrameRate`).
+
+## Where the corner-line fix stopped (2026-12-16)
+- Cause found and fixed (commit e1a0c67, branch `corner-line`): the two causes above. Not in by the gate: with `lead = 0`
+  there too 5 headland tests drove over a square at the far end of the header (that bend's `Corner.strip` is measured for
+  steering ahead), so the gate's bend keeps steering ahead.
+- Done: whole suite 914 of 915 green; the red one, `TestFieldWork.testTheCrewSetsOffSoon` (axion960 + cargos760 sets off after
+  12.2 s, 12 allowed), is red at 9e65f2b too, before this branch: not caused here, not looked into. The game's Lua
+  (`TEST_ONLY=field_work luajit game/check/lab_in_game_lua.lua`): 41 of 42, the same one red; `testNothingTakesLongTheWholeField`
+  green there (no frame over 400000 steps).
+- Next: the 90-field headland sweep (`notes/headland-tools/sweep.lua 1 1`) was stopped after 14 fields, all CLEAN: run it
+  whole. Then decide about `testTheCrewSetsOffSoon` (on plan-in-slices, not this branch).
 - The marker of a bunker silo has to lie before one of its ends, outside it; ending the way by road before a marker inside is
   not built.
 - Frames: single frames of 7 to 14 ms in Luau were measured on a busy machine (`game/check/luau_times.lua`): to be measured
