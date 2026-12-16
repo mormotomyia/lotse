@@ -80,7 +80,7 @@ function TestAround:testTheChopper()
     for _, s in ipairs({ { -60, -14, 90 }, { -60, -14, -90 }, { -10, -16, 90 }, { -110, -14, -90 }, { 17, 60, 0 }, { 17, 60, 180 },
                          { 18, 0, 0 }, { -130, 60, 0 }, { -130, 120, 180 }, { 15, -12, 45 } }) do
         local _, units = round("chopper", s[1], s[2], s[3])
-        lu.assertTrue(units < 400000, units)
+        lu.assertTrue(units < 40000, "units " .. units)
     end
 end
 
@@ -88,7 +88,7 @@ end
 function TestAround:testAnUnloader()
     for _, s in ipairs({ { -60, -14, 90 }, { -130, 60, 0 }, { 17, 60, 0 }, { -100, -14, -90 } }) do
         local _, units = round("rig", s[1], s[2], s[3])
-        lu.assertTrue(units < 2000000, units)
+        lu.assertTrue(units < 40000, "units " .. units)
     end
 end
 

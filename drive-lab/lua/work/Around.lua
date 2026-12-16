@@ -228,26 +228,29 @@ local function round(vehicle, make, goal, q, ring, like, ground, toPlace)
             local p = ring[(from - 1 + w.dir * k) % n + 1]
             return { x = p.x, z = p.z, yaw = w.dir > 0 and p.yaw or math.atan2(-sin(p.yaw), -cos(p.yaw)) }
         end
-        -- (off the lane: the first of those it finds a way from to its place, for each of them on)
+        -- (off the lane to its place: worked out only once there is a way onto it, the nearest first, each once: a rig's
+        -- ways backwards into the gate's track are driven in thought, that is most of the work)
         local offs = {}
-        for _, b in ipairs(D.off) do
-            local k = w.steps - floor(b / D.step)
-            if k > 0 then
+        local function off(b)
+            if offs[b] == nil then
+                local k = w.steps - floor(b / D.step)
                 local L = at(k)
                 local way = Approach.find(make({ x = L.x, z = L.z, yaw = L.yaw }), make, goal, q.ground, gap, toPlace)
-                if way then offs[#offs + 1] = { k = k, sections = way.sections } end
+                offs[b] = way and { k = k, sections = way.sections } or false
             end
+            return offs[b]
         end
         for _, a in ipairs(D.onto) do
             local k = floor(a / D.step)
             if k >= w.steps then break end
             local onto = Approach.find(vehicle, make, at(k), q.ground, gap, { quick = true })
             if onto then
-                for _, off in ipairs(offs) do
-                    if off.k > k then
+                for _, b in ipairs(D.off) do
+                    local o = w.steps - floor(b / D.step) > k and off(b)
+                    if o then
                         local middle = {}
-                        for j = k + 1, off.k - 1 do middle[#middle + 1] = at(j) end
-                        local sections = joined(onto.sections, middle, off.sections)
+                        for j = k + 1, o.k - 1 do middle[#middle + 1] = at(j) end
+                        local sections = joined(onto.sections, middle, o.sections)
                         Thinking.spend(#middle / 15)
                         local ok
                         if rig then ok = Approach.drives(make, vehicle, sections, goal, q.ground, gap)
@@ -267,9 +270,11 @@ function Around.find(vehicle, make, goal, q)
     -- (to its place: a rig may back into the track; a chopper ends straight on for a while: its work begins exactly there,
     -- the header stops before the maize by where it is along its first row)
     local toPlace = { quick = true, backIn = true, last = D.straightOn }
-    -- (near enough for one of a driver's ways: no need to go round)
-    local direct = Approach.find(vehicle, make, goal, q.ground, gap, toPlace)
-    if direct then return direct end
+    -- (near enough for one of a driver's ways: no need to go round; from beyond another side there is none)
+    if not Around.isAcross(q.edge, vehicle, goal) then
+        local direct = Approach.find(vehicle, make, goal, q.ground, gap, toPlace)
+        if direct then return direct end
+    end
     -- (along the middle of the open ground; where somebody stands in the way there, as far out as it fits, or as far in)
     local like = make({ x = vehicle.x, z = vehicle.z, yaw = vehicle.yaw })
     local half = 0
