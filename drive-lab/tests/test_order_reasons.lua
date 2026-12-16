@@ -122,7 +122,7 @@ function TestReasons:testInBothLanguages()
 end
 
 function TestReasons:testWhatIsInIt()
-    local function nameOf(id) return ({ v7 = "Abfahrer 2" })[id] end
+    local function nameOf(id) return ({ v7 = "Abfahrer 2", v1 = "JAGUAR 990" })[id] end
     lu.assertEquals(Reasons.of("nobody gets on"), { "whyNobodyGetsOn" })
     -- a rig's id becomes its name, a reason in it a text of its own
     lu.assertEquals(Reasons.of("v7: as many helpers as the game allows are at work", nameOf), { "rigTrouble", "Abfahrer 2", { "whyHelperLimit" } })
@@ -135,6 +135,7 @@ function TestReasons:testWhatIsInIt()
     lu.assertEquals(Reasons.of("it finds no way onto the road: to the goal: no way found"), { "whyNoWayOntoRoad", { "whyNoWayFound" } })
     -- the vehicle reader's words are order.Troubles'
     lu.assertEquals(Reasons.of("it does not drive itself"), { "troubleNoMotor" })
+    lu.assertEquals(Reasons.of("v1 finds no way to the side of the field by the road: drive it there", nameOf), { "whyChopperToRoad", "JAGUAR 990" })
     -- what nobody knows stays as it is, also after a name
     lu.assertEquals(Reasons.of("Der Weg ist versperrt."), "Der Weg ist versperrt.")
     lu.assertEquals(Reasons.of("v7: something new", nameOf), "v7: something new")

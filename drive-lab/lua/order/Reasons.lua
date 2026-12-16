@@ -140,6 +140,7 @@ local PATTERNS = {
     { "^to waypoint %d+: (.+)$", nil, { "reason" } },
     { "^AutoDrive has no marker near (.+): set one where the crop is unloaded$", "whyNoMarker", { "name" } },
     { "^(.+): where its walls stand is not known$", "whyWallsUnknown", { "name" } },
+    { "^(.+) finds no way to the side of the field by the road: drive it there$", "whyChopperToRoad", { "name" } },
     { "^(.+) finds no way to where it begins: (.+)$", "whyNoWayToStart", { "name", "reason" } },
     -- (a rig's name or id before what it says: work.Crews; the last, as many of the others have a colon too)
     { "^(.-): (.+)$", "rigTrouble", { "name", "reason" } },
@@ -176,6 +177,7 @@ Reasons.EXAMPLES = {
     "AutoDrive has no marker near Fahrsilo Hof am Waldrand: set one where the crop is unloaded",
     "Fahrsilo Hof am Waldrand: where its walls stand is not known",
     "Fendt 1050 Vario Abfahrer 12 finds no way to where it begins: to the goal: no way found within 12345 steps of the search",
+    "CLAAS JAGUAR 990 Häcksler 12 finds no way to the side of the field by the road: drive it there",
     "Fendt 1050 Vario Abfahrer 12: as many helpers as the game allows are at work",
     "Fendt 1050 Vario Abfahrer 12: it has a tank: only forage harvesters so far",
 }

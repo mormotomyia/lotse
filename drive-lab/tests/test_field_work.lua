@@ -463,6 +463,27 @@ function TestFieldWork:testOneFetchedKnowsWhereTheJunctionsAre()
     lu.assertTrue(checked >= 1, w:explain())
 end
 
+
+--- a field has no gate of its own (the user, 2026-12-16): it is where the chopper stands, not where the way by road to the silo
+--- is best. The road runs along the top of this field; the best way by road would have the gate in its middle (x -60)
+function TestFieldWork:testTheChopperBeginsWhereItStands()
+    local w = byTheRoad({ across = 120, length = 130, roundsCut = 0, openAround = 20, fills = { 0, 0 }, place = { x = 1056.25, z = -1464.5, yaw = 0 },
+                          starts = { { x = -20, z = 150, yaw = math.pi }, { x = -60.25, z = 172, yaw = math.pi }, { x = 28, z = -16, yaw = 0 } } })
+    w:run(3000, function() return w.work.phase == "done" end)
+    lu.assertEquals(w.work.field.gate.z, 134)
+    lu.assertTrue(math.abs(w.work.field.gate.x - -20) <= 15, tostring(w.work.field.gate.x) .. " " .. w:explain())
+    assertDone(w)
+end
+
+--- on a side of the field away from the road, with no way round to it: it does not start, and says where to drive the chopper
+function TestFieldWork:testTheChopperOnAnotherSide()
+    local w = byTheRoad({ across = 120, length = 130, roundsCut = 0, openAround = 20, fills = { 0, 0 }, place = { x = 1056.25, z = -1464.5, yaw = 0 },
+                          starts = { { x = -60, z = -14, yaw = math.pi / 2 }, { x = -60.25, z = 172, yaw = math.pi }, { x = 28, z = -16, yaw = 0 } } })
+    w:run(600, function() return w.work.phase == "failed" or w.crop:share() > 0 end)
+    lu.assertEquals(w.work.phase, "failed", w:explain())
+    lu.assertEquals(w.work.why, "H finds no way to the side of the field by the road: drive it there")
+end
+
 function TestFieldWork:testFourUnloadersByRoad()
     local w = byTheRoad({ unloaders = 4, fills = { 0.7, 0.7, 0, 0 }, starts = { { x = 10, z = -14, yaw = 0 }, { x = 19, z = -18, yaw = 0 },
                           { x = 28, z = -16, yaw = 0 }, { x = -66, z = 40, yaw = 0 }, { x = -66, z = 75, yaw = 0 } } })

@@ -145,7 +145,11 @@ function FieldWork:prepare()
         for _, u in ipairs(self.unloaders) do
             if u.vehicle.minTurningRadius > widest.minTurningRadius then widest = u.vehicle end
         end
-        road, why = Trips.connect(q.network, field, field.at, q.silo, widest, q.bunker)
+        -- (a field has no gate of its own: with nothing cut the chopper begins there, so it is by the road where the chopper is
+        -- nearest, the user 2026-12-16; with the headland cut it begins on that, and the gate is the unloaders' alone: the best by road)
+        local chopper = self.chopper.vehicle
+        local near = field.roundsCut == 0 and { x = chopper.x, z = chopper.z } or nil
+        road, why = Trips.connect(q.network, field, field.at, q.silo, widest, q.bunker, near)
         if not road then return nil, "the field and the road: " .. tostring(why) end
         field.gate, field.exits = road.gate, road.exits
         -- (the rest of the map is not needed, and working its junctions out takes long; from the places to leave over the edge too)
@@ -341,6 +345,12 @@ function FieldWork:approach(dt)
     end
     local how, why = self:onItsWay(rig, dt)
     if how == "fails" then
+        if rig == self.chopper and self.road then
+            -- (it always begins by the road, the user 2026-12-16: from another side of the field it finds no way there,
+            -- mostly other fields lie beside it)
+            self:fail(string.format("%s finds no way to the side of the field by the road: drive it there", rig.name or tostring(rig.id)))
+            return
+        end
         self:fail(string.format("%s finds no way to where it begins: %s", rig.name or tostring(rig.id), tostring(why)))
     elseif how == "there" then
         self.turn = self.turn + 1

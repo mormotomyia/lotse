@@ -14,7 +14,9 @@ FieldAccess.inFrame(g, at) -> the network seen from the field: at = { x, z, yaw 
   how it is turned (the field's logic has its first row along +z from (0, 0) on); ids, markers and flags stay
 FieldAccess.find(g (in the field's frame), q) -> access, or nil, why
   q = { edge = { x0, x1, z0, z1 } (the field's outer edge), gate = { x, z, yaw, width } (nil: anywhere along the edge), silo =
-  node id (the marker to unload at), ahead = m (a gate looked for is so far at least from the next corner, driving
+  node id (the marker to unload at), near = { x, z } (where the chopper stands: a field has no gate of its own, the user
+  2026-12-16, so it is the one nearest to it (of those within nearSlack m of that the best by road); nil: the best by road
+  of all), ahead = m (a gate looked for is so far at least from the next corner, driving
   with the field on the right: nothing is cut yet, team.Headland), radius = m (the tightest bend it can drive steadily: drive.RouteCourse), back = m (from
   the point of it that is on its way to its rear end) }
   access = { gate (with road = m of straight track beyond it: team.Round), out, back = { node (of the network: where it joins
@@ -51,6 +53,7 @@ FieldAccess.DEFAULTS = {
     detour = 1.8,               -- times the straight line: longer ones are loops
     track = 1.3,                -- a metre of track counts as that many of road
     groups = 3,                 -- for so many gates the ways by road are looked at
+    nearSlack = 1,              -- m: a gate so much further from the chopper than the nearest one is as near (q.near)
     exitCorner = 6,             -- m from a corner: there a full one may leave over the edge onto the road, straight on out
                                 -- over the end of a side (each a junction more on the road: only there)
 }
@@ -251,6 +254,17 @@ function FieldAccess.find(g, q)
         end
     end
     if #found == 0 then return nil, "no gate with a track to the road this rig can drive" end
+    if q.near then
+        -- (only those near the chopper)
+        local nearest = huge
+        for _, f in ipairs(found) do
+            f.d = sqrt((f.gate.x - q.near.x) ^ 2 + (f.gate.z - q.near.z) ^ 2)
+            nearest = min(nearest, f.d)
+        end
+        local kept = {}
+        for _, f in ipairs(found) do if f.d <= nearest + D.nearSlack then kept[#kept + 1] = f end end
+        found = kept
+    end
     table.sort(found, function(a, b) if a.cost ~= b.cost then return a.cost < b.cost end return a.n < b.n end)
     -- the ways by road: they count for which lane it takes, and for the gate
     local best

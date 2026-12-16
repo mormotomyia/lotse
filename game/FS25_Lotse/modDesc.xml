@@ -144,6 +144,7 @@
         <text name="lotse_whyTooSmallForHeadland"><en>The field is too small for the headland its rigs need.</en><de>Das Feld ist zu klein für das Vorgewende, das seine Gespanne brauchen.</de></text>
         <text name="lotse_whyFieldAndRoad"><en>Between field and road: {1}</en><de>Zwischen Feld und Straße: {1}</de></text>
         <text name="lotse_whyNoTurn"><en>No way to turn at the end of row {1}: {2}</en><de>Am Ende von Reihe {1} kein Weg zum Wenden: {2}</de></text>
+        <text name="lotse_whyChopperToRoad"><en>{1} finds no way to the side of the field by the road: drive it there.</en><de>{1} findet keinen Weg zur Feldseite an der Straße: fahr ihn dorthin.</de></text>
         <text name="lotse_whyNoWayToStart"><en>{1} finds no way to where it begins: {2}</en><de>{1} findet keinen Weg zu seinem Anfang: {2}</de></text>
         <text name="lotse_whyNoRoad"><en>No way by road: {1}</en><de>Kein Weg über die Straße: {1}</de></text>
         <text name="lotse_whyToSilo"><en>To the silo: {1}</en><de>Zum Silo: {1}</de></text>

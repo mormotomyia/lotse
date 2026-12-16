@@ -169,3 +169,25 @@ Feature: A chopper and its unloaders on a real field, from where they stand to t
     And it cuts round the corners through the maize with its header down: nothing is driven down, nothing is lost
     And the one that stands elsewhere drives onto the road and comes by road from there, as one that comes back from the silo
     And at the end the full one leaves the field round the chopper where it stands, and the work is done
+
+  # (the user, 2026-12-16: it always begins by the road. A field has no gate of its own: the gate is the place by the road
+  # nearest to where the chopper stands, not the one with the best way by road to the silo, as the mod picked it up to now)
+  Scenario: The chopper begins by the road, where it is nearest to it  [TestFieldWork.testTheChopperBeginsWhereItStands]
+    Given a field with nothing cut by a road
+    And the chopper stands by the road, far from the middle of that side
+    When the work is started
+    Then the gate is the place by the road nearest to it, and it begins the headland there
+
+  # (beside the other sides of a field there are mostly other fields)
+  Scenario: The chopper stands on another side of the field  [TestFieldWork.testTheChopperOnAnotherSide, TestReasons.testWhatIsInIt]
+    Given a field with nothing cut by a road
+    And the chopper stands on a side of it away from the road
+    When the work is started
+    Then it finds no way to the side by the road, does not start, and says: drive the chopper there
+
+  @wanted
+  Scenario: Round the field to the road over open ground  [wanted]
+    Given a field with nothing cut by a road, open ground round it
+    And the chopper stands on a side of it away from the road
+    When the work is started
+    Then it drives round the field over the open ground to the road, and begins at the place by the road nearest to it

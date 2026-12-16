@@ -53,6 +53,8 @@ trips.why                        there is no way by road: why
 Trips.connect(..., bunker)       bunker = { area (the game's inner area, on the map), hitsItself(ray) (team.SiloEnds: does
                                  the game's ray along its middle hit the silo itself) }: a bunker silo at the marker
                                  (q.bunker, q.entry); nil, why: it is closed at an end
+Trips.connect(..., bunker, near)  near = { x, z }: where the chopper stands, in the field's frame: the gate is the one nearest
+                                 to it (network.FieldAccess.find)
 Trips.new(..., { bodies })       bodies(k) -> polygons of everyone but unloader k where they are now (a bunker silo: is its
                                  lane free)
 Trips.siloKind(q) -> { kind = "trigger" / "bunker", unloads(trips, k) }
@@ -96,7 +98,7 @@ local sin, cos, sqrt, min, max, abs, huge = math.sin, math.cos, math.sqrt, math.
 --- m from the point of a rig that is on its way to its rear end
 local function backOf(rig) return rig.hitchOffset + rig.trailerSpec.pivot + rig.trailerRear end
 
-function Trips.connect(network, field, at, silo, rig, bunker)
+function Trips.connect(network, field, at, silo, rig, bunker, near)
     if bunker then
         local usable, why = SiloEnds.usable(bunker.area, bunker.hitsItself)
         if not usable then return nil, why end
@@ -110,7 +112,7 @@ function Trips.connect(network, field, at, silo, rig, bunker)
         q.entry, why = Bunker.entry(q.bunker, n.x, n.z)
         if not q.entry then return nil, why end
     end
-    local access, why = FieldAccess.find(g, { edge = Rows.edge(field), gate = field.gate, silo = silo, radius = RouteCourse.minRadius(rig),
+    local access, why = FieldAccess.find(g, { edge = Rows.edge(field), gate = field.gate, near = near, silo = silo, radius = RouteCourse.minRadius(rig),
                                               back = backOf(rig), ahead = field.roundsCut == 0 and Trips.DEFAULTS.aheadOfGate or nil })
     if not access then return nil, why end
     g = FieldAccess.join(g, access)
