@@ -155,6 +155,54 @@ function TestDriver:testTheChopperFollowsACircleWithItsFrontAxle()
     lu.assertTrue(r.worst[1] <= 0.15, string.format("%.2f m", r.worst[1]))
 end
 
+--- drives a one-section course at `speed` with frames of dt s -> the worst distance off the course between s = from and to
+local function worstBetween(vehicle, course, dt, speed, from, to)
+    local d = Driver.new(vehicle, course, { speed = speed })
+    local sec, worst, t, hint = course.sections[1], 0, 0, 1
+    while t < 120 and not d:isFinished() do
+        vehicle:step(dt, d:update(dt, { pose = vehicle:pose() }))
+        t = t + dt
+        local q = Course.project(sec, vehicle.x, vehicle.z, hint, 8)
+        hint = q.index
+        if q.s >= from and q.s <= to then worst = math.max(worst, math.abs(q.lateral)) end
+    end
+    return worst
+end
+
+--- a bend hardly wider than the chopper's tightest (8.2 m, it turns 8 m): it steers by the course's heading where it is, not
+--- by the piece between two of its points, whose heading jumps at every point: by that it wanted more than its steering has
+--- every other moment and less in between, turned too little on the whole and drifted out, at a higher frame rate further
+--- (0.07 m at 20 frames a second, 0.09 at 60; features/crew_in_game.feature, a field with nothing cut)
+function TestDriver:testTheChopperHoldsABendAsTightAsItTurnsAtAnyFrameRate()
+    local pts = {}
+    for _, p in ipairs(arc(8.2, 0, 8.2, math.rad(-90), math.rad(90), 1)) do pts[#pts + 1] = p end
+    local c = Course.new({ { points = pts } })
+    for _, fps in ipairs({ 20, 30, 60, 144 }) do
+        -- (it sets off steered for the bend, as it stands at a corner before it goes round)
+        local h = Vehicles.chopper({ x = 0, z = 0, yaw = 0 })
+        h.steering = math.atan(h.wheelbase / 8.2)
+        local worst = worstBetween(h, c, 1 / fps, 2, 0, c.length - 1)
+        lu.assertTrue(worst <= 0.02, string.format("%d frames a second: %.3f m off the bend", fps, worst))
+    end
+end
+
+--- a section with lead = 0 (the chopper's bend through the maize, team.Rows): it steers for the curvature where it is, not
+--- 0.5 s ahead: the course's curvature changes over 3 m there (the circle through its points 1.5 m each way), slowly enough for
+--- its steering; steering ahead it came out of the bend under-turned and 0.2 m beyond its line, its header off its strip
+function TestDriver:testOutOfABendWithNoLeadTheChopperIsOnItsLine()
+    local pts = { { x = 0, z = -0.5 } }
+    for _, p in ipairs(arc(8.2, 0, 8.2, math.rad(-90), 0, 1)) do pts[#pts + 1] = p end
+    pts[#pts + 1] = { x = 40, z = 8.2 }
+    local c = Course.new({ { points = pts } })
+    c.sections[1].lead = 0
+    local along = 0.5 + 8.2 * math.pi / 2
+    for _, fps in ipairs({ 20, 30, 60, 144 }) do
+        local h = Vehicles.chopper({ x = 0, z = -0.5, yaw = 0 })
+        local worst = worstBetween(h, c, 1 / fps, 2, along, c.length - 1)
+        lu.assertTrue(worst <= 0.05, string.format("%d frames a second: %.3f m off its line out of the bend", fps, worst))
+    end
+end
+
 function TestDriver:testItSlowsDownForCurvesAndForTheEnd()
     local rig = Vehicles.rig({ x = 0, z = 0, yaw = math.rad(90) })
     local c = Course.new({ { points = arc(0, -10, 10, 0, math.rad(180)) } })

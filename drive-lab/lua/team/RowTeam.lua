@@ -135,6 +135,8 @@ local function courseOf(sections)
             courses[sec] = known
         end
         known.section.goesOn = sec.goesOn or sec.course ~= nil
+        -- (the chopper's bend through the maize: it steers for the curvature where it is, drive.Driver)
+        known.section.lead = sec.lead
         course.sections[i], course.length = known.section, course.length + known.section.length
     end
     return course

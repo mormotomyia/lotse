@@ -92,9 +92,16 @@ their details): `crews-in-game-status.md`, `order-window-status.md`, `bunker-sil
   without handing on (`Traffic` runs, `TurnOrder`, `Corner.room`, the bends of `Rows:bend`, speed profiles and nearest
   points driven in thought). Closest to the limit still: preparing (the network's junctions, the gate) and the order of a
   turn (`TurnOrder`, the pairs it looks at: about 1600 steps a unit in the game's Lua).
-- Open (seen at 60 frames a second only, `testNothingTakesLongTheWholeField` lets it pass): the chopper comes out of a corner of
-  the headland's first round about 0.2 m off its line, its header leaves one square of the lab's maize (0.5 m) standing, and
-  a full wagon drives over it later ("0.3 m^2 under B"). At 20 frames a second (`testNothingCutByRoad`) it does not.
+- Fixed 2026-12-16 (branch `corner-line`): the chopper came out of every corner through the maize 0.2 m beyond its line (its
+  header 0.3 m), at 60 frames a second one square of the lab's maize stood at each of the 12 corners and a full wagon drove
+  over one. Two causes in `drive.Driver`: it steered by the heading of the piece of its course between two points, which jumps
+  at every point; in a bend hardly wider than its tightest (8.2 m, it turns 8 m) that clipped its steering every other moment,
+  it turned too little and drifted out, the more the higher the frame rate (at 20 frames a second it just missed the squares).
+  Now by the course's heading where it is (`Course.project`'s heading). And it steered for the curvature 0.5 s ahead, so it
+  straightened up early and came out under-turned; the bend's section out of a row now has `lead = 0` (`team.Rows`; not the
+  bend in by the gate, whose end further out is measured for steering ahead; backing a trailer still steers by the piece's
+  heading, `work.Around`'s ways are measured with it). Now 3 cm inside its
+  line at 20, 30, 60 and 144 frames a second, every square cut (`TestFieldWork.testNothingCutAtAnyFrameRate`).
 - The marker of a bunker silo has to lie before one of its ends, outside it; ending the way by road before a marker inside is
   not built.
 - Frames: single frames of 7 to 14 ms in Luau were measured on a busy machine (`game/check/luau_times.lua`): to be measured

@@ -216,12 +216,9 @@ function TestFieldWork:testNothingTakesLongTheWholeField()
     local w = self:takesNotLong({ dt = 1 / 60, across = 120, length = 130, roundsCut = 0, openAround = 20, fills = { 0, 0 },
                                   place = { x = 1056.25, z = -1464.5, yaw = 0 },
                                   starts = { { x = -56.25, z = 150, yaw = math.pi }, { x = -60.25, z = 172, yaw = math.pi }, { x = 28, z = -16, yaw = 0 } } })
-    -- (open, notes/status.md: at 60 frames a second the chopper comes out of a corner of the headland's first round
-    -- about 0.2 m off its line, the header leaves one square of the lab's maize (0.5 m) standing, and a full wagon drives over it
-    -- later. At 20 frames a second, testNothingCutByRoad, it does not)
-    lu.assertTrue(w.drivenDown <= require("world.CropField").CELL ^ 2, table.concat(w.log, "; "))
-    w.log = {}
     assertDone(w)
+    -- (nothing left standing: every square of the lab's maize cut)
+    lu.assertEquals(w.crop.nCut, w.crop.nRows)
 end
 
 --- share: until that much of the crop is cut; nil: until the field is done (then -> the lab, to look at)
@@ -463,6 +460,22 @@ function TestFieldWork:testNothingCutByRoad()
     lu.assertEquals(w.work.field.gate.z, 134)
     assertDone(w)
     lu.assertTrue(said.road and said.pipe or false, w:explain())
+end
+
+--- the same field at other frame rates (20: testNothingCutByRoad, 60: testNothingTakesLongTheWholeField): out of each corner
+--- through the maize the chopper is on its line, its header leaves nothing standing that a wagon drives over later
+function TestFieldWork:testNothingCutAtAnyFrameRate()
+    for _, fps in ipairs({ 30, 144 }) do
+        local w = byTheRoad({ dt = 1 / fps, across = 120, length = 130, roundsCut = 0, openAround = 20, fills = { 0, 0 },
+                              place = { x = 1056.25, z = -1464.5, yaw = 0 },
+                              starts = { { x = -56.25, z = 150, yaw = math.pi }, { x = -60.25, z = 172, yaw = math.pi }, { x = 28, z = -16, yaw = 0 } } })
+        w:run(3000)
+        lu.assertEquals(w.work.phase, "done", fps .. " frames a second\n" .. w:explain())
+        lu.assertEquals(fps .. ": " .. table.concat(w.log, "; "), fps .. ": ")
+        assertDone(w)
+        -- (nothing left standing: every square of the lab's maize cut)
+        lu.assertEquals(w.crop.nCut, w.crop.nRows, fps .. " frames a second")
+    end
 end
 
 --- the game time from the order until the chopper sets off (team.Thinking: 1 ms of thinking a frame) -> seconds, w

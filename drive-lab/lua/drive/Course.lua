@@ -18,7 +18,8 @@ Course.new(sections, { spacing = 0.5, roundCorners = r, yield, yieldEvery = 2000
   left in the direction of travel) }
   roundCorners: every corner of a polyline is replaced by a circular arc of that radius (as far as the neighbouring
   segments allow), so no vehicle has to drive a sharp corner.
-Course.project(section, x, z, hint) -> { s, lateral (m, > 0 left of the direction of travel), index, yaw, curvature }
+Course.project(section, x, z, hint) -> { s, lateral (m, > 0 left of the direction of travel), index, yaw (of the piece it is
+  on), heading (the course's where it is: between its points' headings), curvature }
 ]]
 
 local Course = {}
@@ -234,7 +235,10 @@ function Course.project(section, x, z, hint, window)
     local lateral = (x - bestX) * lx + (z - bestZ) * lz
     local s = a.s + (b.s - a.s) * bestU
     local curvature = a.curvature + (b.curvature - a.curvature) * bestU
-    return { s = s, lateral = lateral, index = bestI, yaw = yaw, curvature = curvature, x = bestX, z = bestZ }
+    -- (on a bend the piece's heading jumps at every point: the heading where it is goes on smoothly between them)
+    local heading = yaw
+    if b ~= a and a.yaw and b.yaw then heading = a.yaw + normalise(b.yaw - a.yaw) * bestU end
+    return { s = s, lateral = lateral, index = bestI, yaw = yaw, heading = heading, curvature = curvature, x = bestX, z = bestZ }
 end
 
 --- the curvature of the section at s

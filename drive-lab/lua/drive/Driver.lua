@@ -16,7 +16,12 @@ the next one the same way round: it drives on without a stop (a way that grew wh
 Steering, in the direction of travel, per metre driven (so it behaves the same at any speed):
   curvature = curvature of the course a little ahead (steering lag) - gainLateral * lateral error
               - gainHeading * heading error
-  (critically damped for gainHeading^2 = 4 gainLateral: it gets onto the course without overshooting).
+  (critically damped for gainHeading^2 = 4 gainLateral: it gets onto the course without overshooting). The heading error
+  is against the course's heading where it is (Course.project's heading), not the piece between two points: on a bend
+  that jumps at every point, and a vehicle that has hardly any steering left then drifts out, at each frame rate differently.
+  (Backing a trailer still by the piece: the ways that back into a place, work.Around, are measured with that.)
+  A section with `lead` (m) steers for the curvature so far ahead instead (the chopper's bend out of a row through the maize,
+  team.Rows: 0, where it is).
 Backwards with a trailer that is the curvature the trailer shall drive; the articulation that holds the trailer on it
 (steady state, Driver.steadyArticulation) is what the tractor aims for, and the tractor steers so the
 articulation goes there (gainArticulation per metre): it steers the trailer by the articulation. It aims at most at
@@ -240,11 +245,11 @@ function Driver:speedAt(sec, s, vMax, hint)
     return math.max(v, remaining > 0.5 and self.creepSpeed or 0)
 end
 
---- curvature in the direction of travel to get the point onto the course
-function Driver:steerPoint(sec, q, travelYaw, speed, gainLateral, gainHeading)
-    local ahead = q.s + math.max(0.5, math.abs(speed) * self.preview)
+--- curvature in the direction of travel to get the point onto the course, its heading `heading` there
+function Driver:steerPoint(sec, q, travelYaw, speed, gainLateral, gainHeading, heading)
+    local ahead = q.s + (sec.lead or math.max(0.5, math.abs(speed) * self.preview))
     local kff = Course.curvatureAt(sec, ahead)
-    local eHeading = normalise(travelYaw - q.yaw)
+    local eHeading = normalise(travelYaw - heading)
     return kff - gainLateral * q.lateral - gainHeading * math.sin(eHeading)
 end
 
@@ -288,7 +293,7 @@ function Driver:update(dt, state)
         -- the trailer travels backwards: its direction of travel is its heading turned round
         local trailerYaw = trailer.yaw or math.atan2(trailer.dirX, trailer.dirZ)
         local travelYaw = normalise(trailerYaw + math.pi)
-        local c = self:steerPoint(sec, q, travelYaw, v, self.trailerGainLateral, self.trailerGainHeading)
+        local c = self:steerPoint(sec, q, travelYaw, v, self.trailerGainLateral, self.trailerGainHeading, q.yaw)
         local h, L = self.hitchOffset, self.drawbarLength
         -- (c is in the trailer's direction of travel, backwards: the other way round to its heading)
         local aim = clamp(-Driver.steadyArticulation(c, L, h), -self.aimArticulation, self.aimArticulation)
@@ -303,7 +308,7 @@ function Driver:update(dt, state)
 
     local yaw = pose.yaw or math.atan2(pose.dirX, pose.dirZ)
     local travelYaw = backing and normalise(yaw + math.pi) or yaw
-    local c = self:steerPoint(sec, q, travelYaw, v, self.gainLateral, self.gainHeading)
+    local c = self:steerPoint(sec, q, travelYaw, v, self.gainLateral, self.gainHeading, q.heading or q.yaw)
     -- backwards the vehicle's curvature is the other way round to the one in its direction of travel
     local k = backing and -c or c
     if not backing and self.kJoint and trailer and self.kind == "rig" then
