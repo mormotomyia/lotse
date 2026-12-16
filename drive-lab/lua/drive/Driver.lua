@@ -146,9 +146,11 @@ function Driver:extend(course)
 end
 
 --- the profiles of a course it will drive, worked out beforehand (a planner in time slices: tick() once per point,
---- it may yield there), so the frame that starts the course does not
-function Driver:prepareProfiles(course, tick)
-    for _, sec in ipairs(course.sections) do
+--- it may yield there), so the frame that starts the course does not. from, to: only its sections from that one on, up to
+--- that one
+function Driver:prepareProfiles(course, tick, from, to)
+    for i = from or 1, math.min(to or math.huge, #course.sections) do
+        local sec = course.sections[i]
         self:profileOf(sec, sec.reverse and self.reverseSpeed or self.speed, tick)
     end
 end

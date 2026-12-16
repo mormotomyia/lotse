@@ -605,15 +605,16 @@ local function copy(t)
 end
 local BY_UNLOADER = { "enters", "lanes", "rigSections", "slots", "bends" }      -- (of a row)
 
---- these rows as they are now, to be changed for the unloaders `who` in row i and the next one (nil: in none)
-function Rows:draft(i, who)
+--- these rows as they are now, to be changed for the unloaders `who` in row i and the next one (nil: in none), or in
+--- rows i to `last`
+function Rows:draft(i, who, last)
     local d = setmetatable({ units = copy(self.units), rows = copy(self.rows), was = { units = {}, rows = {} } }, { __index = self })
     for _, k in pairs(who) do
         local u = copy(self.units[k])
         u.list, u.at = copy(u.list), copy(u.at)
         d.units[k], d.was.units[k] = u, copy(self.units[k])
     end
-    for j = i or 1, i and math.min(i + 1, #self.rows) or 0 do
+    for j = i or 1, i and math.min(last or i + 1, #self.rows) or 0 do
         local row, was = copy(self.rows[j]), copy(self.rows[j])
         for _, part in ipairs(BY_UNLOADER) do row[part], was[part] = copy(row[part]), copy(row[part]) end
         d.rows[j], d.was.rows[j] = row, was
