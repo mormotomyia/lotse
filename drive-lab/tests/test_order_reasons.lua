@@ -30,7 +30,7 @@ end
 --- where the reasons the crews give come from: work.Crews and what it asks (the lab's modules, the game part's)
 local SOURCES = {
     "drive-lab/lua/work/Crews.lua", "drive-lab/lua/work/FieldWork.lua", "drive-lab/lua/work/Silos.lua", "drive-lab/lua/work/Unloading.lua",
-    "drive-lab/lua/work/FieldShape.lua", "drive-lab/lua/work/Approach.lua", "drive-lab/lua/team/SiloEnds.lua", "drive-lab/lua/team/Bunker.lua",
+    "drive-lab/lua/work/FieldShape.lua", "drive-lab/lua/work/Approach.lua", "drive-lab/lua/work/Around.lua", "drive-lab/lua/team/SiloEnds.lua", "drive-lab/lua/team/Bunker.lua",
     "drive-lab/lua/team/Trips.lua", "drive-lab/lua/team/RowTeam.lua", "drive-lab/lua/team/Rows.lua", "drive-lab/lua/team/Alone.lua",
     "drive-lab/lua/network/FieldAccess.lua", "drive-lab/lua/plan/Planner.lua", "drive-lab/lua/team/Headland.lua",
     "game/FS25_Lotse/scripts/Crew.lua", "game/FS25_Lotse/scripts/CrewJob.lua", "game/FS25_Lotse/scripts/Network.lua",
@@ -136,6 +136,8 @@ function TestReasons:testWhatIsInIt()
     -- the vehicle reader's words are order.Troubles'
     lu.assertEquals(Reasons.of("it does not drive itself"), { "troubleNoMotor" })
     lu.assertEquals(Reasons.of("v1 finds no way to the side of the field by the road: drive it there", nameOf), { "whyChopperToRoad", "JAGUAR 990" })
+    lu.assertEquals(Reasons.of("v7 finds no way to where it begins: no way round the field over the open ground", nameOf),
+                    { "whyNoWayToStart", "Abfahrer 2", { "whyNoWayRound" } })
     -- what nobody knows stays as it is, also after a name
     lu.assertEquals(Reasons.of("Der Weg ist versperrt."), "Der Weg ist versperrt.")
     lu.assertEquals(Reasons.of("v7: something new", nameOf), "v7: something new")
