@@ -479,14 +479,36 @@ function TestFieldWork:testTheChopperBeginsWhereItStands()
     assertDone(w)
 end
 
+--- the time from when they set off to their places until it is given up
+local function untilFailed(w)
+    local from
+    w:run(600, function()
+        if w.work.phase == "approach" and not from then from = w.t end
+        return w.work.phase == "failed" or w.crop:share() > 0
+    end)
+    return w.t - (from or 0)
+end
+
 --- on a side of the field away from the road, with no open ground round it to drive round on: it does not start, and says where
---- to drive the chopper
+--- to drive the chopper, at once (the player waits for nothing: there is no way along the strip by the maize either)
 function TestFieldWork:testTheChopperOnAnotherSide()
     local w = byTheRoad({ across = 120, length = 130, roundsCut = 0, fills = { 0, 0 }, place = { x = 1056.25, z = -1464.5, yaw = 0 },
                           starts = { { x = -60, z = -14, yaw = math.pi / 2 }, { x = -60.25, z = 172, yaw = math.pi }, { x = 28, z = -16, yaw = 0 } } })
-    w:run(600, function() return w.work.phase == "failed" or w.crop:share() > 0 end)
+    local took = untilFailed(w)
     lu.assertEquals(w.work.phase, "failed", w:explain())
     lu.assertEquals(w.work.why, "H finds no way to the side of the field by the road: drive it there")
+    lu.assertTrue(took < 3, string.format("it took %.1f s", took))
+end
+
+--- the same for the one for its pipe: the chopper by the road, it on another side without open ground
+function TestFieldWork:testThePipeUnloaderOnAnotherSide()
+    local w = byTheRoad({ across = 120, length = 130, roundsCut = 0, fills = { 0, 0 }, place = { x = 1056.25, z = -1464.5, yaw = 0 },
+                          starts = { { x = -56.25, z = 150, yaw = math.pi }, { x = -130, z = 60, yaw = 0 }, { x = 28, z = -16, yaw = 0 } } })
+    local took = untilFailed(w)
+    lu.assertEquals(w.work.phase, "failed", w:explain())
+    lu.assertEquals(w.work.why, "A finds no way to where it begins: no way round the field over the open ground")
+    -- (the chopper drives to its place first)
+    lu.assertTrue(took < 30, string.format("it took %.1f s", took))
 end
 
 --- how far the outlines of these rigs ever were beyond the open ground round the field (the gate's track is open too), and the

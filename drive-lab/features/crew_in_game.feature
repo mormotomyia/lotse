@@ -178,12 +178,14 @@ Feature: A chopper and its unloaders on a real field, from where they stand to t
     When the work is started
     Then the gate is the place by the road nearest to it, and it begins the headland there
 
-  # (beside the other sides of a field there are mostly other fields)
-  Scenario: The chopper stands on another side of the field  [TestFieldWork.testTheChopperOnAnotherSide, TestReasons.testWhatIsInIt]
+  # (beside the other sides of a field there are mostly other fields; at once: the coordinator 2026-12-16, the player waits for
+  # nothing. Round a corner of the field the strip by the maize is too narrow even for the tightest bend of any of them)
+  Scenario: The chopper stands on another side of the field  [TestFieldWork.testTheChopperOnAnotherSide, TestFieldWork.testThePipeUnloaderOnAnotherSide, TestReasons.testWhatIsInIt]
     Given a field with nothing cut by a road, no open ground round it
     And the chopper stands on a side of it away from the road
     When the work is started
-    Then it finds no way to the side by the road, does not start, and says: drive the chopper there
+    Then it finds no way to the side by the road, does not start, and says at once: drive the chopper there
+    And so does the one for its pipe on a side away from the road: it finds no way round the field
 
   # (the user, 2026-12-16; how it drives round is the mod's: the gate stays the place by the road nearest to where
   # the chopper stands, as the crow flies: with open ground all round the field it can always drive there. It goes round the way

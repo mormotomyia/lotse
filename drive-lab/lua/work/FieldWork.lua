@@ -268,6 +268,21 @@ function FieldWork:overOpenGround(rig, pose)
     return self.field.openAround ~= nil and self.field.gate ~= nil and Around.isBeyond(E, rig.vehicle) and Around.isBeyond(E, pose)
 end
 
+--- is there no way at all for `rig` to `pose`: it stands beyond another side of the field than that, there is no open ground
+--- round the field, and round a corner of it the strip between the maize and the edge is too narrow even for its tightest bend
+--- (plan.Planner would look for minutes in vain)
+function FieldWork:noWayRound(rig, pose)
+    local E = Rows.edge(self.field)
+    if self.field.openAround or not Around.isAcross(E, rig.vehicle, pose) then return false end
+    local row = self.team.rows.rows[self.team.row]
+    local S = row and row.pass.standing
+    if not S then return false end
+    local strip = min(S.x0 - E.x0, E.x1 - S.x1, S.z0 - E.z0, E.z1 - S.z1)
+    local half = 0
+    for _, b in ipairs(rig.vehicle:outline()) do half = max(half, b.width / 2) end
+    return strip < rig.vehicle.minTurningRadius + half + self.D.gap
+end
+
 --- it is to drive to `pose`; then: what comes after. onWay: a place on the way it sets off on from `pose`, with room behind it:
 --- over the open ground round the field it may come there instead (it backs into the gate's track past it, pulls forward to it)
 function FieldWork:sendTo(rig, pose, thinking, onWay)
@@ -397,22 +412,28 @@ function FieldWork:approach(dt)
     local pose = beginOf(rig.driver.course)
     if not rig.way then
         if self:isAt(rig, pose) then self.turn = self.turn + 1 return end
+        if self:noWayRound(rig, pose) then return self:cannotGo(rig, "no way round the field over the open ground") end
         -- (an unloader that comes over the open ground round the field may come to a place a little on along its way instead:
         -- it sets off from there, its driver finds where it is on its way)
         self:sendTo(rig, pose, self.thinking, rig ~= self.chopper and onFrom(rig.driver.course, self.D.roomBehind) or nil)
     end
     local how, why = self:onItsWay(rig, dt)
     if how == "fails" then
-        if rig == self.chopper and self.road then
-            -- (it always begins by the road, the user 2026-12-16: from another side of the field it finds no way there,
-            -- mostly other fields lie beside it)
-            self:fail(string.format("%s finds no way to the side of the field by the road: drive it there", rig.name or tostring(rig.id)))
-            return
-        end
-        self:fail(string.format("%s finds no way to where it begins: %s", rig.name or tostring(rig.id), tostring(why)))
+        self:cannotGo(rig, why)
     elseif how == "there" then
         self.turn = self.turn + 1
     end
+end
+
+--- `rig` finds no way to where it begins: nobody drives, and it says so
+function FieldWork:cannotGo(rig, why)
+    if rig == self.chopper and self.road then
+        -- (it always begins by the road, the user 2026-12-16: from another side of the field it finds no way there,
+        -- mostly other fields lie beside it)
+        self:fail(string.format("%s finds no way to the side of the field by the road: drive it there", rig.name or tostring(rig.id)))
+        return
+    end
+    self:fail(string.format("%s finds no way to where it begins: %s", rig.name or tostring(rig.id), tostring(why)))
 end
 
 --- all of them are at their places: from now on the crew says who drives where
