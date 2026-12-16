@@ -51,6 +51,7 @@ Alone.DEFAULTS = {
     clearBehind = 15,               -- m more than rule A's gap it comes onto the lane behind the one at the pipe, several crews
     holdsBack = 60,                 -- m it waits there further back than it has to, to stand along the side on its lane
     straightens = 10,               -- m straight on if its way has ended in a bend, until its wagon stands straight behind it
+    drivenOn = 1,                   -- m it may have driven on while its way round the corner was worked out (Alone.update)
     beyond = 2,                     -- m its way goes on past its place at the pipe, at least
     again = 5, tries = 4,           -- s until it looks again; so often, then home
     further = { 0, 1 / 3, 2 / 3, 1 },   -- where beside the next rows it may wait: as near to their beginning as it can, ...
@@ -309,6 +310,22 @@ local function isStale(crew, i, cut)
     return false
 end
 
+--- the one called comes round the corner into row i after them (Rows:comesRound): its way, and what the traffic needs of it,
+--- worked out a little each frame on a draft (c.round), so that the frame it is taken in only swaps it in. It drives on
+--- meanwhile: the way goes on from where it was then
+local function goesRound(crew, c, i)
+    local k, from = c.k, c.row
+    local arrived = crew.rigDrivers[k]:isFinished()
+    local R = { row = i, arrived = arrived, here = not arrived and crew:alongRow(k, from) or 0 }
+    -- (urgent: the corner comes nearer as it waits)
+    R.job = crew.pool.thinking:start(function()
+        R.draft = crew.rows:draft(from, { k }, i)
+        if not R.draft:comesRound(k, from, i, R.here, arrived) then return false end
+        return true, crew:readyWay(k, R.draft.units[k].list)
+    end, 3)
+    c.round = R
+end
+
 function Alone.update(crew, i, cut, intoRow, dt)
     local D, c = Alone.DEFAULTS, crew.called
     if not c or crew.over then return end
@@ -341,14 +358,22 @@ function Alone.update(crew, i, cut, intoRow, dt)
     if c.row < i and not c.taken and Alone.follows(crew, i) and crew.rows.rows[c.row].enters[k] then
         -- (the headland's first round: there is one lane, on after them; as soon as they turn into the next row: by the time
         -- they are out of their bend round the corner it may be past where it has to come out onto the grass for it)
-        local here = crew:alongRow(k, c.row)
-        local arrived = crew.rigDrivers[k]:isFinished()
-        if crew.rows:comesRound(k, c.row, i, not arrived and here or 0, arrived) then
-            c.row, c.along = i, r.enters[k]
-            crew:newWay(k)
-        else
-            -- (too far on to come out onto the grass before the corner: its way stays as it was, it looks for another one)
-            c.missed = true
+        local R = c.round
+        if R and R.row ~= i then crew.pool.thinking:drop(R.job); R, c.round = nil, nil end
+        if not R then
+            goesRound(crew, c, i)
+        elseif R.job.done then
+            c.round = nil
+            local ok, ready = R.job.result[1], R.job.result[2]
+            if not ok then
+                -- (too far on to come out onto the grass before the corner: its way stays as it was, it looks for another one)
+                c.missed = true
+            elseif crew.rigDrivers[k]:isFinished() == R.arrived and (R.arrived or crew:alongRow(k, c.row) <= R.here + D.drivenOn)
+                    and crew.rows:take(R.draft) then
+                c.row, c.along = i, r.enters[k]
+                crew:newWay(k, ready)
+            end
+            -- (else it has driven on too far meanwhile: worked out again from where it is now)
         end
     end
     c.stale = c.taken or isStale(crew, i, cut)
@@ -366,7 +391,7 @@ function Alone.update(crew, i, cut, intoRow, dt)
             crew:looksNoMore(k)
             if ok then
                 crew.called, crew.state[k] = nil, "leaving"
-                crew:newWay(k)
+                crew:newWay(k, L.ready)
             end
             u.stands = nil
             return

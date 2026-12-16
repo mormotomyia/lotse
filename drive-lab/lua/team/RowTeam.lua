@@ -113,6 +113,7 @@ RowTeam.DEFAULTS = {
     thinksFor = 1,              -- s a way back takes to work out, about
 }
 local STEP_UNITS, POINTS_A_UNIT = 3, 8     -- of work a step driven in thought is; points of a course a unit is (team.Thinking)
+local LOOKS_A_UNIT = 40                     -- points of a course looked at (the nearest one) a unit is
 
 --- each section's start along the whole way
 local function startsOf(course)
@@ -290,14 +291,36 @@ function RowTeam:start(chopper, rigs, chopperDriver, rigDrivers, onWay, prepareW
     for i in pairs(self.planned) do self:besides(i) end
 end
 
---- unloader k's way has changed ahead of it: its course anew (what it has driven is the same). ready: { way, prepared, road }
+--- is a way worked out beforehand (RowTeam:readyWay) still the one along unloader k's list: the same list, no section of it
+--- longer since
+local function stillFits(ready, list)
+    if ready.list ~= list or #list ~= #ready.counts then return false end
+    for i, sec in ipairs(list) do if #sec.points ~= ready.counts[i] then return false end end
+    return true
+end
+
+--- unloader k's way has changed ahead of it: its course anew (what it has driven is the same). ready: { way, prepared, road },
+--- or RowTeam:readyWay's (taken only if it still fits)
 function RowTeam:newWay(k, ready)
+    if ready and ready.list and not stillFits(ready, self.rows.units[k].list) then ready = nil end
     self.ways[k] = ready and ready.way or wayOf(self.rows.units[k].list, self.how[k])
     self.zeroS[k] = {}
     if self.rigDrivers then
         self.rigDrivers[k]:extend(self.ways[k].course)
         if self.onWay then self.onWay(k, self.ways[k].course, ready and ready.prepared, ready and ready.road) end
     end
+end
+
+--- unloader k's way along `list` (its list on a draft), and what the traffic needs of it, worked out beforehand inside a job
+--- of team.Thinking: the frame that switches to it only swaps it in (RowTeam:newWay) -> { way, prepared, list, counts }
+function RowTeam:readyWay(k, list)
+    local way, d = wayOf(list, self.how[k]), self.rigDrivers and self.rigDrivers[k]
+    local section, counts = d and d:sectionIndex(), {}
+    for i, sec in ipairs(list) do counts[i] = #sec.points end
+    -- (and how fast it may drive along it, from where it is on)
+    if d and way.course.sections[section] then d:prepareProfiles(way.course, function() Thinking.spend(1 / POINTS_A_UNIT) end, section) end
+    return { way = way, list = list, counts = counts, prepared = self.prepareWay and way.course.sections[section]
+             and self.prepareWay(k, way.course, section, function(n) Thinking.spend(n / POINTS_A_UNIT) end, 400) or nil }
 end
 
 --- unloader k's way as it will be once `more` sections are added to it (changes nothing: team.Trips:coming)
@@ -309,8 +332,9 @@ function RowTeam:wayWith(k, more)
 end
 
 --- where on its way (m, over all sections) an unloader is at `along` beside row r: from where it comes onto its lane
---- there straight on, then round the bend (its length counts); < that: before it on its way
-local function onWay(like, r, k, along)
+--- there straight on, then round the bend (its length counts); < that: before it on its way. spend(units), optional: the
+--- work done (inside a job of team.Thinking: a section may have thousands of points)
+local function onWay(like, r, k, along, spend)
     local i = r.rigSections[k]
     local sec = like.course.sections[i]
     local x, z = Pattern.at(r.pass, r.enters[k], r.lanes[k])
@@ -319,6 +343,7 @@ local function onWay(like, r, k, along)
         local d = (p.x - x) ^ 2 + (p.z - z) ^ 2
         if d < best and math.cos(p.yaw - r.pass.yaw) > 0.9 then near, best = m, d end
     end
+    if spend then spend(#sec.points / LOOKS_A_UNIT) end
     return like.starts[i] + Course.project(sec, x, z, near, 6).s + along - r.enters[k]
 end
 
@@ -447,12 +472,7 @@ function RowTeam:makeReady(i)
     local who = { r.after[1], r.after[2] }
     if r.change then who[#who + 1] = r.change.from end
     self.ready = {}
-    for _, k in ipairs(who) do
-        local way, d = wayOf(self.rows.units[k].list, self.how[k]), self.rigDrivers and self.rigDrivers[k]
-        local section = d and d:sectionIndex()
-        self.ready[k] = { way = way, prepared = self.prepareWay and way.course.sections[section]
-                                  and self.prepareWay(k, way.course, section, function(n) Thinking.spend(n / POINTS_A_UNIT) end, 400) or nil }
-    end
+    for _, k in ipairs(who) do self.ready[k] = self:readyWay(k, self.rows.units[k].list) end
     if r.way then r.way.course = Course.new(r.way.sections, SLICED) end
     if r.wayOut then r.wayOut.course = Course.new(r.wayOut.sections, SLICED) end
 end
@@ -535,11 +555,13 @@ function RowTeam:looksNoMore(k)
     if self.looks[k] then self.pool.thinking:drop(self.looks[k].job); self.looks[k] = nil end
 end
 
---- unloader k's way home: goes(draft of the rows) lays it
+--- unloader k's way home: goes(draft of the rows) lays it. L.ready: that way, worked out here (RowTeam:readyWay)
 function RowTeam:looksForHome(k, goes)
     self:looksFor(k, "home", function(L)
         L.draft = self.rows:draft(nil, { k })
-        return goes(L.draft)
+        local ok, why = goes(L.draft)
+        if ok then L.ready = self:readyWay(k, L.draft.units[k].list) end
+        return ok, why
     end)
 end
 
@@ -764,7 +786,14 @@ local function foreseen(v, like, section, done, speed, capOf, ground, after)
     -- (just come to its next section: at its start, d.s is still the last one's end)
     local function atNow() return (starts[d.index] or 0) + (d.projected and (d.s or q.s) or 0) end
     local out, t, nextT = {}, 0, 0
+    -- (how fast it may drive along a section it comes to: a long one is a lot of points, worked out with the time it takes)
+    local profiled = {}
+    local function perPoint() Thinking.spend(1 / POINTS_A_UNIT) end
     while true do
+        if not profiled[d.index] then
+            profiled[d.index] = true
+            d:prepareProfiles(like.course, perPoint, d.index, d.index + 1)
+        end
         local cmd = d:update(0.05, { pose = v:pose(), trailer = v.trailerPose and v:trailerPose() or nil,
                                      speedCap = capOf(v, d.index, atNow()) })
         local over = done(v, d.index, atNow())
@@ -830,7 +859,7 @@ end
 function RowTeam:foreseeRig(i, k, from, to, ground)
     local D, like = RowTeam.DEFAULTS, self.ways[k]
     local speed = self.chopperWay.speed
-    from = onWay(like, self.rows.rows[i], k, from)
+    from = onWay(like, self.rows.rows[i], k, from, Thinking.spend)
     local pose, section = poseAt(like, from - D.runUp, speed)
     return foreseen(self.makeRigs[k](pose), like, section, function(v, _, s)
         return s >= to - 0.5 and math.abs(v.speed) < 0.3
@@ -871,7 +900,7 @@ function RowTeam:foresee(i, cut)
     for role, k in ipairs(r.after) do
         who[1 + role] = k
         local from = r.rigEnd + D.aheadOf
-        local to = onWay(self.ways[k], n, k, n.rigStart)
+        local to = onWay(self.ways[k], n, k, n.rigStart, Thinking.spend)
         local own = self.models[k]
         if role == 1 then
             first = own
@@ -888,7 +917,7 @@ function RowTeam:foresee(i, cut)
         -- the full one on its way off, as far as it might be in their way
         local k = change.from
         local like = self.ways[k]
-        local from = onWay(like, r, k, r.leavesAt) + (atEnd and D.aheadOf or 0)
+        local from = onWay(like, r, k, r.leavesAt, Thinking.spend) + (atEnd and D.aheadOf or 0)
         -- (changed within the row: it has been on its way for so long when the row ends)
         local since = atEnd and 0 or math.max(0, (r.length - (change.at or cut)) / speed - D.headStart
                 - (change.now and (r.leavesAt - change.now) / speed or 0))
@@ -1462,7 +1491,7 @@ function RowTeam:update(fills, dt)
                     local ok, why = L.job.result[1], L.job.result[2]
                     self:looksNoMore(k)
                     self.stuck = not ok and why or nil
-                    if ok and self.rows:take(L.draft) then self.ending[k] = nil; self:newWay(k) else self.tryAgain = self.time + D.again end
+                    if ok and self.rows:take(L.draft) then self.ending[k] = nil; self:newWay(k, L.ready) else self.tryAgain = self.time + D.again end
                 end
             elseif math.abs(rig.speed) < 0.01 and self.time >= (self.tryAgain or 0) then
                 self:looksForHome(k, function(rows) return rows:goesHome(k) end)
@@ -1478,7 +1507,7 @@ function RowTeam:update(fills, dt)
                 self:looksNoMore(k)
                 if ok then
                     self.state[k] = "leaving"
-                    self:newWay(k)
+                    self:newWay(k, L.ready)
                 else
                     -- (it stands where nobody finds a way off the field from: it tries again in a while)
                     self.rejoinAt[k] = self.time + D.again

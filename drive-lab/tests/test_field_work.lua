@@ -210,10 +210,25 @@ function TestFieldWork:testNothingTakesLong()
                         starts = { { x = -60, z = -14, yaw = math.pi / 2 }, { x = -130, z = 60, yaw = 0 }, { x = 28, z = -16, yaw = 0 } } }, 0.01)
 end
 
+--- not only the start: every frame of a whole field with nothing cut, by road (the unloaders' ways grow on the road, the
+--- corners of each round are worked out)
+function TestFieldWork:testNothingTakesLongTheWholeField()
+    local w = self:takesNotLong({ dt = 1 / 60, across = 120, length = 130, roundsCut = 0, openAround = 20, fills = { 0, 0 },
+                                  place = { x = 1056.25, z = -1464.5, yaw = 0 },
+                                  starts = { { x = -56.25, z = 150, yaw = math.pi }, { x = -60.25, z = 172, yaw = math.pi }, { x = 28, z = -16, yaw = 0 } } })
+    -- (open, notes/status.md: at 60 frames a second the chopper comes out of a corner of the headland's first round
+    -- about 0.2 m off its line, the header leaves one square of the lab's maize (0.5 m) standing, and a full wagon drives over it
+    -- later. At 20 frames a second, testNothingCutByRoad, it does not)
+    lu.assertTrue(w.drivenDown <= require("world.CropField").CELL ^ 2, table.concat(w.log, "; "))
+    w.log = {}
+    assertDone(w)
+end
+
+--- share: until that much of the crop is cut; nil: until the field is done (then -> the lab, to look at)
 function TestFieldWork:takesNotLong(q, share)
     -- (the user, 2026-12-15: 5 ms a frame for the whole mod at most, 3 wanted: the crew 2 at most)
     local EVERY, MOST = 500, 2 * 200000
-    local over = 0
+    local over, whens = 0, {}
     jit.off()
     jit.flush()
     local w = byTheRoad(q)
@@ -225,14 +240,22 @@ function TestFieldWork:takesNotLong(q, share)
         update(work, dt)
         debug.sethook()
         if steps > most then most, at, phase = steps, work.time, work.phase end
-        if steps > MOST then over = over + 1 end
+        if steps > MOST then
+            over = over + 1
+            if over <= 12 then whens[over] = string.format("%.1f s %d", work.time, steps) end
+        end
     end
-    local ok, why = pcall(function() w:run(400, function() return w.work.phase == "work" and w.crop:share() > share end) end)
+    local ok, why = pcall(function()
+        if share then w:run(400, function() return w.work.phase == "work" and w.crop:share() > share end)
+        else w:run(3000) end
+    end)
     jit.on()
     debug.sethook()
     assert(ok, why)
-    lu.assertEquals(w.work.phase, "work", w:explain())
-    lu.assertTrue(over == 0, string.format("%d frames over, the most %d steps at %.1f s, %s", over, most, at, tostring(phase)))
+    lu.assertTrue(over == 0, string.format("%d frames over, the most %d steps at %.1f s, %s (%s)", over, most, at, tostring(phase),
+            table.concat(whens, ", ")))
+    if share then lu.assertEquals(w.work.phase, "work", w:explain()) end
+    return w
 end
 
 -- what is not started, and why

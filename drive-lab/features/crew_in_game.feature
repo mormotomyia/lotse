@@ -37,11 +37,13 @@ Feature: A chopper and its unloaders on a real field, from where they stand to t
     Given it is full, or the marker is not where one unloads
     Then the unloader stands there and says so
 
-  Scenario: Starting makes no stutter  [TestFieldWork.testNothingTakesLong, TestFieldAccess.testOnlyWhatLiesNearTheWays]
+  Scenario: Starting makes no stutter  [TestFieldWork.testNothingTakesLong, TestFieldWork.testNothingTakesLongTheWholeField, TestFieldAccess.testOnlyWhatLiesNearTheWays]
     Given the player's network has 10000 waypoints
     Then no frame of the crew takes more than 2 ms while everything is worked out (the user: 5 ms for the whole mod at most, 3 wanted),
       and only the junctions near the ways to the silo are
     And on a field with nothing cut too: the headland worked out, and the crew round its first corners through the maize
+    And not only at the start: no frame takes more than that on the whole field with nothing cut, by road to the silo and back,
+      while the unloaders' ways grow on the road and the corners of each round are worked out
 
   Scenario: A full wagon and no silo  [TestFieldWork.testFullWithoutASilo]
     Then the chopper stands, and it says why

@@ -71,9 +71,10 @@ their details): `crews-in-game-status.md`, `order-window-status.md`, `bunker-sil
 - Textures and key names of the GUI guessed.
 
 ## Left before a first build the user can try
-- Where the gate is: the mod puts it (FieldAccess.find, the best way by road), the chopper and the one at its pipe have to
-  stand near it at the start (on the track beyond it in `testNothingCutByRoad`). From the far side of the field they find
-  no way round it (work.Approach plans locally). To decide: the gate nearest the chopper, or the rigs driven to it.
+- Where the gate is (decided by the user 2026-12-16, built): a field has no gate of its own, the chopper always begins by the
+  road; with nothing cut the gate is the place by the road nearest to it (FieldAccess.find q.near), with the headland cut
+  the best by road. From another side it drives round over the open ground (work.Around, branch round-to-road); without
+  open ground it refuses at once: drive it there. Places along the road side: notes/headland-tools/gates.lua.
 - Preparing a field with nothing cut took about 60 s of game time at 1 ms a frame, 54 s of it the junctions of the roads
   near the field (ADNetwork.junctionAreas), not team.Headland (4.8 to 6.6 s). Since branch prepare-fast (2026-12-16): the
   junctions look only at what is near (the same to the last digit) and are worked out while the rigs drive to their
@@ -83,10 +84,17 @@ their details): `crews-in-game-status.md`, `order-window-status.md`, `bunker-sil
   round are TurnOrder.solve's, which charges a unit for 200 to 255 steps of Lua's machine, the rest of the preparing one
   for 400 to 630; team.Thinking means about 1000), the way by road (FieldAccess.find 1.6 s). Not changed: the units are
   what keeps the frames short in the game.
-- Frames over the crew's 2 ms on a field with nothing cut, after the start: 2.3 to 3.6 ms when an unloader's way by road
-  grows (traffic.Traffic:wayGrew, RowTeam's courses) and while a corner is worked out (team.Corner, sliced but heavy).
-  Only the start is checked by `testNothingTakesLong`; in the game's Lua the fetch onto the road at the start is over too
-  (above).
+- Frames on a field with nothing cut (branch `frames`, 2026-12-16): every frame of the whole field by road (120 x 130,
+  `TestFieldWork.testNothingTakesLongTheWholeField`) is within the crew's 2 ms now, in the lab and in the game's Lua: the
+  worst 381000 and 383000 steps (limit 400000; were 727500 in the lab, 7 frames over, and 873000 in the game's Lua, 15 over).
+  The heaviest were new ways made in the frame they were taken in (home off the field, round the corner after the crew on the
+  first round): now worked out in a job beforehand (`RowTeam:readyWay`). The others were jobs that did long stretches
+  without handing on (`Traffic` runs, `TurnOrder`, `Corner.room`, the bends of `Rows:bend`, speed profiles and nearest
+  points driven in thought). Closest to the limit still: preparing (the network's junctions, the gate) and the order of a
+  turn (`TurnOrder`, the pairs it looks at: about 1600 steps a unit in the game's Lua).
+- Open (seen at 60 frames a second only, `testNothingTakesLongTheWholeField` lets it pass): the chopper comes out of a corner of
+  the headland's first round about 0.2 m off its line, its header leaves one square of the lab's maize (0.5 m) standing, and
+  a full wagon drives over it later ("0.3 m^2 under B"). At 20 frames a second (`testNothingCutByRoad`) it does not.
 - The marker of a bunker silo has to lie before one of its ends, outside it; ending the way by road before a marker inside is
   not built.
 - Frames: single frames of 7 to 14 ms in Luau were measured on a busy machine (`game/check/luau_times.lua`): to be measured
@@ -108,8 +116,8 @@ To check later: when following pays off and when waiting and setting off in time
 
 ## Where the last fix stopped (2026-12-15)
 Stopped by the user before any code was changed: nothing done, nothing new is red (the suite as at a204c69).
-- Still red in the game's Lua: `TestFieldWork.testNothingTakesLong` with nothing cut, 439000 steps in one frame (limit
-  400000). Traced so far: `FieldWork:fetched` -> `Trips:comesFrom` -> `Trips:goesOn` -> `Trips:add` -> `team:newWay(k, { road })`
+- Still red in the game's Lua (done since, 9d889da): `TestFieldWork.testNothingTakesLong` with nothing cut, 439000 steps in
+  one frame (limit 400000). Traced so far: `FieldWork:fetched` -> `Trips:comesFrom` -> `Trips:goesOn` -> `Trips:add` -> `team:newWay(k, { road })`
   -> `Traffic:wayGrew`, which (not growing: off the road) falls back to `Traffic:reroute` -> `place` -> `buildRun` +
   `Junctions.setup` for the whole way in that frame. Next step: in `FieldWork:fetch`'s thinking job, prepare the way there
   too (`Traffic:prepareWay` / `prepareRoad` with yields, as the trips' other ways do) and hand it to `wayGrew` as
