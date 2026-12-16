@@ -1228,7 +1228,7 @@ local function areaStopLine(g, grid, area, ai, o, oa, near)
             end
             cache[k] = v
             -- (units of team.Thinking: a place on the lane, and the pieces of the traces looked at for it)
-            Thinking.spend(0.5 + looked / 80)
+            Thinking.spend(1 + looked / 15)
         end
         return v
     end
@@ -1257,7 +1257,7 @@ local function areaStopLine(g, grid, area, ai, o, oa, near)
     -- (turnAllowance); their lanes from 10 m before the area on (a ring passing an entry): othersNear
     local function reached(x, z)
         local yes, looked = isReached(near.places, ai, x, z)
-        Thinking.spend(0.2 + looked / 150)
+        Thinking.spend(0.5 + looked / 50)
         return yes
     end
     -- along its lane from as far back as a stop line may be, then along each of its own paths: the first point reached
