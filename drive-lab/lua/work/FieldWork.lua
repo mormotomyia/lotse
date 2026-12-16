@@ -716,7 +716,14 @@ function FieldWork:fetch(u)
         local leg
         leg, why = trips:legFrom(k, best.id)
         if not leg then return nil, "it finds no way by road to the field: " .. tostring(why) end
-        return found.sections, leg
+        -- (its whole new way, and what the traffic needs of it, here: the frame it sets off in only swaps it in)
+        local ready = trips:coming(k, found.sections, leg)
+        if ready then
+            ready.way = self.team:wayWith(k, ready.sections)
+            ready.prepared = self.traffic:prepareWay(u.index, ready.way.course, ready.road.route,
+                    function(n) Thinking.spend(n / 8) end, 400, u.driver:sectionIndex())
+        end
+        return found.sections, leg, ready
     end, 1)
 end
 
@@ -728,7 +735,7 @@ function FieldWork:fetched(u)
     local sections, leg = job.result[1], job.result[2]
     if not sections then u.trouble = leg return end
     if self.team.away then self.team.away[u.number] = nil end
-    self.trips:comesFrom(u.number, sections, leg)
+    self.trips:comesFrom(u.number, sections, leg, job.result[3])
 end
 
 --- a paused unloader's place is given away: the crew goes on without it

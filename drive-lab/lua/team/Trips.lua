@@ -326,19 +326,65 @@ function Trips:legFrom(k, from)
     return leg
 end
 
---- unloader k drives `sections` (onto the road) and then `leg` (Trips:legFrom) to the field, as one that comes back from the silo
-function Trips:comesFrom(k, sections, leg)
-    local list = self.pool.units[k].list
+--- the parts of a leg from `first` to `last`: their sections, and their route by road (node ids, m along these sections)
+local function partsOf(leg, first, last)
+    local sections, road, s = {}, { route = {}, routeS = {}, wide = leg.wide }, 0
+    for n = first, last do
+        local part = leg.parts[n]
+        sections[#sections + 1] = part.section
+        for i, id in ipairs(part.nodes) do
+            if road.route[#road.route] ~= id then
+                road.route[#road.route + 1], road.routeS[#road.routeS + 1] = id, s + part.routeS[i]
+            end
+        end
+        s = s + part.section.course.length
+    end
+    return sections, road
+end
+
+--- the parts of `leg` unloader k drives on now, as one that has driven none of it yet (Trips:goesOn) -> first, last
+function Trips:partsNow(k, leg)
+    return 1, #leg.parts - min(self:nearer(k), #leg.rests)
+end
+
+--- what Trips:comesFrom will add to unloader k's way, worked out beforehand and changing nothing (FieldWork:fetch does it a
+--- little each frame, so that the frame it sets off in only swaps it in): { lead (its sections onto the road), sections
+--- (lead, then those by road), first, last, road, length, at (its list as it was) }, or nil: nothing to work out beforehand
+function Trips:coming(k, sections, leg)
+    local list, lead = self.pool.units[k].list, {}
     for _, sec in ipairs(sections) do
         local points = {}
         for i, p in ipairs(sec.points) do points[i] = { x = p.x, z = p.z } end
-        list[#list + 1] = { reverse = sec.reverse == true, points = points }
+        lead[#lead + 1] = { reverse = sec.reverse == true, points = points }
+    end
+    local first, last = self:partsNow(k, leg)
+    if #lead == 0 or first > last then return nil end
+    local byRoad, road = partsOf(leg, first, last)
+    local all = {}
+    for i, sec in ipairs(lead) do all[i] = sec end
+    for _, sec in ipairs(byRoad) do all[#all + 1] = sec end
+    return { lead = lead, sections = all, first = first, last = last, road = road, length = #list, at = list[#list] }
+end
+
+--- unloader k drives `sections` (onto the road) and then `leg` (Trips:legFrom) to the field, as one that comes back from the
+--- silo. ready (optional): Trips:coming's, with way and prepared (RowTeam:newWay): taken if nothing has changed meanwhile
+function Trips:comesFrom(k, sections, leg, ready)
+    local list = self.pool.units[k].list
+    if ready and (#list ~= ready.length or list[#list] ~= ready.at) then ready = nil end
+    if ready then
+        for _, sec in ipairs(ready.lead) do list[#list + 1] = sec end
+    else
+        for _, sec in ipairs(sections) do
+            local points = {}
+            for i, p in ipairs(sec.points) do points[i] = { x = p.x, z = p.z } end
+            list[#list + 1] = { reverse = sec.reverse == true, points = points }
+        end
     end
     local t = { k = k, off = self.time, sets = self.time }
     self.trip[k] = t
     self.log[#self.log + 1] = t
     self.pool.state[k] = "road"
-    self:goesOn(k, leg, t)
+    self:goesOn(k, leg, t, ready)
 end
 
 --- the pose a section of a way ends in (or begins: first)
@@ -427,26 +473,22 @@ end
 ---------------------------------------------------------------------------------------------------------------------
 -- who is where
 
---- unloader k's way goes on by road: the parts of the leg from `first` to `last`
-function Trips:add(k, leg, first, last)
+--- unloader k's way goes on by road: the parts of the leg from `first` to `last`. ready: Trips:coming's (way, prepared), if
+--- it is for these parts
+function Trips:add(k, leg, first, last, ready)
     local team, list, t = self.team[k], self.pool.units[k].list, self.trip[k]
-    local road, s = { route = {}, routeS = {}, wide = leg.wide }, 0
+    local sections, road = partsOf(leg, first, last)
     list[#list].goesOn = true
     if t.leg ~= leg then t.leg, t.section = leg, #list + 1 - first + 1 end
-    for n = first, last do
-        local part = leg.parts[n]
-        list[#list + 1] = part.section
-        for i, id in ipairs(part.nodes) do
-            if road.route[#road.route] ~= id then
-                road.route[#road.route + 1], road.routeS[#road.routeS + 1] = id, s + part.routeS[i]
-            end
-        end
-        s = s + part.section.course.length
-    end
+    for _, sec in ipairs(sections) do list[#list + 1] = sec end
     t.part = last
     -- (no tighter than its wagon allows, even where its course is: drive.Driver)
     self.pool.drivers[k].strictJoint = true
-    team:newWay(k, { road = road })
+    if ready and ready.first == first and ready.last == last and ready.way then
+        team:newWay(k, { road = road, way = ready.way, prepared = ready.prepared })
+    else
+        team:newWay(k, { road = road })
+    end
 end
 
 --- m beyond the gate (or another one: G), along the track
@@ -490,13 +532,13 @@ function Trips:setsOff(k)
 end
 
 --- on the way back: to the gate, or if others wait there to the place to rest behind them
-function Trips:goesOn(k, leg, t)
+function Trips:goesOn(k, leg, t, ready)
     local first, others = (t.leg == leg and t.part or 0) + 1, self:nearer(k)
     -- (the parts end: at the last place to rest, ..., at the first one, at the gate)
     local last = #leg.parts - min(others, #leg.rests)
     if first > last then return false end
     t.rested = first > 1 or t.rested
-    self:add(k, leg, first, last)
+    self:add(k, leg, first, last, ready)
     return true
 end
 

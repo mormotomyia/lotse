@@ -300,6 +300,14 @@ function RowTeam:newWay(k, ready)
     end
 end
 
+--- unloader k's way as it will be once `more` sections are added to it (changes nothing: team.Trips:coming)
+function RowTeam:wayWith(k, more)
+    local list, all = self.rows.units[k].list, {}
+    for i, sec in ipairs(list) do all[i] = sec end
+    for _, sec in ipairs(more) do all[#all + 1] = sec end
+    return wayOf(all, self.how[k])
+end
+
 --- where on its way (m, over all sections) an unloader is at `along` beside row r: from where it comes onto its lane
 --- there straight on, then round the bend (its length counts); < that: before it on its way
 local function onWay(like, r, k, along)

@@ -438,6 +438,31 @@ function TestFieldWork:testNothingCutByRoad()
     lu.assertTrue(said.road and said.pipe or false, w:explain())
 end
 
+
+--- one fetched from off the field (FieldWork:fetch) drives onto the road over open ground first: where the junctions on its way
+--- are is counted from where it is, not from where the road begins (they were 156 m too early: it would have stopped at
+--- the wrong places)
+function TestFieldWork:testOneFetchedKnowsWhereTheJunctionsAre()
+    local Junctions = require("traffic.Junctions")
+    local w = byTheRoad({ across = 120, length = 130, roundsCut = 0, openAround = 20, fills = { 0, 0 }, place = { x = 1056.25, z = -1464.5, yaw = 0 },
+                          starts = { { x = -56.25, z = 150, yaw = math.pi }, { x = -60.25, z = 172, yaw = math.pi }, { x = 28, z = -16, yaw = 0 } } })
+    local seen, checked = {}, 0
+    w:run(400, function()
+        local traffic = w.work.traffic
+        for _, u in ipairs(w.work.unloaders) do
+            local r = u.index and traffic.vehicles[u.index]
+            if r and r.route and r.routeS and seen[u] ~= r.route then
+                seen[u] = r.route
+                local s = Junctions.routeS(r.run, traffic.network.g, r.route)
+                for i = 1, #r.route do lu.assertAlmostEquals(r.routeS[i], s[i], 0.5, string.format("%s, node %d of its route", u.name or "?", i)) end
+                checked = checked + 1
+            end
+        end
+        return w.work.phase == "work" and w.crop:share() > 0.05
+    end)
+    lu.assertTrue(checked >= 1, w:explain())
+end
+
 function TestFieldWork:testFourUnloadersByRoad()
     local w = byTheRoad({ unloaders = 4, fills = { 0.7, 0.7, 0, 0 }, starts = { { x = 10, z = -14, yaw = 0 }, { x = 19, z = -18, yaw = 0 },
                           { x = 28, z = -16, yaw = 0 }, { x = -66, z = 40, yaw = 0 }, { x = -66, z = 75, yaw = 0 } } })

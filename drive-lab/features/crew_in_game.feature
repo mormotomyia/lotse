@@ -90,10 +90,11 @@ Feature: A chopper and its unloaders on a real field, from where they stand to t
     When the player puts another unloader into the order
     Then it gets work like one that came back empty: off the field, by road to the silo and back, and to the crew when it is needed
     And put in before they have set off, everything is worked out again with it
-  Scenario: One more unloader that stands off the field  [TestFieldWork.testOneMoreComesByRoad, TestFieldWork.testOneMoreTooFarOff]
+  Scenario: One more unloader that stands off the field  [TestFieldWork.testOneMoreComesByRoad, TestFieldWork.testOneMoreTooFarOff, TestFieldWork.testOneFetchedKnowsWhereTheJunctionsAre]
     Given a crew at work with a silo by road
     When the player puts in an unloader that stands beside the road between the field and the silo
     Then it drives onto the road, by road to the field as the others come back from the silo, and is the next one in the queue
+    And on its way it knows where the junctions are, counted from where it stands, not from where the road begins
     But one that stands far from those roads is not fetched, and it says so
 
   # The table of calls the order window has for whoever drives (order.Desk on branch order-window): work.Crews
