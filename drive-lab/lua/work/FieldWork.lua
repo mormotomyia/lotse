@@ -9,7 +9,8 @@ fast), team.Trips (by road to the silo), traffic.Traffic (who gives way), a driv
 or a test with simulated vehicles) reads the vehicles, and does what it wants of them.
 
   preparing   the field is looked at, the ways by road and the first rows are worked out, a little each frame
-  approach    each drives to where it begins, one after the other: the chopper, the one at its pipe, the one behind it
+  approach    each drives to where it begins, one after the other: the chopper, the one at its pipe, the one behind it;
+              meanwhile the junctions of the roads near the field are worked out
   work        until nothing stands and everybody has come to the end of his way
   done        nobody drives any more
   failed      why says why; nobody drives
@@ -104,7 +105,7 @@ function FieldWork:stop()
     if self.phase == "done" or self.phase == "failed" or self.phase == "stopped" then return end
     self:fail("stopped")
     self.phase = "stopped"
-    if self.job and not self.job.done then self.thinking:drop(self.job) end
+    for _, job in ipairs({ self.job, self.junctions }) do if not job.done then self.thinking:drop(job) end end
 end
 
 function FieldWork:rig(id)
@@ -163,8 +164,9 @@ function FieldWork:prepare()
         if not field then return nil, "the headland: " .. tostring(why) end
         self.field = field
     end
+    -- (the junctions of the roads near the field are needed once they drive by road: worked out while they drive to their
+    -- places, FieldWork:begin waits for them)
     self.traffic = Traffic.new()
-    if road then self.traffic:setNetwork(road.g, AD.junctionAreas(road.g, { mode = "area" })) end
     -- (a frame of its own: team.Rows works out the rigs' limits in one go, 5.4 ms without the compiler; once Rows hands on there
     -- as plan.Planner can, this is not needed: notes/crews-in-game.md)
     Thinking.spend(Thinking.share() or 0)
@@ -359,6 +361,11 @@ end
 
 --- all of them are at their places: from now on the crew says who drives where
 function FieldWork:begin()
+    if self.junctions then
+        -- (they stand at their places until the junctions of the roads are known)
+        if not self.junctions.done then return end
+        self.junctions = nil
+    end
     local team, traffic, drivers, models, ids = self.team, self.traffic, {}, {}, {}
     for _, r in ipairs(self.rigs) do r.index = traffic:add(r.vehicle, r.driver) end
     for k, u in ipairs(self.unloaders) do drivers[k], models[k], ids[k] = u.driver, u.vehicle, u.index end
@@ -585,6 +592,11 @@ function FieldWork:update(dt)
         if not self.job.done then return end
         local ok, why, code = self.job.result[1], self.job.result[2], self.job.result[3]
         if not ok then self:fail(why, code) return end
+        if self.road then
+            -- (the traffic is not asked before FieldWork:begin)
+            local g, traffic = self.road.g, self.traffic
+            self.junctions = self.thinking:start(function() traffic:setNetwork(g, AD.junctionAreas(g, { mode = "area" })) end)
+        end
         self.phase = "approach"
         self.chopper.wants.work = true
     elseif self.phase == "approach" then
@@ -679,9 +691,9 @@ function FieldWork:add(rig)
     self.unloaders[k], self.rigs[#self.rigs + 1] = rig, rig
     if self.phase ~= "work" then
         -- (they have not set off together yet: all of it again, from where they stand)
-        if self.job and not self.job.done then self.thinking:drop(self.job) end
+        for _, job in ipairs({ self.job, self.junctions }) do if not job.done then self.thinking:drop(job) end end
         for _, r in ipairs(self.rigs) do r.way = nil end
-        self.team, self.road, self.traffic, self.order, self.turn = nil, nil, nil, nil, nil
+        self.team, self.road, self.traffic, self.order, self.turn, self.junctions = nil, nil, nil, nil, nil, nil
         self.phase = "preparing"
         self.job = self.thinking:start(function() return self:prepare() end)
         return true

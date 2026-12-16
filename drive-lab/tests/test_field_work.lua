@@ -438,6 +438,34 @@ function TestFieldWork:testNothingCutByRoad()
     lu.assertTrue(said.road and said.pipe or false, w:explain())
 end
 
+--- the game time from the order until the chopper sets off (team.Thinking: 1 ms of thinking a frame) -> seconds, w
+local function setsOffAfter(q)
+    local w = byTheRoad(q)
+    local v = w.chopper.vehicle
+    local x, z = v.x, v.z
+    w:run(120, function() return (v.x - x) ^ 2 + (v.z - z) ^ 2 > 0.25 end)
+    lu.assertNotEquals(w.work.phase, "failed", w:explain())
+    return w.t, w
+end
+
+--- with nothing cut the crew sets off soon (features/headland.feature): it stood a minute while the field was looked at.
+--- The first order on a field: the corner driven in thought for each number of rounds, the way by road and its junctions;
+--- a second one with the same rigs knows the rounds
+function TestFieldWork:testTheCrewSetsOffSoon()
+    local FIRST, AGAIN = 12, 6           -- s
+    require("team.Headland").forget()
+    for _, rigs in ipairs({ { "fendt1050", "cargos750", 3 }, { "axion960", "cargos760", 4 } }) do
+        local q = { across = 120, length = 130, roundsCut = 0, openAround = 20, fills = { 0, 0 }, place = { x = 1056.25, z = -1464.5, yaw = 0 },
+                    starts = { { x = -56.25, z = 150, yaw = math.pi }, { x = -60.25, z = 172, yaw = math.pi }, { x = 28, z = -16, yaw = 0 } },
+                    tractor = rigs[1], trailer = rigs[2] }
+        local first, w = setsOffAfter(q)
+        local again, w2 = setsOffAfter(q)
+        lu.assertEquals({ w.work.field.rounds, w2.work.field.rounds }, { rigs[3], rigs[3] })
+        lu.assertTrue(first <= FIRST and again <= AGAIN, string.format("%s with %s: it sets off after %.1f s, the second time after %.1f s",
+                rigs[1], rigs[2], first, again))
+    end
+end
+
 
 --- one fetched from off the field (FieldWork:fetch) drives onto the road over open ground first: where the junctions on its way
 --- are is counted from where it is, not from where the road begins (they were 156 m too early: it would have stopped at

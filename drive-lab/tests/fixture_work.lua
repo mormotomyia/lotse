@@ -7,7 +7,8 @@ local w = Work.new(q)     q = { across, length (m of crop), headland (22.5), str
                           starts = { poses: chopper, unloaders }, fills, network, silo, place = at, expected (litres reckoned with),
                           map (what FieldShape.of takes: then the field is worked out), roundsCut (0: nothing is cut,
                           across x length all stands), openAround (m of open ground round it: world.CropField), bunker (FieldWork's: the silo is a
-                          bunker silo; a wagon that wants to tip tips at its rear at its file's rate, also while it drives) }
+                          bunker silo; a wagon that wants to tip tips at its rear at its file's rate, also while it drives),
+                          tractor, trailer (the unloaders': sim.Vehicles' names; a Fendt 1050 with a Cargos 750) }
                           aside: so many of the unloaders (the last ones) are not in the work at first (work:add)
                           later: no work.FieldWork is made: whoever makes one sets w.work, and w.tick(dt) instead of its update
 w:step()                  one frame of w.dt s; w.t; w.work; w.vehicles; w.crop; w.byId (the rigs)
@@ -64,7 +65,7 @@ function Work.new(q)
     local chopper = rig("H", function(p) return Vehicles.chopper(p, { headerWidth = 7.5 }) end, starts[1])
     local unloaders = {}
     for k = 1, n do
-        unloaders[k] = rig(string.char(64 + k), function(p) return Vehicles.rig(p, { tractor = "fendt1050", trailer = "cargos750" }) end, starts[1 + k])
+        unloaders[k] = rig(string.char(64 + k), function(p) return Vehicles.rig(p, { tractor = q.tractor or "fendt1050", trailer = q.trailer or "cargos750" }) end, starts[1 + k])
         unloaders[k].reads.fill = q.fills and q.fills[k] or 0
     end
     self.chopper, self.unloaders = chopper, unloaders
