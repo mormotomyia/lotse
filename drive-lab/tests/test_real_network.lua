@@ -678,3 +678,36 @@ function TestWideTurners:testARigOffAutoDrivesLineInAJunctionIsWide()
     lu.assertTrue(wide >= 1, "wide passages: " .. wide)
     lu.assertTrue(narrow >= 1, "and passages on AutoDrive's line: " .. narrow)
 end
+
+---------------------------------------------------------------------------------------------------------------------
+-- the junction areas of the whole map, worked out faster: the same areas, stop lines and paths
+
+TestRealJunctionAreas = {}
+
+--- what junctionAreas finds on the whole map, written down as the reference has it
+local function written(areas)
+    local out = {}
+    for _, a in ipairs(areas) do
+        out[#out + 1] = string.format("area %d %s nodes %s", a.id, a.kind, table.concat(a.nodes, ","))
+        for i, ap in ipairs(a.approaches) do
+            local s = ap.stop
+            out[#out + 1] = string.format("  ap %d %d-%d prio %s stop %s", i, ap.edge[1], ap.edge[2], tostring(ap.priority),
+                s and string.format("%.17g %.17g %.17g %s", s.dist, s.x, s.z, tostring(s.clear)) or "-")
+        end
+        for i, p in ipairs(a.paths) do out[#out + 1] = string.format("  path %d %d %s %.17g", i, p.approach, p.turn, p.length) end
+    end
+    return out
+end
+
+--- the stop lines of the approaches look only at the other paths near them (a grid): to the last digit what looking at all
+--- of them found. The reference (tests/data/savegame3_junction_areas.txt) was written before, by looking at all
+function TestRealJunctionAreas:testTheSameAsLookingAtAllPaths()
+    local f = assert(io.open(LAB .. "/tests/data/savegame3_junction_areas.txt", "rb"))
+    local want = {}
+    for line in f:read("*a"):gmatch("([^\n]*)\n") do want[#want + 1] = (line:gsub("\r$", "")) end
+    f:close()
+    local g = AD.load(SNAPSHOT)
+    local got = written(AD.junctionAreas(g, { mode = "area" }))
+    lu.assertEquals(#got, #want)
+    for i = 1, #want do lu.assertEquals(got[i], want[i], "line " .. i) end
+end
