@@ -270,8 +270,9 @@ function Around.find(vehicle, make, goal, q)
     -- (to its place: a rig may back into the track; a chopper ends straight on for a while: its work begins exactly there,
     -- the header stops before the maize by where it is along its first row)
     local toPlace = { quick = true, backIn = true, last = D.straightOn }
-    -- (near enough for one of a driver's ways: no need to go round; from beyond another side there is none)
-    if not Around.isAcross(q.edge, vehicle, goal) then
+    -- (near enough for one of a driver's ways: no need to go round. From beyond another side a rig finds none, and its ways are
+    -- driven in thought: dear; a chopper's are only looked at, round a corner of the field it may find one)
+    if not (vehicle.kind == "rig" and Around.isAcross(q.edge, vehicle, goal)) then
         local direct = Approach.find(vehicle, make, goal, q.ground, gap, toPlace)
         if direct then return direct end
     end
