@@ -561,6 +561,27 @@ function TestFieldWork:testThePipeUnloaderComesRoundToo()
     assertDone(w)
 end
 
+--- the way of the one for the pipe is worked out while the chopper drives round to its place (where it will stand then): when it
+--- is there, the next one sets off at once; still only one of them drives at a time
+function TestFieldWork:testThePipeUnloadersWayIsKnownWhenTheChopperIsThere()
+    for _, s in ipairs({ { { x = -60, z = -14, yaw = math.pi / 2 }, { x = -130, z = 60, yaw = 0 } },
+                         { { x = 17, z = 60, yaw = 0 }, { x = -60.25, z = 172, yaw = math.pi } } }) do
+        local w = byTheRoad({ across = 120, length = 130, roundsCut = 0, openAround = 20, fills = { 0, 0 }, place = { x = 1056.25, z = -1464.5, yaw = 0 },
+                              starts = { s[1], s[2], { x = 28, z = -16, yaw = 0 } } })
+        local there, sets
+        w:run(600, function()
+            local moving = 0
+            for _, r in ipairs(w.vehicles) do if math.abs(r.vehicle.speed) > 0.1 then moving = moving + 1 end end
+            lu.assertTrue(moving <= 1)
+            if w.work.phase == "approach" and w.work.turn == 2 and not there then there = w.t end
+            if there and math.abs(w.byId.A.vehicle.speed) > 0.05 then sets = w.t end
+            return sets ~= nil or w.work.phase ~= "approach" and w.work.phase ~= "preparing"
+        end)
+        lu.assertNotNil(sets, w:explain())
+        lu.assertTrue(sets - there < 2, string.format("it set off %.1f s after the chopper was there", sets - there))
+    end
+end
+
 function TestFieldWork:testFourUnloadersByRoad()
     local w = byTheRoad({ unloaders = 4, fills = { 0.7, 0.7, 0, 0 }, starts = { { x = 10, z = -14, yaw = 0 }, { x = 19, z = -18, yaw = 0 },
                           { x = 28, z = -16, yaw = 0 }, { x = -66, z = 40, yaw = 0 }, { x = -66, z = 75, yaw = 0 } } })

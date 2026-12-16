@@ -11,9 +11,10 @@ Feature: A chopper and its unloaders on a real field, from where they stand to t
     Then each drives to where it begins, and they harvest until nothing stands any more
     And all of it lands in the wagons, nobody touches another or drives through the crop
 
-  Scenario: To their places one after the other  [TestFieldWork.testOnlyOneDrivesAtATimeUntilAllAreAtTheirPlaces, TestApproach]
+  Scenario: To their places one after the other  [TestFieldWork.testOnlyOneDrivesAtATimeUntilAllAreAtTheirPlaces, TestApproach, TestFieldWork.testThePipeUnloadersWayIsKnownWhenTheChopperIsThere]
     Then the chopper drives first, then the one at its pipe, then the one behind it
     And a way a driver would take is found within a moment, only an awkward one is searched for
+    And the next one's way is worked out while the one before drives: it sets off as soon as that one is at its place
 
   Scenario: The header goes down before the crop and up in the turn  [TestFieldWork.testTheHeader]
     Given the header takes 2 s down

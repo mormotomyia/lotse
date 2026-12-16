@@ -211,8 +211,8 @@ local function corners(b)
 end
 
 --- what `rig` may not drive on now: what stands, beyond the edge of the field, everybody else. open: the open ground round
---- the field is not beyond (work.Around: what lies beyond that)
-function FieldWork:ground(rig, open)
+--- the field is not beyond (work.Around: what lies beyond that). elsewhere = { [another rig] = pose }: it will stand there
+function FieldWork:ground(rig, open, elsewhere)
     local D, team, out = self.D, self.team, {}
     local row, standing = team.rows.rows[team.row], nil
     if row then
@@ -245,7 +245,8 @@ function FieldWork:ground(rig, open)
         out[#out + 1] = polygon(p[1], p[2], p[3], p[4])
     end
     for _, r in ipairs(self.rigs) do
-        if r ~= rig then for _, b in ipairs(r.vehicle:outline()) do out[#out + 1] = corners(b) end end
+        local at = elsewhere and elsewhere[r]
+        if r ~= rig then for _, b in ipairs(at and r.make(at):outline() or r.vehicle:outline()) do out[#out + 1] = corners(b) end end
     end
     for _, b in ipairs(self.others) do out[#out + 1] = corners(b) end
     return out
@@ -283,24 +284,52 @@ function FieldWork:noWayRound(rig, pose)
     return strip < rig.vehicle.minTurningRadius + half + self.D.gap
 end
 
---- it is to drive to `pose`; then: what comes after. onWay: a place on the way it sets off on from `pose`, with room behind it:
---- over the open ground round the field it may come there instead (it backs into the gate's track past it, pulls forward to it)
-function FieldWork:sendTo(rig, pose, thinking, onWay)
-    local obstacles = self:ground(rig)
-    local round, across = nil, nil
-    if self:overOpenGround(rig, pose) then
-        -- (round the field, the user 2026-12-16: the open ground round it, but not beyond, the gate's track as far as its place)
-        local boxes = {}
-        for _, b in ipairs(rig.vehicle:outline()) do boxes[#boxes + 1] = b end
-        for _, p in ipairs({ pose, onWay }) do
-            for _, b in ipairs(rig.make(p):outline()) do boxes[#boxes + 1] = b end
+--- where a way begins
+local function beginOf(course)
+    local p = course.sections[1].points[1]
+    return { x = p.x, z = p.z, yaw = p.yaw }
+end
+
+--- a place on a way, so far (m) on from where it begins, on its first section if that is driven forwards
+local function onFrom(course, s)
+    local sec = course.sections[1]
+    if not sec.reverse then
+        for _, p in ipairs(sec.points) do
+            if p.s >= s then return { x = p.x, z = p.z, yaw = p.yaw } end
         end
-        round = self:ground(rig, true)
-        for _, p in ipairs(Around.walls(Rows.edge(self.field), self.field.openAround, self.field.gate, boxes)) do round[#round + 1] = p end
-        across = Around.isAcross(Rows.edge(self.field), rig.vehicle, pose)
     end
-    rig.way = { pose = pose, job = thinking:start(function()
-        local found, why
+    return beginOf(course)
+end
+
+--- what `rig` may not drive on, on its way to `pose`: obstacles; round: over the open ground round the field (work.Around),
+--- if it may drive there; across: from beyond another side. onWay, elsewhere: as FieldWork:wayTo
+function FieldWork:groundTo(rig, pose, onWay, elsewhere)
+    local obstacles = self:ground(rig, false, elsewhere)
+    if not self:overOpenGround(rig, pose) then return obstacles end
+    -- (round the field, the user 2026-12-16: the open ground round it, but not beyond, the gate's track as far as its place)
+    local boxes = {}
+    for _, b in ipairs(rig.vehicle:outline()) do boxes[#boxes + 1] = b end
+    for _, p in ipairs({ pose, onWay }) do
+        for _, b in ipairs(rig.make(p):outline()) do boxes[#boxes + 1] = b end
+    end
+    local round = self:ground(rig, true, elsewhere)
+    for _, p in ipairs(Around.walls(Rows.edge(self.field), self.field.openAround, self.field.gate, boxes)) do round[#round + 1] = p end
+    return obstacles, round, Around.isAcross(Rows.edge(self.field), rig.vehicle, pose)
+end
+
+--- it is to drive to `pose`; then: what comes after. onWay: as FieldWork:wayTo
+function FieldWork:sendTo(rig, pose, thinking, onWay)
+    rig.way = { pose = pose, job = thinking:start(self:wayTo(rig, pose, onWay), 3) }
+end
+
+--- the work of finding its way to `pose`, for a job of team.Thinking -> function() -> course (false: it is there; nil, why: no
+--- way), nil, its sections, the place it goes to. onWay: a place on the way it sets off on from `pose`, with room behind it: over
+--- the open ground round the field it may come there instead (it backs into the gate's track past it, pulls forward to it).
+--- elsewhere = { [another rig] = pose }: that one will stand there (FieldWork:ahead)
+function FieldWork:wayTo(rig, pose, onWay, elsewhere)
+    local obstacles, round, across = self:groundTo(rig, pose, onWay, elsewhere)
+    return function()
+        local found, why, goal = nil, nil, pose
         if round then
             -- (what a driver would do from where it stands first, as anywhere else)
             found = Approach.find(rig.vehicle, rig.make, pose, obstacles, self.D.gap, { quick = true })
@@ -313,7 +342,7 @@ function FieldWork:sendTo(rig, pose, thinking, onWay)
                 if not found then
                     local also
                     found, also = Around.find(rig.vehicle, rig.make, p, q)
-                    why = why or also
+                    why, goal = why or also, p
                 end
             end
             -- (beyond the same side: as anywhere else at last)
@@ -323,7 +352,37 @@ function FieldWork:sendTo(rig, pose, thinking, onWay)
         end
         if not found then return nil, why end
         if #found.sections == 0 then return false end
-        return Course.new(found.sections, Thinking.SLICED)
+        return Course.new(found.sections, Thinking.SLICED), nil, found.sections, goal
+    end
+end
+
+--- the next one to its place works out its way while `rig` is still on its way to `pose`, as if it stood there already: once
+--- that one is there, it sets off at once (they still drive one after the other)
+function FieldWork:ahead(rig, pose)
+    local after = self.order[self.turn + 1]
+    if not after or after.ahead or after.way or after.paused or after == self.chopper then return end
+    local place = beginOf(after.driver.course)
+    if self:isAt(after, place) or self:noWayRound(after, place) then return end
+    after.ahead = { pose = place, job = self.thinking:start(self:wayTo(after, place, onFrom(after.driver.course, self.D.roomBehind),
+                                                                         { [rig] = pose }), 1) }
+end
+
+--- its way worked out ahead (FieldWork:ahead), now that the one before it is there: does it hold, with everybody where they are
+--- now -> its way, as FieldWork:sendTo's; or nil: not yet known
+function FieldWork:takesItsWay(rig)
+    local A = rig.ahead
+    if not A.job.done then return nil end
+    rig.ahead = nil
+    local course, why, sections, goal = A.job.result[1], A.job.result[2], A.job.result[3], A.job.result[4]
+    if not course then
+        -- (none, or there already: that the one before stands a little beside its place changes nothing)
+        return { pose = A.pose, job = { done = true, result = { course, why } } }
+    end
+    local onWay = onFrom(rig.driver.course, self.D.roomBehind)
+    local obstacles, round = self:groundTo(rig, A.pose, onWay)
+    return { pose = A.pose, job = self.thinking:start(function()
+        if Approach.drives(rig.make, rig.vehicle, sections, goal, round or obstacles, self.D.gap) then return course end
+        return self:wayTo(rig, A.pose, onWay)()
     end, 3) }
 end
 
@@ -381,23 +440,6 @@ end
 -- each frame
 ---------------------------------------------------------------------------------------------------------------------
 
---- where a way begins
-local function beginOf(course)
-    local p = course.sections[1].points[1]
-    return { x = p.x, z = p.z, yaw = p.yaw }
-end
-
---- a place on a way, so far (m) on from where it begins, on its first section if that is driven forwards
-local function onFrom(course, s)
-    local sec = course.sections[1]
-    if not sec.reverse then
-        for _, p in ipairs(sec.points) do
-            if p.s >= s then return { x = p.x, z = p.z, yaw = p.yaw } end
-        end
-    end
-    return beginOf(course)
-end
-
 --- they drive to where they begin, one after the other
 function FieldWork:approach(dt)
     if not self.order then
@@ -413,11 +455,19 @@ function FieldWork:approach(dt)
     if not rig.way then
         if self:isAt(rig, pose) then self.turn = self.turn + 1 return end
         if self:noWayRound(rig, pose) then return self:cannotGo(rig, "no way round the field over the open ground") end
-        -- (an unloader that comes over the open ground round the field may come to a place a little on along its way instead:
-        -- it sets off from there, its driver finds where it is on its way)
-        self:sendTo(rig, pose, self.thinking, rig ~= self.chopper and onFrom(rig.driver.course, self.D.roomBehind) or nil)
+        if rig.ahead then
+            -- (worked out while the one before drove to its place)
+            rig.way = self:takesItsWay(rig)
+            if not rig.way then rig.command = { curvature = 0, speed = 0 } return end
+        else
+            -- (an unloader that comes over the open ground round the field may come to a place a little on along its way
+            -- instead: it sets off from there, its driver finds where it is on its way)
+            self:sendTo(rig, pose, self.thinking, rig ~= self.chopper and onFrom(rig.driver.course, self.D.roomBehind) or nil)
+        end
     end
     local how, why = self:onItsWay(rig, dt)
+    -- (meanwhile the next one works out its way, from where this one will be)
+    if rig.way and rig.way.driver then self:ahead(rig, rig.way.pose) end
     if how == "fails" then
         self:cannotGo(rig, why)
     elseif how == "there" then
@@ -684,7 +734,10 @@ function FieldWork:pause(id)
     -- (put off on purpose, the user 2026-12-14: what the others do meanwhile)
     if r == self.chopper then return false, "the chopper cannot be paused yet" end
     if r.paused then return true end
-    if self.phase == "approach" then r.way = nil end
+    if self.phase == "approach" then
+        r.way = nil
+        if r.ahead then self.thinking:drop(r.ahead.job); r.ahead = nil end
+    end
     r.paused, r.trouble = true, nil
     return true
 end
@@ -759,7 +812,10 @@ function FieldWork:add(rig)
     if self.phase ~= "work" then
         -- (they have not set off together yet: all of it again, from where they stand)
         if self.job and not self.job.done then self.thinking:drop(self.job) end
-        for _, r in ipairs(self.rigs) do r.way = nil end
+        for _, r in ipairs(self.rigs) do
+            if r.ahead then self.thinking:drop(r.ahead.job) end
+            r.way, r.ahead = nil, nil
+        end
         self.team, self.road, self.traffic, self.order, self.turn = nil, nil, nil, nil, nil
         self.phase = "preparing"
         self.job = self.thinking:start(function() return self:prepare() end)
