@@ -90,6 +90,8 @@ TestHeadland = {}
 
 -- Scenario: As wide as the rigs need to turn
 function TestHeadland:testAsManyRoundsAsTheRigsNeed()
+    -- (worked out here, not known from before: team.Headland keeps what it found)
+    Headland.forget()
     local field = { width = WIDTH, strip = STRIP }
     local function chopper(p) return Vehicles.chopper(p, { headerWidth = WIDTH }) end
     local function rounds(tractor, trailer)
@@ -99,6 +101,47 @@ function TestHeadland:testAsManyRoundsAsTheRigsNeed()
     lu.assertEquals(rounds("axion960", "cargos750"), 4)
     lu.assertEquals(rounds("fendt1050", "cargos760"), 4)
     lu.assertEquals(rounds("axion960", "cargos760"), 4)
+end
+
+-- Scenario: The crew sets off soon
+--- what was worked out is kept for the rest of the game: rigs made alike again (in the game each one's tractor is a table of
+--- its own) get the same answer at once, two of them in one crew are worked out once; another rig, header or strip anew
+function TestHeadland:testTheRoundsAreKept()
+    local Thinking = require("team.Thinking")
+    Headland.forget()
+    --- rounds, and the units of team.Thinking it took
+    local function rounds(rigs, width, strip)
+        local makes = {}
+        for i, r in ipairs(rigs) do
+            -- (the tractor's numbers in a table of its own, as the game has them)
+            local tractor = {}
+            for k, v in pairs(Vehicles.TRACTORS[r[1]]) do tractor[k] = v end
+            makes[i] = function(p) return Vehicles.rig(p, { tractor = tractor, trailer = r[2] }) end
+        end
+        local thinking = Thinking.new()
+        local job = thinking:start(function()
+            return Headland.rounds({ width = width or WIDTH, strip = strip or STRIP },
+                    function(p) return Vehicles.chopper(p, { headerWidth = width or WIDTH }) end, makes)
+        end)
+        while not job.done do thinking:run(1 / 60) end
+        return job.result[1], job.units
+    end
+    local fendt, axion = { "fendt1050", "cargos750" }, { "axion960", "cargos750" }
+    local n, first = rounds({ fendt, fendt })
+    lu.assertEquals(n, 3)
+    local _, one = rounds({ fendt })
+    lu.assertEquals(one, 0)
+    Headland.forget()
+    _, one = rounds({ fendt })
+    lu.assertEquals(first, one)
+    -- another rig, another header, another strip: worked out
+    for _, again in ipairs({ { { axion }, nil, nil, 4 }, { { fendt }, 9, nil }, { { fendt }, nil, 6 } }) do
+        local m, units = rounds(again[1], again[2], again[3])
+        if again[4] then lu.assertEquals(m, again[4]) end
+        lu.assertTrue(units > 1000, units)
+        local m2, units2 = rounds(again[1], again[2], again[3])
+        lu.assertEquals({ m2, units2 }, { m, 0 })
+    end
 end
 
 -- Scenario: In by the gate

@@ -74,8 +74,15 @@ their details): `crews-in-game-status.md`, `order-window-status.md`, `bunker-sil
 - Where the gate is: the mod puts it (FieldAccess.find, the best way by road), the chopper and the one at its pipe have to
   stand near it at the start (on the track beyond it in `testNothingCutByRoad`). From the far side of the field they find
   no way round it (work.Approach plans locally). To decide: the gate nearest the chopper, or the rigs driven to it.
-- Preparing a field with nothing cut takes about 60 s of game time at 1 ms a frame (team.Headland drives the corner in
-  thought for each number of rounds); the crew stands meanwhile.
+- Preparing a field with nothing cut took about 60 s of game time at 1 ms a frame, 54 s of it the junctions of the roads
+  near the field (ADNetwork.junctionAreas), not team.Headland (4.8 to 6.6 s). Since branch prepare-fast (2026-12-16): the
+  junctions look only at what is near (the same to the last digit) and are worked out while the rigs drive to their
+  places; the rounds are kept for the rest of the game. The chopper sets off after 9.6 s (Fendt 1050 + Cargos 750) or
+  11.4 s (Axion 960 + Cargos 760), a second order with the same rigs after 5.0 s (`testTheCrewSetsOffSoon`). What is left
+  of the first order: the corner in thought for each number of rounds (20000 of the 24000 units of a corner that is got
+  round are TurnOrder.solve's, which charges a unit for 200 to 255 steps of Lua's machine, the rest of the preparing one
+  for 400 to 630; team.Thinking means about 1000), the way by road (FieldAccess.find 1.6 s). Not changed: the units are
+  what keeps the frames short in the game.
 - Frames over the crew's 2 ms on a field with nothing cut, after the start: 2.3 to 3.6 ms when an unloader's way by road
   grows (traffic.Traffic:wayGrew, RowTeam's courses) and while a corner is worked out (team.Corner, sliced but heavy).
   Only the start is checked by `testNothingTakesLong`; in the game's Lua the fetch onto the road at the start is over too

@@ -1061,35 +1061,126 @@ local function trailerTrace(poly, hitch, pivot)
     return out
 end
 
---- the distance from (px, pz) to the nearest of the traces (polylines with their bounds) within r, or r
-local function traceClearance(traces, px, pz, r)
-    local best = r
-    for _, t in ipairs(traces) do
-        if px >= t.minX - r and px <= t.maxX + r and pz >= t.minZ - r and pz <= t.maxZ + r then
-            local bx, bz = t[1][1] - px, t[1][2] - pz
+--- an item in every square of `size` m that the bounds x0..x1, z0..z1 touch
+local function inSquares(cells, size, x0, x1, z0, z1, item)
+    for cx = floor(x0 / size), floor(x1 / size) do
+        local col = cells[cx]
+        if not col then col = {}; cells[cx] = col end
+        for cz = floor(z0 / size), floor(z1 / size) do
+            local list = col[cz]
+            if not list then list = {}; col[cz] = list end
+            list[#list + 1] = item
+        end
+    end
+end
+
+--- what a waiting one has to keep clear of on an area's paths, in squares, so that a place looks only at what is near it
+--- (on a whole map's junctions most of the time went into looking at all of it for each place on each lane in):
+---   traces: the trailers' traces of the turning paths, piece by piece { a, b, approach } (squares of 4 m: about the room a
+---           waiting one needs beside them)
+---   reach:  the places another one's outline can reach, { x, z, extra (m more: a turning one swings out), approach },
+---           in squares as wide as that reaches at most
+local function othersNear(area, o)
+    local traces, places = { cells = {}, size = 4, stamp = 0 }, { cells = {} }
+    places.reach = o.width / 2 + o.sideMargin + (o.otherWidth or o.width) / 2
+    places.size = places.reach + o.turnAllowance
+    for _, p in ipairs(area.paths) do
+        local turning, t = p.turn ~= "straight", p.trace
+        if turning then
             for i = 2, #t do
-                local ax, az, q = bx, bz, t[i]
-                bx, bz = q[1] - px, q[2] - pz
-                -- (a piece all of which is further off to one side cannot be nearer)
-                if not (ax > best and bx > best or ax < -best and bx < -best or az > best and bz > best or az < -best and bz < -best) then
-                    local dx, dz = bx - ax, bz - az
-                    local l2 = dx * dx + dz * dz
-                    local u = l2 > 0 and (-ax * dx - az * dz) / l2 or 0
-                    if u < 0 then u = 0 elseif u > 1 then u = 1 end
-                    local ex, ez = ax + dx * u, az + dz * u
-                    local d = sqrt(ex * ex + ez * ez)
-                    if d < best then best = d end
+                local a, b = t[i - 1], t[i]
+                inSquares(traces.cells, traces.size, min(a[1], b[1]), max(a[1], b[1]), min(a[2], b[2]), max(a[2], b[2]),
+                        { a, b, approach = p.approach, seen = 0 })
+            end
+            Thinking.spend(#t / 20)
+        end
+        -- (their lanes from 10 m before the area on)
+        for i, q in ipairs(p.poly) do
+            if q[3] >= -10 then
+                inSquares(places.cells, places.size, q[1], q[1], q[2], q[2],
+                        { q[1], q[2], (turning and q[3] <= p.length + o.settle) and o.turnAllowance or 0, p.approach })
+                if turning then inSquares(places.cells, places.size, t[i][1], t[i][1], t[i][2], t[i][2], { t[i][1], t[i][2], 0, p.approach }) end
+            end
+        end
+        Thinking.spend(#p.poly / 4)
+    end
+    return { traces = traces, places = places }
+end
+
+--- the distance from (px, pz) to the nearest piece of the traces (othersNear) within r, or r; not those of approach `but`.
+--- Once it is less than `enough`, that is all that is asked: it may be less still. And how many pieces it looked at
+local function traceClearance(traces, but, px, pz, r, enough)
+    local best, size, cells, looked = r, traces.size, traces.cells, 0
+    traces.stamp = traces.stamp + 1
+    local stamp = traces.stamp
+    -- (a piece in none of these squares lies further than r off to one side: it cannot be nearer)
+    local edge = r + 0.01
+    for cx = floor((px - edge) / size), floor((px + edge) / size) do
+        local col = cells[cx]
+        if col then
+            for cz = floor((pz - edge) / size), floor((pz + edge) / size) do
+                local list = col[cz]
+                if list then
+                    for n = 1, #list do
+                        local piece = list[n]
+                        if piece.seen ~= stamp and piece.approach ~= but then
+                            piece.seen, looked = stamp, looked + 1
+                            local a, b = piece[1], piece[2]
+                            local ax, az, bx, bz = a[1] - px, a[2] - pz, b[1] - px, b[2] - pz
+                            -- (a piece all of which is further off to one side cannot be nearer)
+                            if not (ax > best and bx > best or ax < -best and bx < -best or az > best and bz > best or az < -best and bz < -best) then
+                                local dx, dz = bx - ax, bz - az
+                                local l2 = dx * dx + dz * dz
+                                local u = l2 > 0 and (-ax * dx - az * dz) / l2 or 0
+                                if u < 0 then u = 0 elseif u > 1 then u = 1 end
+                                local ex, ez = ax + dx * u, az + dz * u
+                                local d = sqrt(ex * ex + ez * ez)
+                                if d < best then
+                                    best = d
+                                    if best < enough then return best, looked end
+                                end
+                            end
+                        end
+                    end
                 end
             end
         end
     end
-    return best
+    return best, looked
+end
+
+--- can the outline of one on another approach's path (othersNear) reach (x, z); not those of approach `but`. And how many
+--- places it looked at
+local function isReached(places, but, x, z)
+    local size, cells, reach, looked = places.size, places.cells, places.reach, 0
+    -- (a place in none of these squares lies further off than the most it reaches)
+    local edge = size + 0.01
+    for cx = floor((x - edge) / size), floor((x + edge) / size) do
+        local col = cells[cx]
+        if col then
+            for cz = floor((z - edge) / size), floor((z + edge) / size) do
+                local list = col[cz]
+                if list then
+                    for n = 1, #list do
+                        local q = list[n]
+                        if q[4] ~= but then
+                            looked = looked + 1
+                            local r = reach + q[3]
+                            local dx, dz = q[1] - x, q[2] - z
+                            if dx * dx + dz * dz < r * r then return true, looked end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return false, looked
 end
 
 --- the stop line of an approach into a multi-element area: back from its entry along its chain, where the waiting
 --- vehicle (front, tractor, trailer swinging out) is clear of the other approaches' paths (not the oncoming ones),
 --- and its front is reachAhead m before the first point where others' corridors reach its own ways
-local function areaStopLine(g, grid, area, ai, o, oa)
+local function areaStopLine(g, grid, area, ai, o, oa, near)
     local ap = area.approaches[ai]
     local chainIds = chainBack(g, ap.entry, ap.edge[1], o.maxDist + o.length)
     local chain = {}
@@ -1113,15 +1204,7 @@ local function areaStopLine(g, grid, area, ai, o, oa)
             end
         end
     end
-    -- the trailers of the others' turning paths cut the inside of their curves
-    local traces = {}
-    local costs = 0.5                   -- units of team.Thinking one place on the lane costs
-    for _, p in ipairs(area.paths) do
-        if p.approach ~= ai and p.turn ~= "straight" then
-            traces[#traces + 1] = p.trace
-            costs = costs + #p.trace / 80
-        end
-    end
+    -- (the trailers of the others' turning paths cut the inside of their curves: othersNear)
     local cum = { 0 }
     for i = 2, #chain do cum[i] = cum[i - 1] + nodeDist(chain[i - 1], chain[i]) end
     local total = cum[#chain]
@@ -1134,10 +1217,18 @@ local function areaStopLine(g, grid, area, ai, o, oa)
     local function cl(k)
         local v = cache[k]
         if v == nil then
-            Thinking.spend(costs)
             local x, z = pointAt(chain, cum, k * step)
-            v = min(clearance(grid, set, x, z, needTrailer), traceClearance(traces, x, z, needTrailer))
+            -- (only whether it is less than need or needTrailer counts below: nearer than need, that is enough)
+            local looked = 0
+            v = clearance(grid, set, x, z, needTrailer)
+            if v >= need then
+                local t
+                t, looked = traceClearance(near.traces, ai, x, z, needTrailer, need)
+                v = min(v, t)
+            end
             cache[k] = v
+            -- (units of team.Thinking: a place on the lane, and the pieces of the traces looked at for it)
+            Thinking.spend(1 + looked / 15)
         end
         return v
     end
@@ -1163,42 +1254,11 @@ local function areaStopLine(g, grid, area, ai, o, oa)
     -- the front reachAhead m before the first point of its way (its lane, then its own paths) that another one's
     -- outline can reach: a vehicle on another approach's path (the oncoming ones too: a left turn crosses them) or its
     -- trailer cutting the curve; a turning one also swings its front out and settles only a few metres after the turn
-    -- (turnAllowance); their lanes from 10 m before the area on (a ring passing an entry)
-    local reach = half + o.sideMargin + (o.otherWidth or o.width) / 2
-    local clouds = {}
-    for _, p in ipairs(area.paths) do
-        if p.approach ~= ai then
-            local turning = p.turn ~= "straight"
-            local pts = { minX = huge, maxX = -huge, minZ = huge, maxZ = -huge }
-            Thinking.spend(#p.poly / 4)
-            local function put(x, z, extra)
-                pts[#pts + 1] = { x, z, extra }
-                pts.minX, pts.maxX = min(pts.minX, x), max(pts.maxX, x)
-                pts.minZ, pts.maxZ = min(pts.minZ, z), max(pts.maxZ, z)
-            end
-            for i, q in ipairs(p.poly) do
-                if q[3] >= -10 then
-                    put(q[1], q[2], (turning and q[3] <= p.length + o.settle) and o.turnAllowance or 0)
-                    if turning then put(p.trace[i][1], p.trace[i][2], 0) end
-                end
-            end
-            clouds[#clouds + 1] = pts
-            Thinking.spend(#pts / 5)
-        end
-    end
-    local R = reach + o.turnAllowance
+    -- (turnAllowance); their lanes from 10 m before the area on (a ring passing an entry): othersNear
     local function reached(x, z)
-        for _, c in ipairs(clouds) do
-            Thinking.spend(0.1 + #c / 150)
-            if x >= c.minX - R and x <= c.maxX + R and z >= c.minZ - R and z <= c.maxZ + R then
-                for _, q in ipairs(c) do
-                    local r = reach + q[3]
-                    local dx, dz = q[1] - x, q[2] - z
-                    if dx * dx + dz * dz < r * r then return true end
-                end
-            end
-        end
-        return false
+        local yes, looked = isReached(near.places, ai, x, z)
+        Thinking.spend(0.5 + looked / 50)
+        return yes
     end
     -- along its lane from as far back as a stop line may be, then along each of its own paths: the first point reached
     local first
@@ -1462,8 +1522,12 @@ function ADNetwork.junctionAreas(g, opts)
             end
             for i, p in ipairs(area.paths) do p.id = i end
             if mode ~= "merge" then
+                local near
                 for ai, ap in ipairs(area.approaches) do
-                    if not ap.priority then ap.stop = areaStopLine(g, grid, area, ai, o, oa) end
+                    if not ap.priority then
+                        near = near or othersNear(area, o)
+                        ap.stop = areaStopLine(g, grid, area, ai, o, oa, near)
+                    end
                 end
             end
             -- bounds and outline (for the page)

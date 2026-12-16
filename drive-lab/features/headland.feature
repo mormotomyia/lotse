@@ -23,6 +23,15 @@ Feature: The chopper cuts the headland itself (lesson 5: driving together)
     Then the headland is 3 rounds for a Fendt 1050 with a Cargos 750, and 4 with an Axion 960 or a Cargos 760
     And that comes from driving the turn round the corner of the field inside in thought, no table says it
 
+  # (2026-12-16: they stood a minute before the chopper set off, 54 s of it for the junctions of the roads near the field)
+  Scenario: The crew sets off soon  [TestFieldWork.testTheCrewSetsOffSoon, TestHeadland.testTheRoundsAreKept, TestRealJunctionAreas.testTheSameAsLookingAtAllPaths]
+    Given a field with nothing cut by the road of the network, the chopper by it, and 1 ms of thinking a frame
+    When the player gives the order
+    Then the chopper sets off within 12 s of game time, with Fendt 1050s and Cargos 750s and with Axion 960s and Cargos 760s
+    And a second order with the same rigs in the same game sets off within 6 s: the rounds are known from the first one
+    And the junctions of the roads near the field are worked out while they drive to their places, the same as before
+    And the headland has as many rounds as when they are worked out anew
+
   Scenario: The headland first: from the gate round to the gate, then further in  [TestPattern.testTheHeadlandGoesFromTheGateRoundToTheGate, TestPattern.testAfterTheHeadlandTheSpiralOrTheBed]
     Then the first round begins at the gate and ends there, and what stood beside the gate is cut last
     And the next round begins at the next corner, each one further in, then the spiral or the bed
