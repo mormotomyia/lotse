@@ -122,3 +122,31 @@ function TestTurnOrder:testItDoesNotLookAtEverything()
     lu.assertEquals(o.slots, 60)
     lu.assertTrue(o.looked < 61 ^ 3 / 100, o.looked .. " states looked at")
 end
+
+--- what it charges team.Thinking is about what it costs (a unit about 1000 steps of Lua's machine without the compiler;
+--- the rest of the preparing charges one for 400 to 630): it charged one for 200 to 260, and a crew that set off with nothing
+--- cut waited for that (features/headland.feature, "The crew sets off soon"). On the moments of a corner of the headland
+--- that a crew gets round (team.Headland)
+function TestTurnOrder:testItChargesAboutWhatItCosts()
+    local Headland, Thinking, Vehicles = require("team.Headland"), require("team.Thinking"), require("sim.Vehicles")
+    local solve, got = TurnOrder.solve, nil
+    TurnOrder.solve = function(lists, opts) got = { lists, opts }; return solve(lists, opts) end
+    Headland.forget()
+    local ok, why = pcall(Headland.rounds, { width = 7.5, strip = 4 }, function(p) return Vehicles.chopper(p, { headerWidth = 7.5 }) end,
+            { function(p) return Vehicles.rig(p, { tractor = "fendt1050", trailer = "cargos750" }) end })
+    TurnOrder.solve = solve
+    assert(ok, why)
+    lu.assertNotNil(got)
+    jit.off()
+    jit.flush()
+    local steps, thinking = 0, Thinking.new()
+    local job = thinking:start(function() return TurnOrder.solve(got[1], got[2]) end)
+    debug.sethook(function() steps = steps + 100 end, "", 100)
+    ok, why = pcall(function() while not job.done do thinking:run(1 / 60) end end)
+    debug.sethook()
+    jit.on()
+    assert(ok, why)
+    lu.assertNotNil(job.result[1])
+    local each = steps / job.units
+    lu.assertTrue(each >= 400 and each <= 900, string.format("%.0f steps a unit (%d units)", each, job.units))
+end
