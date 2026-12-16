@@ -204,6 +204,10 @@ function TestFieldWork:testNothingTakesLong()
     self:takesNotLong({ dt = 1 / 60, across = 120, length = 130, roundsCut = 0, openAround = 20, fills = { 0, 0 },
                         place = { x = 1056.25, z = -1464.5, yaw = 0 },
                         starts = { { x = -56.25, z = 150, yaw = math.pi }, { x = -60.25, z = 172, yaw = math.pi }, { x = 28, z = -16, yaw = 0 } } }, 0.05)
+    -- the chopper and the one for its pipe come round the field over the open ground (work.Around)
+    self:takesNotLong({ dt = 1 / 60, across = 120, length = 130, roundsCut = 0, openAround = 20, fills = { 0, 0 },
+                        place = { x = 1056.25, z = -1464.5, yaw = 0 },
+                        starts = { { x = -60, z = -14, yaw = math.pi / 2 }, { x = -130, z = 60, yaw = 0 }, { x = 28, z = -16, yaw = 0 } } }, 0.01)
 end
 
 function TestFieldWork:takesNotLong(q, share)
@@ -503,13 +507,107 @@ function TestFieldWork:testTheChopperBeginsWhereItStands()
     assertDone(w)
 end
 
---- on a side of the field away from the road, with no way round to it: it does not start, and says where to drive the chopper
+--- the time from when they set off to their places until it is given up
+local function untilFailed(w)
+    local from
+    w:run(600, function()
+        if w.work.phase == "approach" and not from then from = w.t end
+        return w.work.phase == "failed" or w.crop:share() > 0
+    end)
+    return w.t - (from or 0)
+end
+
+--- on a side of the field away from the road, with no open ground round it to drive round on: it does not start, and says where
+--- to drive the chopper, at once (the player waits for nothing: there is no way along the strip by the maize either)
 function TestFieldWork:testTheChopperOnAnotherSide()
-    local w = byTheRoad({ across = 120, length = 130, roundsCut = 0, openAround = 20, fills = { 0, 0 }, place = { x = 1056.25, z = -1464.5, yaw = 0 },
+    local w = byTheRoad({ across = 120, length = 130, roundsCut = 0, fills = { 0, 0 }, place = { x = 1056.25, z = -1464.5, yaw = 0 },
                           starts = { { x = -60, z = -14, yaw = math.pi / 2 }, { x = -60.25, z = 172, yaw = math.pi }, { x = 28, z = -16, yaw = 0 } } })
-    w:run(600, function() return w.work.phase == "failed" or w.crop:share() > 0 end)
+    local took = untilFailed(w)
     lu.assertEquals(w.work.phase, "failed", w:explain())
     lu.assertEquals(w.work.why, "H finds no way to the side of the field by the road: drive it there")
+    lu.assertTrue(took < 3, string.format("it took %.1f s", took))
+end
+
+--- the same for the one for its pipe: the chopper by the road, it on another side without open ground
+function TestFieldWork:testThePipeUnloaderOnAnotherSide()
+    local w = byTheRoad({ across = 120, length = 130, roundsCut = 0, fills = { 0, 0 }, place = { x = 1056.25, z = -1464.5, yaw = 0 },
+                          starts = { { x = -56.25, z = 150, yaw = math.pi }, { x = -130, z = 60, yaw = 0 }, { x = 28, z = -16, yaw = 0 } } })
+    local took = untilFailed(w)
+    lu.assertEquals(w.work.phase, "failed", w:explain())
+    lu.assertEquals(w.work.why, "A finds no way to where it begins: no way round the field over the open ground")
+    -- (the chopper drives to its place first)
+    lu.assertTrue(took < 30, string.format("it took %.1f s", took))
+end
+
+--- how far the outlines of these rigs ever were beyond the open ground round the field (the gate's track is open too), and the
+--- header down while they came to their places. (world.CropField counts the open ground from the maize's edge, the mod from the
+--- strip's beyond it, as team.Rows:outward: so far it may be beyond it)
+local function watchTheWayRound(w, ids)
+    local seen = { beyond = 0, headerDown = false, x0 = math.huge, x1 = -math.huge }
+    return seen, function()
+        if w.work.phase == "approach" then
+            for _, id in ipairs(ids) do
+                local v = w.byId[id].vehicle
+                for _, b in ipairs(v:outline()) do
+                    local s, c = math.sin(b.yaw), math.cos(b.yaw)
+                    for _, p in ipairs({ { b.front, b.width / 2 }, { b.front, -b.width / 2 }, { -b.rear, b.width / 2 }, { -b.rear, -b.width / 2 } }) do
+                        local x, z = b.x + s * p[1] + c * p[2], b.z + c * p[1] - s * p[2]
+                        seen.beyond = math.max(seen.beyond, w.crop:outside(x, z))
+                    end
+                end
+                seen.x0, seen.x1 = math.min(seen.x0, v.x), math.max(seen.x1, v.x)
+            end
+            if w.chopper.wants.header ~= "up" or w.header > 0 then seen.headerDown = true end
+        end
+        return w.work.phase == "done"
+    end
+end
+
+--- the same with open ground round the field (the user, 2026-12-16): it drives round over it to the road, the way it faces, and
+--- begins at the place by the road nearest to where it stood
+function TestFieldWork:testRoundTheFieldToTheRoad()
+    local w = byTheRoad({ across = 120, length = 130, roundsCut = 0, openAround = 20, fills = { 0, 0 }, place = { x = 1056.25, z = -1464.5, yaw = 0 },
+                          starts = { { x = -60, z = -14, yaw = math.pi / 2 }, { x = -60.25, z = 172, yaw = math.pi }, { x = 28, z = -16, yaw = 0 } } })
+    local seen, done = watchTheWayRound(w, { "H" })
+    w:run(3000, done)
+    lu.assertEquals(w.work.field.gate.z, 134, w:explain())
+    lu.assertTrue(math.abs(w.work.field.gate.x - -60) <= 1, tostring(w.work.field.gate.x))
+    lu.assertTrue(seen.beyond < w.field.strip + 0.3, "beyond " .. seen.beyond)
+    lu.assertFalse(seen.headerDown)
+    -- (it faced the corner at +x: round that one)
+    lu.assertTrue(seen.x1 > 7.75, "x " .. seen.x1)
+    assertDone(w)
+end
+
+--- the one for the pipe stands on yet another side: it comes round over the open ground to its place by the gate too
+function TestFieldWork:testThePipeUnloaderComesRoundToo()
+    local w = byTheRoad({ across = 120, length = 130, roundsCut = 0, openAround = 20, fills = { 0, 0 }, place = { x = 1056.25, z = -1464.5, yaw = 0 },
+                          starts = { { x = -60, z = -14, yaw = math.pi / 2 }, { x = -130, z = 60, yaw = 0 }, { x = 28, z = -16, yaw = 0 } } })
+    local seen, done = watchTheWayRound(w, { "H", "A" })
+    w:run(3000, done)
+    lu.assertTrue(seen.beyond < w.field.strip + 0.3, "beyond " .. seen.beyond)
+    assertDone(w)
+end
+
+--- the way of the one for the pipe is worked out while the chopper drives round to its place (where it will stand then): when it
+--- is there, the next one sets off at once; still only one of them drives at a time
+function TestFieldWork:testThePipeUnloadersWayIsKnownWhenTheChopperIsThere()
+    for _, s in ipairs({ { { x = -60, z = -14, yaw = math.pi / 2 }, { x = -130, z = 60, yaw = 0 } },
+                         { { x = 17, z = 60, yaw = 0 }, { x = -60.25, z = 172, yaw = math.pi } } }) do
+        local w = byTheRoad({ across = 120, length = 130, roundsCut = 0, openAround = 20, fills = { 0, 0 }, place = { x = 1056.25, z = -1464.5, yaw = 0 },
+                              starts = { s[1], s[2], { x = 28, z = -16, yaw = 0 } } })
+        local there, sets
+        w:run(600, function()
+            local moving = 0
+            for _, r in ipairs(w.vehicles) do if math.abs(r.vehicle.speed) > 0.1 then moving = moving + 1 end end
+            lu.assertTrue(moving <= 1)
+            if w.work.phase == "approach" and w.work.turn == 2 and not there then there = w.t end
+            if there and math.abs(w.byId.A.vehicle.speed) > 0.05 then sets = w.t end
+            return sets ~= nil or w.work.phase ~= "approach" and w.work.phase ~= "preparing"
+        end)
+        lu.assertNotNil(sets, w:explain())
+        lu.assertTrue(sets - there < 2, string.format("it set off %.1f s after the chopper was there", sets - there))
+    end
 end
 
 --- from the far end of the road side it comes to its place a little beside it (0.2 m, within what counts as there): it still

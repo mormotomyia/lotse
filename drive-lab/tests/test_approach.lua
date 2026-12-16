@@ -59,3 +59,29 @@ function TestApproach:testNoWay()
     lu.assertNil(way)
     lu.assertEquals(type(why), "string")
 end
+
+--- open ground along a side of a field, a track off it at right angles (work.Around: a gate by the road): a rig on the open
+--- ground backs into the track and comes to its place there facing the field, as a driver does it. Only when it is asked to:
+--- elsewhere nobody backs a trailer round a bend
+function TestApproach:testARigBacksIntoATrack()
+    -- (the band z -20 .. 0, the track x -10 .. 10 off it to z 40)
+    local list = { box(-86, 86, -26, -20), box(-86, -80, -20, 0), box(80, 86, -20, 0), box(-86, -10, 0, 6), box(10, 86, 0, 6),
+                   box(-16, -10, 6, 46), box(10, 16, 6, 46), box(-16, 16, 40, 46) }
+    local goal = { x = 0, z = 18, yaw = math.pi }
+    for _, from in ipairs({ { 30, -10, -90 }, { -30, -10, 90 } }) do
+        local v = MAKE.rig({ x = from[1], z = from[2], yaw = math.rad(from[3]) })
+        local name = string.format("from %.0f, %.0f, %.0f", from[1], from[2], from[3])
+        lu.assertNil(Approach.find(v, MAKE.rig, goal, list, 0.4, { quick = true }), name)
+        local way, why = Approach.find(v, MAKE.rig, goal, list, 0.4, { quick = true, backIn = true })
+        lu.assertNotNil(way, name .. ": " .. tostring(why))
+        local ground = Obstacles.new(list)
+        local d, t = Driver.new(v, Course.new(way.sections), { reverseSpeed = 1.5 }), 0
+        while not d:isFinished() and t < 300 do
+            v:step(0.05, d:update(0.05, { pose = v:pose(), trailer = v:trailerPose() }))
+            t = t + 0.05
+            lu.assertTrue(ground:boxesClear(v:outline(), 0.01), name .. ": it touches something")
+        end
+        lu.assertTrue((v.x - goal.x) ^ 2 + (v.z - goal.z) ^ 2 < 0.36, name .. string.format(": it ends at %.1f %.1f", v.x, v.z))
+        lu.assertAlmostEquals(math.cos(v.yaw - goal.yaw), 1, 0.005, name)
+    end
+end

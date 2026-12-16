@@ -190,6 +190,7 @@
         <text name="lotse_whyNoGateTrack"><en>No way in with a track to the road this rig can drive.</en><de>Keine Einfahrt mit einem Weg zur Straße, den dieses Gespann fahren kann.</de></text>
         <text name="lotse_whyNoRoadBetween"><en>No way by road between the field and the silo.</en><de>Kein Weg über die Straße zwischen Feld und Silo.</de></text>
         <text name="lotse_whyNoWayFound"><en>No way found.</en><de>Kein Weg gefunden.</de></text>
+        <text name="lotse_whyNoWayRound"><en>No way round the field over the open ground.</en><de>Kein Weg um das Feld herum über den freien Grund.</de></text>
         <text name="lotse_whyNoWayInSteps"><en>No way found within {1} steps of the search.</en><de>Kein Weg gefunden in {1} Suchschritten.</de></text>
         <text name="lotse_whyStartBlocked"><en>Where it stands, it touches something.</en><de>Wo es steht, berührt es etwas.</de></text>
         <text name="lotse_whyWayNotHeld"><en>The way found does not hold when it is driven.</en><de>Der gefundene Weg hält beim Fahren nicht.</de></text>

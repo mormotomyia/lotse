@@ -11,9 +11,10 @@ Feature: A chopper and its unloaders on a real field, from where they stand to t
     Then each drives to where it begins, and they harvest until nothing stands any more
     And all of it lands in the wagons, nobody touches another or drives through the crop
 
-  Scenario: To their places one after the other  [TestFieldWork.testOnlyOneDrivesAtATimeUntilAllAreAtTheirPlaces, TestApproach]
+  Scenario: To their places one after the other  [TestFieldWork.testOnlyOneDrivesAtATimeUntilAllAreAtTheirPlaces, TestApproach, TestFieldWork.testThePipeUnloadersWayIsKnownWhenTheChopperIsThere]
     Then the chopper drives first, then the one at its pipe, then the one behind it
     And a way a driver would take is found within a moment, only an awkward one is searched for
+    And the next one's way is worked out while the one before drives: it sets off as soon as that one is at its place
 
   Scenario: The header goes down before the crop and up in the turn  [TestFieldWork.testTheHeader]
     Given the header takes 2 s down
@@ -179,16 +180,26 @@ Feature: A chopper and its unloaders on a real field, from where they stand to t
     When the work is started
     Then the gate is the place by the road nearest to it, and it begins the headland there
 
-  # (beside the other sides of a field there are mostly other fields)
-  Scenario: The chopper stands on another side of the field  [TestFieldWork.testTheChopperOnAnotherSide, TestReasons.testWhatIsInIt]
-    Given a field with nothing cut by a road
+  # (beside the other sides of a field there are mostly other fields; at once: the coordinator 2026-12-16, the player waits for
+  # nothing. Round a corner of the field the strip by the maize is too narrow even for the tightest bend of any of them)
+  Scenario: The chopper stands on another side of the field  [TestFieldWork.testTheChopperOnAnotherSide, TestFieldWork.testThePipeUnloaderOnAnotherSide, TestReasons.testWhatIsInIt]
+    Given a field with nothing cut by a road, no open ground round it
     And the chopper stands on a side of it away from the road
     When the work is started
-    Then it finds no way to the side by the road, does not start, and says: drive the chopper there
+    Then it finds no way to the side by the road, does not start, and says at once: drive the chopper there
+    And so does the one for its pipe on a side away from the road: it finds no way round the field
 
-  @wanted
-  Scenario: Round the field to the road over open ground  [wanted]
+  # (the user, 2026-12-16; how it drives round is the mod's: the gate stays the place by the road nearest to where
+  # the chopper stands, as the crow flies: with open ground all round the field it can always drive there. It goes round the way
+  # it faces, unless the other way round is shorter by more than turning round on the open ground costs; beyond the side by the
+  # road already it does not go round the whole field. On the open ground it keeps to the middle of it (where somebody stands
+  # there: beside him), clear of the maize and of the outer edge (beyond it are mostly other fields); by the gate the track
+  # beyond it is open too: there the chopper may turn, and the one for its pipe backs into it, past its place or a little
+  # further in on its way, and pulls forward to it)
+  Scenario: Round the field to the road over open ground  [TestFieldWork.testRoundTheFieldToTheRoad, TestFieldWork.testThePipeUnloaderComesRoundToo, TestAround, TestApproach.testARigBacksIntoATrack]
     Given a field with nothing cut by a road, open ground round it
     And the chopper stands on a side of it away from the road
     When the work is started
-    Then it drives round the field over the open ground to the road, and begins at the place by the road nearest to it
+    Then it drives round the field over the open ground to the road, with its header up, and begins at the place by the road nearest to it
+    And the unloader for its pipe, wherever it stands round the field, comes round over the open ground to its place by the gate too
+    And the whole field is harvested as from the road

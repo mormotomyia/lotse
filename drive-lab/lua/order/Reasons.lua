@@ -80,6 +80,8 @@ local WORDS = {
     ["no way found"] = "whyNoWayFound",
     ["the start touches an obstacle"] = "whyStartBlocked",
     ["the way found does not hold when driven again"] = "whyWayNotHeld",
+    -- work.Around
+    ["no way round the field over the open ground"] = "whyNoWayRound",
     -- the game part: Crew, CrewJob, Network, FieldReader, Machines, BunkerSilos
     ["it is not there any more"] = "whyGone",
     ["the game lets no helper drive it now"] = "whyNoHelperNow",
@@ -178,6 +180,7 @@ Reasons.EXAMPLES = {
     "Fahrsilo Hof am Waldrand: where its walls stand is not known",
     "Fendt 1050 Vario Abfahrer 12 finds no way to where it begins: to the goal: no way found within 12345 steps of the search",
     "CLAAS JAGUAR 990 Häcksler 12 finds no way to the side of the field by the road: drive it there",
+    "Fendt 1050 Vario Abfahrer 12 finds no way to where it begins: no way round the field over the open ground",
     "Fendt 1050 Vario Abfahrer 12: as many helpers as the game allows are at work",
     "Fendt 1050 Vario Abfahrer 12: it has a tank: only forage harvesters so far",
 }
