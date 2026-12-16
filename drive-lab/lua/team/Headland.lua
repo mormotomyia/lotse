@@ -29,18 +29,55 @@ Headland.DEFAULTS = {
 
 local at0 = { x = 0, z = 0, yaw = 0 }
 
+-- (whether a crew gets round with so many rounds is kept for the rest of the game: a second order with the same rigs sets
+-- off at once, and two unloaders of the same make are worked out once. By what decides it: the header's width, the strip of
+-- grass, all the numbers of the chopper and of the rig, how fast the chopper drives in thought)
+local tried = {}
+
+--- a vehicle's numbers as text, all of them, in the order of their names: two made alike give the same text (in the game
+--- each one's tractor is a table of its own); what it can do (its functions) is the same for all of a kind
+local function written(v, out, within)
+    out, within = out or {}, within or {}
+    within[v] = true
+    local names = {}
+    for k in pairs(v) do names[#names + 1] = k end
+    table.sort(names, function(a, b) return type(a) .. tostring(a) < type(b) .. tostring(b) end)
+    for _, k in ipairs(names) do
+        local x, t = v[k], type(v[k])
+        if t == "number" then out[#out + 1] = string.format("%s=%.17g", tostring(k), x)
+        elseif t == "string" or t == "boolean" then out[#out + 1] = tostring(k) .. "=" .. tostring(x)
+        elseif t == "table" and not within[x] then
+            out[#out + 1] = tostring(k) .. "{"
+            written(x, out, within)
+            out[#out + 1] = "}"
+        end
+    end
+    within[v] = nil
+    return out
+end
+
+local function textOf(v) return table.concat(written(v), " ") end
+
+--- forget what was worked out (a test that wants to see it worked out)
+function Headland.forget() tried = {} end
+
 function Headland.rounds(field, makeChopper, makeRigs)
     local D, most, known = Headland.DEFAULTS, 1, {}
+    local same = string.format("%s %.17g %.17g %.17g %.17g | ", textOf(makeChopper(at0)), field.width, field.strip, D.speed, D.reverseSpeed)
     for _, make in ipairs(makeRigs) do
-        local rig = make(at0)
-        local key = tostring(rig.tractor) .. " " .. tostring(rig.trailer)
+        local key = same .. textOf(make(at0))
         if not known[key] then
             known[key] = true
             local rounds
             for n = most, D.most do
-                local try = { pattern = "spiral", across = 100, length = 110, rows = 2, width = field.width, headland = n * field.width,
-                              strip = field.strip, litresPerSquareMetre = 1 }
-                if RowTeam.getsRound(try, makeChopper, { make, make }, { speed = D.speed, reverseSpeed = D.reverseSpeed }) then rounds = n; break end
+                local gets = tried[key .. " | " .. n]
+                if gets == nil then
+                    local try = { pattern = "spiral", across = 100, length = 110, rows = 2, width = field.width, headland = n * field.width,
+                                  strip = field.strip, litresPerSquareMetre = 1 }
+                    gets = RowTeam.getsRound(try, makeChopper, { make, make }, { speed = D.speed, reverseSpeed = D.reverseSpeed })
+                    tried[key .. " | " .. n] = gets
+                end
+                if gets then rounds = n; break end
             end
             if not rounds then return nil, "the rigs do not get round a corner of the field, however wide the headland" end
             most = math.max(most, rounds)
