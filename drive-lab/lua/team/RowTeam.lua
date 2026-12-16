@@ -1657,7 +1657,15 @@ function RowTeam:update(fills, dt)
     end
 
     local before = math.huge        -- how fast it may come up to the maize
-    if intoRow then before = Beside.stopWithin(r.standAt - along, c.deceleration, D.reactionTime) end
+    if intoRow and r.curve and r.pass.entry then
+        -- (in by the gate it sets off from standing across the row: how far round its bend into the maize it is, not along
+        -- the row; a little beside its place it came into the maize along it, nothing at its pipe. At the other corners the
+        -- unloaders' ways are worked out with where it stands along the row)
+        local q = Course.project(r.course.sections[1], c.x, c.z, self.curveHint, Beside.DEFAULTS.window)
+        before = Beside.stopWithin(r.curveAt - q.s, c.deceleration, D.reactionTime)
+    elseif intoRow then
+        before = Beside.stopWithin(r.standAt - along, c.deceleration, D.reactionTime)
+    end
     if not self.beside then
         return math.min(before, chopperSpeed), speeds
     end

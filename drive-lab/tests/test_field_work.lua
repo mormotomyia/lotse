@@ -484,6 +484,15 @@ function TestFieldWork:testTheChopperOnAnotherSide()
     lu.assertEquals(w.work.why, "H finds no way to the side of the field by the road: drive it there")
 end
 
+--- from the far end of the road side it comes to its place a little beside it (0.2 m, within what counts as there): it still
+--- waits before the maize until its wagon is at the pipe (how far round its bend into the maize it is, not along the row)
+function TestFieldWork:testTheChopperSetsOffFromALittleBesideItsPlace()
+    local w = byTheRoad({ across = 120, length = 130, roundsCut = 0, openAround = 20, fills = { 0, 0 }, place = { x = 1056.25, z = -1464.5, yaw = 0 },
+                          starts = { { x = -110, z = 150, yaw = math.pi }, { x = -60.25, z = 172, yaw = math.pi }, { x = 28, z = -16, yaw = 0 } } })
+    w:run(3000, function() return w.work.phase == "done" end)
+    assertDone(w)
+end
+
 function TestFieldWork:testFourUnloadersByRoad()
     local w = byTheRoad({ unloaders = 4, fills = { 0.7, 0.7, 0, 0 }, starts = { { x = 10, z = -14, yaw = 0 }, { x = 19, z = -18, yaw = 0 },
                           { x = 28, z = -16, yaw = 0 }, { x = -66, z = 40, yaw = 0 }, { x = -66, z = 75, yaw = 0 } } })
