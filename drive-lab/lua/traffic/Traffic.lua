@@ -207,6 +207,9 @@ local function addSections(run, course, i, leadOut, tick)
         local minX, maxX, minZ, maxZ = huge, -huge, huge, -huge
         for k = k0, k1 do
             minX, maxX, minZ, maxZ = min(minX, xs[k]), max(maxX, xs[k]), min(minZ, zs[k]), max(maxZ, zs[k])
+            -- (a long way has thousands of points: four of them here are about as much work as one point worked out
+            -- in a slice, team.Thinking)
+            if tick and k % 4 == 0 then tick() end
         end
         run.ccx[c], run.ccz[c] = (minX + maxX) / 2, (minZ + maxZ) / 2
         run.ccr[c] = sqrt((maxX - minX) ^ 2 + (maxZ - minZ) ^ 2) / 2

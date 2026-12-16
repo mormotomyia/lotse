@@ -1384,6 +1384,8 @@ function Rows:bend(i, k, T, try, role, alone, q)
             for _, q in ipairs(Dubins.sampleMany(path, D.step)) do pts[#pts + 1] = { x = q.y, z = q.x } end
         end
     end
+    -- (its bend worked out, Dubins: about as much work as a course of as many points, team.Thinking)
+    Thinking.spend(#pts / 8)
     if from < before + 1 then return nil, "the row is too short for the bend" end
     for _, q in ipairs(pts) do add(u.list[#u.list], q.x, q.z) end
     if role ~= 1 then return true end

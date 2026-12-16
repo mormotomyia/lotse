@@ -29,6 +29,8 @@ TurnOrder.DEFAULTS = { clear = 0.4 }
 local sin, cos, max, min, huge = math.sin, math.cos, math.max, math.min, math.huge
 
 local UNITS, PAIR_UNITS = 5, 3  -- of work a state looked at is, of all or of two alone (team.Thinking)
+local LOOKUPS = 30              -- pairs looked up again that are a unit of work
+local SHAPE_UNITS = 0.5         -- of work the outline of a moment is
 
 local function corners(b, grow)
     local fx, fz = sin(b.yaw), cos(b.yaw)
@@ -85,7 +87,11 @@ function TurnOrder.solve(lists, opts)
     local shapes = {}
     for p, list in ipairs(lists) do
         shapes[p] = {}
-        for i, m in ipairs(list) do shapes[p][i] = { body = shape(m.boxes, clear / 2), way = shape(m.way, 0) } end
+        for i, m in ipairs(list) do
+            shapes[p][i] = { body = shape(m.boxes, clear / 2), way = shape(m.way, 0) }
+            -- (hundreds of moments each)
+            Thinking.spend(SHAPE_UNITS)
+        end
     end
     local known = {}
     for p = 1, n do
@@ -174,9 +180,10 @@ function TurnOrder.solve(lists, opts)
                     end
                 end
                 row[j] = best
+                -- (a long list of moments is a lot of work for one row: handed on within it)
+                Thinking.spend(PAIR_UNITS)
             end
             d[i] = row
-            Thinking.spend(nq * PAIR_UNITS)
         end
         return d[np][nq] < huge and d or nil
     end
@@ -291,7 +298,7 @@ function TurnOrder.solve(lists, opts)
         end
     end
     -- how early it may be there: as long as nothing is in the way between
-    local need = {}
+    local need, looks = {}, 0
     for p = 1, n do
         need[p] = {}
         for i = 1, count[p] do need[p][i] = {} end
@@ -300,7 +307,12 @@ function TurnOrder.solve(lists, opts)
                 local most = 1
                 for i = 1, count[p] do
                     local o = when[p][i][q]
-                    while o > 1 and free(p, i, q, o - 1) do o = o - 1 end
+                    while o > 1 and free(p, i, q, o - 1) do
+                        o = o - 1
+                        -- (known by now, each of them quickly looked up: but there may be many thousands)
+                        looks = looks + 1
+                        if looks % LOOKUPS == 0 then Thinking.spend(1) end
+                    end
                     most = max(most, o)
                     need[p][i][q] = most
                 end

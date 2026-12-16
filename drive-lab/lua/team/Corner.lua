@@ -138,7 +138,10 @@ function Corner.room(C, chopper, rig, half, bend, from, aside)
     -- (everywhere it has its header until it is back where its bend begins)
     local back = max(0, (aside - C.from * C.radius) * dir)
     local box = { C.line, aside, 0, dir, chopper.headerAhead - back, chopper.headerAhead + chopper.headerDepth, chopper.headerWidth / 2 }
-    for _, p in ipairs(wayOf(bend, from, 0)) do
+    local way = wayOf(bend, from, 0)
+    -- (its way looked along once, as in Corner.follow; it is asked for many bends one after the other)
+    Thinking.spend(#way / 12)
+    for _, p in ipairs(way) do
         if p[5] >= rig.tractorFront and touches(p, half, box) then return p[5] - rig.tractorFront end
     end
     return math.huge

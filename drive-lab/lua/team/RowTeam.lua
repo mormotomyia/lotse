@@ -113,6 +113,7 @@ RowTeam.DEFAULTS = {
     thinksFor = 1,              -- s a way back takes to work out, about
 }
 local STEP_UNITS, POINTS_A_UNIT = 3, 8     -- of work a step driven in thought is; points of a course a unit is (team.Thinking)
+local LOOKS_A_UNIT = 40                     -- points of a course looked at (the nearest one) a unit is
 
 --- each section's start along the whole way
 local function startsOf(course)
@@ -331,8 +332,9 @@ function RowTeam:wayWith(k, more)
 end
 
 --- where on its way (m, over all sections) an unloader is at `along` beside row r: from where it comes onto its lane
---- there straight on, then round the bend (its length counts); < that: before it on its way
-local function onWay(like, r, k, along)
+--- there straight on, then round the bend (its length counts); < that: before it on its way. spend(units), optional: the
+--- work done (inside a job of team.Thinking: a section may have thousands of points)
+local function onWay(like, r, k, along, spend)
     local i = r.rigSections[k]
     local sec = like.course.sections[i]
     local x, z = Pattern.at(r.pass, r.enters[k], r.lanes[k])
@@ -341,6 +343,7 @@ local function onWay(like, r, k, along)
         local d = (p.x - x) ^ 2 + (p.z - z) ^ 2
         if d < best and math.cos(p.yaw - r.pass.yaw) > 0.9 then near, best = m, d end
     end
+    if spend then spend(#sec.points / LOOKS_A_UNIT) end
     return like.starts[i] + Course.project(sec, x, z, near, 6).s + along - r.enters[k]
 end
 
@@ -783,7 +786,14 @@ local function foreseen(v, like, section, done, speed, capOf, ground, after)
     -- (just come to its next section: at its start, d.s is still the last one's end)
     local function atNow() return (starts[d.index] or 0) + (d.projected and (d.s or q.s) or 0) end
     local out, t, nextT = {}, 0, 0
+    -- (how fast it may drive along a section it comes to: a long one is a lot of points, worked out with the time it takes)
+    local profiled = {}
+    local function perPoint() Thinking.spend(1 / POINTS_A_UNIT) end
     while true do
+        if not profiled[d.index] then
+            profiled[d.index] = true
+            d:prepareProfiles(like.course, perPoint, d.index, d.index + 1)
+        end
         local cmd = d:update(0.05, { pose = v:pose(), trailer = v.trailerPose and v:trailerPose() or nil,
                                      speedCap = capOf(v, d.index, atNow()) })
         local over = done(v, d.index, atNow())
@@ -849,7 +859,7 @@ end
 function RowTeam:foreseeRig(i, k, from, to, ground)
     local D, like = RowTeam.DEFAULTS, self.ways[k]
     local speed = self.chopperWay.speed
-    from = onWay(like, self.rows.rows[i], k, from)
+    from = onWay(like, self.rows.rows[i], k, from, Thinking.spend)
     local pose, section = poseAt(like, from - D.runUp, speed)
     return foreseen(self.makeRigs[k](pose), like, section, function(v, _, s)
         return s >= to - 0.5 and math.abs(v.speed) < 0.3
@@ -890,7 +900,7 @@ function RowTeam:foresee(i, cut)
     for role, k in ipairs(r.after) do
         who[1 + role] = k
         local from = r.rigEnd + D.aheadOf
-        local to = onWay(self.ways[k], n, k, n.rigStart)
+        local to = onWay(self.ways[k], n, k, n.rigStart, Thinking.spend)
         local own = self.models[k]
         if role == 1 then
             first = own
@@ -907,7 +917,7 @@ function RowTeam:foresee(i, cut)
         -- the full one on its way off, as far as it might be in their way
         local k = change.from
         local like = self.ways[k]
-        local from = onWay(like, r, k, r.leavesAt) + (atEnd and D.aheadOf or 0)
+        local from = onWay(like, r, k, r.leavesAt, Thinking.spend) + (atEnd and D.aheadOf or 0)
         -- (changed within the row: it has been on its way for so long when the row ends)
         local since = atEnd and 0 or math.max(0, (r.length - (change.at or cut)) / speed - D.headStart
                 - (change.now and (r.leavesAt - change.now) / speed or 0))
