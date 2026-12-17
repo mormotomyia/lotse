@@ -91,9 +91,27 @@ their details): `crews-in-game-status.md`, `order-window-status.md`, `bunker-sil
   without handing on (`Traffic` runs, `TurnOrder`, `Corner.room`, the bends of `Rows:bend`, speed profiles and nearest
   points driven in thought). Closest to the limit still: preparing (the network's junctions, the gate) and the order of a
   turn (`TurnOrder`, the pairs it looks at: about 1600 steps a unit in the game's Lua).
-- Open (seen at 60 frames a second only, `testNothingTakesLongTheWholeField` lets it pass): the chopper comes out of a corner of
-  the headland's first round about 0.2 m off its line, its header leaves one square of the lab's maize (0.5 m) standing, and
-  a full wagon drives over it later ("0.3 m^2 under B"). At 20 frames a second (`testNothingCutByRoad`) it does not.
+- Fixed 2026-12-16 (branch `corner-line`): the chopper came out of every corner through the maize 0.2 m beyond its line (its
+  header 0.3 m), at 60 frames a second one square of the lab's maize stood at each of the 12 corners and a full wagon drove
+  over one. Two causes in `drive.Driver`: it steered by the heading of the piece of its course between two points, which jumps
+  at every point; in a bend hardly wider than its tightest (8.2 m, it turns 8 m) that clipped its steering every other moment,
+  it turned too little and drifted out, the more the higher the frame rate (at 20 frames a second it just missed the squares).
+  Now by the course's heading where it is (`Course.project`'s heading). And it steered for the curvature 0.5 s ahead, so it
+  straightened up early and came out under-turned; the bend's section out of a row now has `lead = 0` (`team.Rows`; not the
+  bend in by the gate, whose end further out is measured for steering ahead; backing a trailer still steers by the piece's
+  heading, `work.Around`'s ways are measured with it). Now 3 cm inside its
+  line at 20, 30, 60 and 144 frames a second, every square cut (`TestFieldWork.testNothingCutAtAnyFrameRate`).
+
+## Where the corner-line fix stopped (2026-12-16)
+- Cause found and fixed (commit e1a0c67, branch `corner-line`): the two causes above. Not in by the gate: with `lead = 0`
+  there too 5 headland tests drove over a square at the far end of the header (that bend's `Corner.strip` is measured for
+  steering ahead), so the gate's bend keeps steering ahead.
+- Done: whole suite 914 of 915 green; the red one, `TestFieldWork.testTheCrewSetsOffSoon` (axion960 + cargos760 sets off after
+  12.2 s, 12 allowed), is red at 9e65f2b too, before this branch: not caused here, not looked into. The game's Lua
+  (`TEST_ONLY=field_work luajit game/check/lab_in_game_lua.lua`): 41 of 42, the same one red; `testNothingTakesLongTheWholeField`
+  green there (no frame over 400000 steps).
+- Next: the 90-field headland sweep (`notes/headland-tools/sweep.lua 1 1`) was stopped after 14 fields, all CLEAN: run it
+  whole. Then decide about `testTheCrewSetsOffSoon` (on plan-in-slices, not this branch).
 - The marker of a bunker silo has to lie before one of its ends, outside it; ending the way by road before a marker inside is
   not built.
 - Frames: single frames of 7 to 14 ms in Luau were measured on a busy machine (`game/check/luau_times.lua`): to be measured

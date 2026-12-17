@@ -434,6 +434,11 @@ function Rows:chopperWay()
             local C = Corner.chopper(self.field.width, D.throughRadius, pass.entry and 1 or -1,
                     pass.entry and Corner.strip(self.vehicle, D.throughRadius) or -D.short, D.ontoLine)
             row.curve, row.standAt = C, C.line
+            -- (out of a row it steers for the bend's curvature where it is, not 0.5 s ahead (drive.Driver's lead): the course's
+            -- curvature changes over 3 m there, slowly enough for its steering; steering ahead it came out under-turned, 0.2 m
+            -- beyond its line, and its header left maize standing on the inside. Not in by the gate: there the bend's end further
+            -- out (Corner.strip) is measured for how it steers ahead; where it is, the far end of its header left maize standing)
+            if not pass.entry then cs.lead = 0 end
             for s = -D.settleLeast, C.length + C.over, 0.5 do add(cs, at(Corner.at(C, s))) end
             local points = {}
             for s = -20, C.length + C.over, 0.5 do

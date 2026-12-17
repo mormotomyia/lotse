@@ -105,3 +105,19 @@ function TestCourse:testTheNearestPointAndTheSignedDistance()
     lu.assertAlmostEquals(q.lateral, 2, 1e-9, "facing +z the left is +x: 2 m left of the course")
     lu.assertAlmostEquals(Course.project(sec, -1, 5).lateral, -1, 1e-9)
 end
+
+--- on a bend the heading where a point is, between the course's points: not the direction of the piece between them, which
+--- jumps at every point (a driver steering by it steers in jerks, at every frame rate differently)
+function TestCourse:testTheHeadingWhereItIsOnABend()
+    local pts = {}
+    for i = 0, 90 do
+        local a = math.rad(i)
+        table.insert(pts, { x = 8 - 8 * math.cos(a), z = 8 * math.sin(a) })      -- a left turn of 8 m from facing +z
+    end
+    local sec = Course.new({ { points = pts } }).sections[1]
+    for _, s in ipairs({ 3.1, 3.25, 3.4, 6.05, 6.45 }) do
+        local a = s / 8
+        local q = Course.project(sec, 8 - 8 * math.cos(a), 8 * math.sin(a))
+        lu.assertAlmostEquals(q.heading, a, 0.005, s)
+    end
+end
