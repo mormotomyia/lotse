@@ -78,12 +78,11 @@ their details): `crews-in-game-status.md`, `order-window-status.md`, `bunker-sil
 - Preparing a field with nothing cut took about 60 s of game time at 1 ms a frame, 54 s of it the junctions of the roads
   near the field (ADNetwork.junctionAreas), not team.Headland (4.8 to 6.6 s). Since branch prepare-fast (2026-12-16): the
   junctions look only at what is near (the same to the last digit) and are worked out while the rigs drive to their
-  places; the rounds are kept for the rest of the game. The chopper sets off after 9.6 s (Fendt 1050 + Cargos 750) or
-  11.4 s (Axion 960 + Cargos 760), a second order with the same rigs after 5.0 s (`testTheCrewSetsOffSoon`). What is left
-  of the first order: the corner in thought for each number of rounds (20000 of the 24000 units of a corner that is got
-  round are TurnOrder.solve's, which charges a unit for 200 to 255 steps of Lua's machine, the rest of the preparing one
-  for 400 to 630; team.Thinking means about 1000), the way by road (FieldAccess.find 1.6 s). Not changed: the units are
-  what keeps the frames short in the game.
+  places; the rounds are kept for the rest of the game. TurnOrder charges what it costs (about 500 steps of Lua's machine
+  a unit, two boxes compared closely by themselves: before a unit for 200 to 255 steps; with the finer charges of branch
+  `frames` the Axion case had come to 12.2 s). The chopper sets off after 9.3 s (Fendt 1050 + Cargos 750) or 10.9 s
+  (Axion 960 + Cargos 760), a second order with the same rigs after 5.0 s (`testTheCrewSetsOffSoon`). What is left of
+  the first order: the corner in thought for each number of rounds, the way by road (FieldAccess.find 1.6 s).
 - Frames on a field with nothing cut (branch `frames`, 2026-12-16): every frame of the whole field by road (120 x 130,
   `TestFieldWork.testNothingTakesLongTheWholeField`) is within the crew's 2 ms now, in the lab and in the game's Lua: the
   worst 381000 and 383000 steps (limit 400000; were 727500 in the lab, 7 frames over, and 873000 in the game's Lua, 15 over).

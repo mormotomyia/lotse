@@ -28,9 +28,16 @@ TurnOrder.DEFAULTS = { clear = 0.4 }
 
 local sin, cos, max, min, huge = math.sin, math.cos, math.max, math.min, math.huge
 
-local UNITS, PAIR_UNITS = 5, 3  -- of work a state looked at is, of all or of two alone (team.Thinking)
+-- (units of team.Thinking, as measured on the corners of a headland: about 500 steps of Lua's machine a unit, as the rest
+-- of the preparing; tests/test_turn_order.lua testItChargesAboutWhatItCosts. A state of all of them 1500 to 1900 steps,
+-- one of two alone 200, two boxes compared closely 260 (where the outlines come close: thousands of them in a corner, and
+-- they made frames long when a state of two was charged the same however many there were), the outline of a moment 1500)
+local UNITS, PAIR_UNITS = 3, 0.4  -- of work a state looked at is, of all or of two alone
 local LOOKUPS = 30              -- pairs looked up again that are a unit of work
-local SHAPE_UNITS = 0.5         -- of work the outline of a moment is
+local SHAPE_UNITS = 2.5         -- of work the outline of a moment is
+local BOX_UNITS = 0.55          -- of work two boxes of two outlines that overlap roughly are, compared closely
+
+local compared = 0              -- (box pairs compared closely so far: what a step charges besides its own)
 
 local function corners(b, grow)
     local fx, fz = sin(b.yaw), cos(b.yaw)
@@ -69,6 +76,7 @@ local function meet(p, q)
     if p.x0 > q.x1 or q.x0 > p.x1 or p.z0 > q.z1 or q.z0 > p.z1 then return false end
     for _, c in ipairs(p) do
         for _, d in ipairs(q) do
+            compared = compared + 1
             if not (apart(c, d) or apart(d, c)) then return true end
         end
     end
@@ -169,7 +177,7 @@ function TurnOrder.solve(lists, opts)
         for i = 1, np do
             local row, last = {}, d[i - 1]
             for j = 1, nq do
-                local best = huge
+                local before, best = compared, huge
                 if free(p, i, q, j) then
                     if i == 1 and j == 1 then best = 0 end
                     if last and last[j] < huge then best = min(best, last[j] + costAt(i - 1, j)) end
@@ -180,8 +188,9 @@ function TurnOrder.solve(lists, opts)
                     end
                 end
                 row[j] = best
-                -- (a long list of moments is a lot of work for one row: handed on within it)
-                Thinking.spend(PAIR_UNITS)
+                -- (a long list of moments is a lot of work for one row: handed on within it; where they come close, the
+                -- outlines are compared box by box, and that is most of it)
+                Thinking.spend(PAIR_UNITS + (compared - before) * BOX_UNITS)
             end
             d[i] = row
         end
@@ -242,7 +251,7 @@ function TurnOrder.solve(lists, opts)
         if not left[k] then
             left[k] = true
             looked = looked + 1
-            Thinking.spend(UNITS)
+            local before = compared
             for _, st in ipairs(steps) do
                 momentsOf(k)
                 local inside = true
@@ -271,6 +280,7 @@ function TurnOrder.solve(lists, opts)
                     end
                 end
             end
+            Thinking.spend(UNITS + (compared - before) * BOX_UNITS)
         end
     end
     if not cost[1] then return nil end
