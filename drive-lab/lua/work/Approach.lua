@@ -18,8 +18,8 @@ Approach.find(vehicle (sim.Vehicles, where it stands), make(pose), goal { x, z, 
   opts = { quick = true (not the planner: only what a driver would do), backIn = true (a rig may back in, as above), last = m
     (a chopper: straight onto its place at least so far, where it has to stand there exactly) }
 Approach.radius(vehicle) -> m: the bends its ways are made of
-Approach.drives(make, vehicle, sections, goal, obstacles, gap) -> does the vehicle, driven along them in thought from where it
-  stands, keep `gap` and come to `goal`
+Approach.drives(make, vehicle, sections, goal, obstacles, gap, within) -> does the vehicle, driven along them in thought from where it
+  stands, keep `gap` and come to `goal` (within = { m, yaw (rad) }: so near; nil: 0.6 m, 5.7 degrees)
 ]]
 local Course = require("drive.Course")
 local Driver = require("drive.Driver")
@@ -191,7 +191,7 @@ local function isClear(v, way, ground, gap)
 end
 
 --- does a rig, driven along its sections in thought (most: s at most)
-local function drivesAlong(make, vehicle, sections, goal, ground, gap, most)
+local function drivesAlong(make, vehicle, sections, goal, ground, gap, most, within)
     local v = make({ x = vehicle.x, z = vehicle.z, yaw = vehicle.yaw, articulation = vehicle.yaw - vehicle.trailerYaw })
     local course = Course.new(sections, Thinking.SLICED)
     local d = Driver.new(v, course, { reverseSpeed = 1.5 })
@@ -208,14 +208,15 @@ local function drivesAlong(make, vehicle, sections, goal, ground, gap, most)
         end
         if t > (most or 180) or v:isJackknifed() then return false end
     end
-    return (v.x - goal.x) ^ 2 + (v.z - goal.z) ^ 2 < 0.36 and cos(v.yaw - goal.yaw) > 0.995 and cos(v.trailerYaw - v.yaw) > 0.96
+    local m, c = within and within.m or 0.6, within and cos(within.yaw) or 0.995
+    return (v.x - goal.x) ^ 2 + (v.z - goal.z) ^ 2 < m * m and cos(v.yaw - goal.yaw) > c and cos(v.trailerYaw - v.yaw) > 0.96
 end
 
 local function drives(make, vehicle, way, goal, ground, gap)
     return drivesAlong(make, vehicle, sectionsOf(way), goal, ground, gap)
 end
 
-function Approach.drives(make, vehicle, sections, goal, obstacles, gap)
+function Approach.drives(make, vehicle, sections, goal, obstacles, gap, within)
     local length = 0
     for _, sec in ipairs(sections) do
         for i = 2, #sec.points do
@@ -224,7 +225,7 @@ function Approach.drives(make, vehicle, sections, goal, obstacles, gap)
         end
     end
     -- (as long as it takes slowly, and then some)
-    return drivesAlong(make, vehicle, sections, goal, Obstacles.new(obstacles), gap, 60 + length)
+    return drivesAlong(make, vehicle, sections, goal, Obstacles.new(obstacles), gap, 60 + length, within)
 end
 
 function Approach.radius(vehicle)

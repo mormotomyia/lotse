@@ -84,7 +84,8 @@ FieldWork.DEFAULTS = {
     fromGate = 35,              -- m from the gate at least
     queues = 10,                -- s one that is to park stands behind another one: it stays there
     roomBehind = 13,            -- m on along its way: one that comes over the open ground round the field may come to its
-                                -- way there: it backs into the gate's track past it and pulls forward to it (work.Around)
+                                -- way there: it backs into the gate's track past it, pulls forward to it, and backs straight
+                                -- on to its place (work.Around, FieldWork:backsOn)
 }
 
 local sin, cos, abs, min, max, huge, sqrt = math.sin, math.cos, math.abs, math.min, math.max, math.huge, math.sqrt
@@ -329,13 +330,13 @@ function FieldWork:sendTo(rig, pose, thinking, onWay)
 end
 
 --- the work of finding its way to `pose`, for a job of team.Thinking -> function() -> course (false: it is there; nil, why: no
---- way), nil, its sections, the place it goes to. onWay: a place on the way it sets off on from `pose`, with room behind it: over
---- the open ground round the field it may come there instead (it backs into the gate's track past it, pulls forward to it).
+--- way), nil, its sections. onWay: a place on the way it sets off on from `pose`, with room behind it: over the open ground round
+--- the field it may come by there (it backs into the gate's track past it, pulls forward to it, backs straight on to `pose`).
 --- elsewhere = { [another rig] = pose }: that one will stand there (FieldWork:ahead)
 function FieldWork:wayTo(rig, pose, onWay, elsewhere)
     local obstacles, round, across = self:groundTo(rig, pose, onWay, elsewhere)
     return function()
-        local found, why, goal = nil, nil, pose
+        local found, why = nil, nil
         if round then
             -- (what a driver would do from where it stands first, as anywhere else)
             found = Approach.find(rig.vehicle, rig.make, pose, obstacles, self.D.gap, { quick = true })
@@ -348,7 +349,13 @@ function FieldWork:wayTo(rig, pose, onWay, elsewhere)
                 if not found then
                     local also
                     found, also = Around.find(rig.vehicle, rig.make, p, q)
-                    why, goal = why or also, p
+                    why = why or also
+                    if found and p ~= pose then
+                        -- (from the place on its way it backs straight on to its own: it sets off where the crew has it, the
+                        -- others' ways are worked out with that; a bug 2026-12-16: one fetched by road stood on the road for good)
+                        local sections = self:backsOn(rig, found.sections, p, pose, round)
+                        found = sections and { sections = sections } or nil
+                    end
                 end
             end
             -- (beyond the same side: as anywhere else at last)
@@ -358,8 +365,31 @@ function FieldWork:wayTo(rig, pose, onWay, elsewhere)
         end
         if not found then return nil, why end
         if #found.sections == 0 then return false end
-        return Course.new(found.sections, Thinking.SLICED), nil, found.sections, goal
+        return Course.new(found.sections, Thinking.SLICED), nil, found.sections
     end
+end
+
+--- how near its place one that backs on to it comes at least (backwards it does not get back onto the line quite as close)
+function FieldWork:backsOnTo() return { m = self.D.there + 0.4, yaw = self.D.thereYaw } end
+
+--- a rig's way to `from` (on its way), and on backwards along its line to `to` (its place: behind `from`) -> its sections, if it
+--- keeps clear of the ground all along, driven in thought; else nil
+function FieldWork:backsOn(rig, sections, from, to, ground)
+    local v = rig.vehicle
+    local tail = v.hitchOffset + v.drawbarLength
+    local back = { reverse = true, points = {} }
+    local length = sqrt((to.x - from.x) ^ 2 + (to.z - from.z) ^ 2)
+    local n = math.max(1, math.ceil(length / 0.5))
+    -- (backwards its trailer's axle follows the line: drive.Driver)
+    for i = 0, n do
+        local x, z = from.x + (to.x - from.x) * i / n, from.z + (to.z - from.z) * i / n
+        back.points[#back.points + 1] = { x = x - sin(to.yaw) * tail, z = z - cos(to.yaw) * tail }
+    end
+    local out = {}
+    for i, sec in ipairs(sections) do out[i] = sec end
+    out[#out + 1] = back
+    if Approach.drives(rig.make, v, out, to, ground, self.D.gap, self:backsOnTo()) then return out end
+    return nil
 end
 
 --- the next one to its place works out its way while `rig` is still on its way to `pose`, as if it stood there already: once
@@ -379,7 +409,7 @@ function FieldWork:takesItsWay(rig)
     local A = rig.ahead
     if not A.job.done then return nil end
     rig.ahead = nil
-    local course, why, sections, goal = A.job.result[1], A.job.result[2], A.job.result[3], A.job.result[4]
+    local course, why, sections = A.job.result[1], A.job.result[2], A.job.result[3]
     if not course then
         -- (none, or there already: that the one before stands a little beside its place changes nothing)
         return { pose = A.pose, job = { done = true, result = { course, why } } }
@@ -387,7 +417,7 @@ function FieldWork:takesItsWay(rig)
     local onWay = onFrom(rig.driver.course, self.D.roomBehind)
     local obstacles, round = self:groundTo(rig, A.pose, onWay)
     return { pose = A.pose, job = self.thinking:start(function()
-        if Approach.drives(rig.make, rig.vehicle, sections, goal, round or obstacles, self.D.gap) then return course end
+        if Approach.drives(rig.make, rig.vehicle, sections, A.pose, round or obstacles, self.D.gap, self:backsOnTo()) then return course end
         return self:wayTo(rig, A.pose, onWay)()
     end, 3) }
 end
@@ -466,8 +496,8 @@ function FieldWork:approach(dt)
             rig.way = self:takesItsWay(rig)
             if not rig.way then rig.command = { curvature = 0, speed = 0 } return end
         else
-            -- (an unloader that comes over the open ground round the field may come to a place a little on along its way
-            -- instead: it sets off from there, its driver finds where it is on its way)
+            -- (an unloader that comes over the open ground round the field may come by a place a little on along its way,
+            -- and back on from there to its own)
             self:sendTo(rig, pose, self.thinking, rig ~= self.chopper and onFrom(rig.driver.course, self.D.roomBehind) or nil)
         end
     end

@@ -607,8 +607,24 @@ function TestFieldWork:testThePipeUnloaderComesRoundToo()
     local w = byTheRoad({ across = 120, length = 130, roundsCut = 0, openAround = 20, fills = { 0, 0 }, place = { x = 1056.25, z = -1464.5, yaw = 0 },
                           starts = { { x = -60, z = -14, yaw = math.pi / 2 }, { x = -130, z = 60, yaw = 0 }, { x = 28, z = -16, yaw = 0 } } })
     local seen, done = watchTheWayRound(w, { "H", "A" })
-    w:run(3000, done)
+    local at
+    w:run(3000, function()
+        if w.work.phase == "work" and not at then at = { x = w.byId.A.vehicle.x, z = w.byId.A.vehicle.z } end
+        return done()
+    end)
     lu.assertTrue(seen.beyond < w.field.strip + 0.3, "beyond " .. seen.beyond)
+    assertDone(w)
+    -- (it sets off from its place on the track, where the crew has it: not from further on along its way)
+    local place = w.work.team.ways[1].course.sections[1].points[1]
+    lu.assertTrue((at.x - place.x) ^ 2 + (at.z - place.z) ^ 2 < 1, string.format("it set off at %.1f %.1f, its place %.1f %.1f", at.x, at.z, place.x, place.z))
+end
+
+--- the one for the pipe on the track beyond another gate on the road side (a bug found 2026-12-16: it came to a place further on
+--- along its way and set off from there; the one fetched by road then stood on the road for good)
+function TestFieldWork:testThePipeUnloaderOnTheTrackOfAnotherGate()
+    local w = byTheRoad({ across = 120, length = 130, roundsCut = 0, openAround = 20, fills = { 0, 0 }, place = { x = 1056.25, z = -1464.5, yaw = 0 },
+                          starts = { { x = -50, z = 150, yaw = math.pi }, { x = -60.25, z = 172, yaw = math.pi }, { x = 28, z = -16, yaw = 0 } } })
+    w:run(4000, function() return w.work.phase == "done" end)
     assertDone(w)
 end
 
