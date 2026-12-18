@@ -9,7 +9,7 @@ License: GNU General Public License v3.0 or later, see LICENSE.
      options: what drive.Driver takes (speed (m/s), ...) and roundCorners (m, drive.Course). Single player or host.
   Lotse.crews   the table of calls of the order window (work.Crews): an order's chopper and unloaders driven by helpers of the
      game (LotseCrewJob), each frame in Main:update.
-The order and its windows: Office.lua. For trying a drive out the developer console (game.xml: <development><controls>) has
+The order and its windows: Office.lua. The way of the rig the player sits in, in the terrain and on the map: WayShow.lua. For trying a drive out the developer console (game.xml: <development><controls>) has
   lotseShow     what VehicleReader reads of the vehicle one sits in
   lotseDrive    drives that vehicle along an example: straight on, a bend to each side, then straight backwards
 drive-lab/tests/test_game_code.lua.
@@ -89,16 +89,24 @@ function Main:loadMap()
     addConsoleCommand("lotseShow", "What FS25_Lotse reads of the vehicle you sit in", "show", self)
     addConsoleCommand("lotseDrive", "A helper drives the vehicle you sit in along an example course", "driveExample", self)
     Lotse.Office.load(folder)
+    Lotse.WayShow.load()
 end
 
 --- each frame: the order windows; on the server the crews decide, their helpers (LotseCrewTask) drive
 function Main:update(dt)
     Lotse.Office.update(dt)
     if g_server ~= nil and Lotse.crews ~= nil then Lotse.crews.update(dt / 1000) end
+    Lotse.WayShow.update(dt)
+end
+
+--- each frame: the way of the rig the player sits in, in the terrain (WayShow)
+function Main:draw()
+    Lotse.WayShow.draw()
 end
 
 function Main:deleteMap()
     Lotse.Office.delete()
+    Lotse.WayShow.delete()
     removeConsoleCommand("lotseShow")
     removeConsoleCommand("lotseDrive")
 end

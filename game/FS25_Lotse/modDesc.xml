@@ -32,6 +32,7 @@
         <sourceFile filename="scripts/OrderWindow.lua" />
         <sourceFile filename="scripts/RigList.lua" />
         <sourceFile filename="scripts/Office.lua" />
+        <sourceFile filename="scripts/WayShow.lua" />
         <sourceFile filename="scripts/Main.lua" />
     </extraSourceFiles>
     <actions>
