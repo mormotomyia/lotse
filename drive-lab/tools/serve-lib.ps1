@@ -278,6 +278,7 @@ function Get-SavegameRoute([string]$method, [string]$path) {
     if ($method -eq 'POST' -and $path -eq '/savegame/restore') { return [pscustomobject]@{ action = 'restore'; id = $null } }
     if ($method -eq 'POST' -and $path -eq '/alive') { return [pscustomobject]@{ action = 'alive'; id = $null } }
     if ($method -eq 'GET' -and $path -match '^/savegame/backups/(.+)$') { return [pscustomobject]@{ action = 'backups'; id = $Matches[1] } }
+    if ($method -eq 'GET' -and $path -match '^/savegame/version/([^/]+)/([^/]+)$') { return [pscustomobject]@{ action = 'version'; id = $Matches[1]; name = $Matches[2] } }
     return $null
 }
 
@@ -396,4 +397,11 @@ function Restore-Backup($list, [string]$id, [string]$name, [string]$backupRoot, 
 function Test-GameRunningOf([string[]]$names) {
     if ($names -and $names.Count -gt 0) { return Test-GameRunning $names }
     return Test-GameRunning
+}
+
+# the file of a backup ("Version") of a savegame: only a name Get-BackupList gives; $null for anything else
+function Resolve-BackupFile([string]$backupRoot, [string]$id, [string]$name) {
+    $known = @(Get-BackupList $backupRoot $id | Where-Object { $_.name -ceq $name })
+    if ($known.Count -eq 0) { return $null }
+    return Join-Path (Get-BackupDir $backupRoot $id) $name
 }

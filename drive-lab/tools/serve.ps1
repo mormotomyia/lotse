@@ -24,6 +24,7 @@
 #                               after a backup (only savegames; 423 while FS25 runs, 409 when the savegame changed since
 #                               it was opened, unless force)
 #   GET  /savegame/backups/<id> the backups of a savegame, newest first (JSON array of { name, label })
+#   GET  /savegame/version/<id>/<name> one backup of a savegame as a network (network.lua, JSON), to look at
 #   POST /savegame/restore      body { base, name } -> that backup back into the savegame (after a backup; 423 while FS25 runs)
 #   POST /alive                 the page is open (with -IdleStop the server stops when nothing calls for that long)
 # Only http://localhost: nothing outside this computer can reach it.
@@ -94,6 +95,11 @@ while ($listener.IsListening) {
         } elseif ($sg = Get-SavegameRoute $req.HttpMethod $path) {
             if ($sg.action -eq 'alive') { SendText $ctx 200 'application/json' '{"alive":true}'; continue }
             $list = Get-NetworkList $Games $labNetworks
+            if ($sg.action -eq 'version') {
+                $file = Resolve-BackupFile $BackupRoot $sg.id $sg.name
+                if (-not $file) { SendText $ctx 404 'application/json' '{"error":"no such version"}'; continue }
+                SendText $ctx 200 'application/json' (Invoke-LabFile $lua $lab 'network.lua' $file); continue
+            }
             if ($sg.action -eq 'backups') { SendText $ctx 200 'application/json' (ConvertTo-BackupListJson (Get-BackupList $BackupRoot $sg.id)); continue }
             $q = $null
             try { $q = $body | ConvertFrom-Json } catch { }

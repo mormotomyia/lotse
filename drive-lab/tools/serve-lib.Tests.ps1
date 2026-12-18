@@ -470,3 +470,23 @@ Describe 'serve.ps1 with -IdleStop' {
     }
     if (-not $p.HasExited) { $p.Kill() }
 }
+
+Describe 'Resolve-BackupFile' {
+    $root = Join-Path $TestDrive 'backups'
+    $dir = Join-Path $root 'savegame3'
+    New-Item -ItemType Directory -Force $dir | Out-Null
+    Set-Content (Join-Path $dir 'AutoDrive_config 2026-12-18 09-00-00.xml') 'x'
+    It 'gives the file of a backup the list has' {
+        Resolve-BackupFile $root 'savegame3' 'AutoDrive_config 2026-12-18 09-00-00.xml' | Should Be (Join-Path $dir 'AutoDrive_config 2026-12-18 09-00-00.xml')
+    }
+    It 'nothing for names or ids that are no backups' {
+        Resolve-BackupFile $root 'savegame3' '..\..\secret.xml' | Should Be $null
+        Resolve-BackupFile $root '..\x' 'AutoDrive_config 2026-12-18 09-00-00.xml' | Should Be $null
+    }
+    It 'the route of looking at a version' {
+        $r = Get-SavegameRoute 'GET' '/savegame/version/savegame3/AutoDrive_config 2026-12-18 09-00-00.xml'
+        $r.action | Should Be 'version'
+        $r.id | Should Be 'savegame3'
+        $r.name | Should Be 'AutoDrive_config 2026-12-18 09-00-00.xml'
+    }
+}
