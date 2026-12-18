@@ -5,8 +5,10 @@
 # user's Claas Cargos 750 from his mods folder into build/vehicles: both only for the checks, neither is part of the
 # mod or of this repository. A newer game is unpacked again, so the mod is checked against it.
 # -OutDir: where the zip goes. -NoCheck: only build (used by the tests).
+# The version is the git tag lotse-v<number> of the commit it builds (drive-lab/features/versions.feature): without one, or
+# with what the mod is built from changed since, it stops. -Untagged: build anyway, as 0.0.0.0, never to be installed.
 [CmdletBinding()]
-param([string]$OutDir, [switch]$NoCheck)
+param([string]$OutDir, [switch]$NoCheck, [switch]$Untagged)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $modName = 'FS25_Lotse'
@@ -22,8 +24,10 @@ if (-not $lua) { throw 'luajit not found. Install with: winget install DEVCOM.Lu
 "== $modName"
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 New-Item -ItemType Directory -Force $stage, $OutDir | Out-Null
-& $lua (Join-Path $root 'game\build.lua') ($root -replace '\\', '/') ($stage -replace '\\', '/')
-if ($LASTEXITCODE -ne 0) { throw 'game/build.lua failed' }
+$buildArgs = @((Join-Path $root 'game\build.lua'), ($root -replace '\\', '/'), ($stage -replace '\\', '/'))
+if ($Untagged) { $buildArgs += '--untagged' }
+& $lua @buildArgs
+if ($LASTEXITCODE -ne 0) { throw 'game/build.lua failed, see above' }
 & (Join-Path $PSScriptRoot 'make-icon.ps1') -Path (Join-Path $stage 'icon_Lotse.dds') | Out-Null
 
 if (-not $NoCheck) {

@@ -4,9 +4,17 @@ the mod's loader (scripts/Loader.lua), their functions that wait for the next fr
 without coroutines (convert/convert.lua). Nothing of drive-lab/lua is copied or changed by hand. What cannot be
 converted stops the build with the module and the line.
 
-  luajit game/build.lua <repository> <output folder>        (the output folder must exist and be empty)
+  luajit game/build.lua <repository> <output folder> [--untagged]      (the output folder must exist and be empty)
 The zip, the icon and the checks with the game's own code: tools/build-lotse.ps1.
 drive-lab/tests/test_game_loader.lua describes it.
+
+The version (features/versions.feature, decided by the user 2026-12-18): a version is a git tag on main, lotse-v<number>.
+game/FS25_Lotse/modDesc.xml says 0.0.0.0; the build writes the number of the tag on the commit it builds into the modDesc.xml
+it builds. No such tag, or what the mod is built from changed since: the build stops; --untagged builds anyway, as 0.0.0.0,
+never to be installed. drive-lab/tests/test_game_version.lua.
+  Build.version(root, git) -> number, or nil, why        git(args) -> output, ok (nil: the real git, in root)
+  Build.stamped(modDesc text, number) -> the text with that version
+  Build.main(root, out, { untagged, git }) -> files written, number; or nil, why
 ]]
 
 local Build = {}
@@ -132,11 +140,12 @@ local function makeDir(path)
     os.execute(isWindows and ('mkdir "' .. path:gsub("/", "\\") .. '" 2>nul') or ('mkdir -p "' .. path .. '"'))
 end
 
---- the whole mod but its icon: { [path in the mod] = text }
-function Build.files(root)
+--- the whole mod but its icon: { [path in the mod] = text }; version: what its modDesc.xml says (nil: as it is, 0.0.0.0)
+function Build.files(root, version)
     local mod = root .. "/game/FS25_Lotse"
     local files = Build.generated(root .. "/drive-lab/lua")
     files["modDesc.xml"] = Build.read(mod .. "/modDesc.xml")
+    if version then files["modDesc.xml"] = Build.stamped(files["modDesc.xml"], version) end
     for _, name in ipairs(Build.list(mod .. "/scripts")) do
         files["scripts/" .. name .. ".lua"] = Build.read(mod .. "/scripts/" .. name .. ".lua")
     end
@@ -146,22 +155,83 @@ function Build.files(root)
     return files
 end
 
-function Build.run(root, out)
+---------------------------------------------------------------------------------------------------------------------
+-- the version: the tag
+---------------------------------------------------------------------------------------------------------------------
+
+Build.UNTAGGED = "0.0.0.0"
+Build.TAG = "lotse-v"
+--- what the mod is built from: a change there since the tag and the zip is not what the tag says
+Build.SOURCES = { "game/FS25_Lotse", "drive-lab/lua", "game/build.lua", "game/convert" }
+
+--- the real git, in the repository: -> its output, did it succeed
+local function realGit(root)
+    return function(args)
+        local cmd = string.format('git -C "%s" %s 2>%s && echo __ok__', root, args, isWindows and "nul" or "/dev/null")
+        local pipe = io.popen(cmd)
+        local text = pipe:read("*a")
+        pipe:close()
+        local ok = text:find("__ok__%s*$") ~= nil
+        return (text:gsub("__ok__%s*$", "")), ok
+    end
+end
+
+function Build.version(root, git)
+    git = git or realGit(root)
+    local tag, ok = git('describe --tags --exact-match --match "' .. Build.TAG .. '*" HEAD')
+    tag = tag and tag:match("^%s*(%S+)")
+    if not ok or not tag then
+        return nil, "the commit it is built from has no tag " .. Build.TAG .. "...: a version is a tag on main"
+    end
+    local number = tag:sub(#Build.TAG + 1)
+    if not number:match("^%d+%.%d+%.%d+%.%d+$") then
+        return nil, "the tag " .. tag .. " is no version as the game has them (four numbers: " .. Build.TAG .. "0.1.1.0)"
+    end
+    local changed = git("status --porcelain -- " .. table.concat(Build.SOURCES, " "))
+    local files = {}
+    for line in (changed or ""):gmatch("[^\r\n]+") do files[#files + 1] = line:sub(4) end
+    if #files > 0 then
+        return nil, "changed since the tag " .. tag .. ", not committed: " .. table.concat(files, ", ")
+    end
+    return number
+end
+
+function Build.stamped(text, version)
+    return (text:gsub("(<version>)[^<]*(</version>)", "%1" .. version .. "%2", 1))
+end
+
+function Build.run(root, out, version)
     makeDir(out .. "/scripts")
     makeDir(out .. "/modules")
     makeDir(out .. "/gui")
     local n = 0
-    for path, text in pairs(Build.files(root)) do
+    for path, text in pairs(Build.files(root, version)) do
         write(out .. "/" .. path, text)
         n = n + 1
     end
     return n
 end
 
+function Build.main(root, out, q)
+    q = q or {}
+    local version, why = Build.version(root, q.git)
+    if not version then
+        if not q.untagged then return nil, why .. "; tag it on main first (git tag -a " .. Build.TAG .. "<number>), or --untagged" end
+        version = Build.UNTAGGED
+    end
+    makeDir(out)
+    return Build.run(root, out, version), version
+end
+
 if arg and arg[0] and arg[0]:gsub("\\", "/"):match("game/build%.lua$") then
     local root, out = arg[1], arg[2]
-    assert(root and out, "usage: luajit game/build.lua <repository> <output folder>")
-    print(string.format("  %d files", Build.run((root:gsub("\\", "/")), (out:gsub("\\", "/")))))
+    assert(root and out, "usage: luajit game/build.lua <repository> <output folder> [--untagged]")
+    local n, version = Build.main((root:gsub("\\", "/")), (out:gsub("\\", "/")), { untagged = arg[3] == "--untagged" })
+    if not n then
+        io.stderr:write("game/build.lua: " .. version .. "\n")
+        os.exit(1)
+    end
+    print(string.format("  %d files, version %s", n, version))
 end
 
 return Build
