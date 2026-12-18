@@ -27,11 +27,11 @@ Feature: Mowing: the mowers cut the grass, then the rakes lay it into swaths
     Then it has no role there, and its window says that it is of no use for this work
     And a mower put into an order "harvest" has no role there either
 
-  Scenario: The work follows from the rig  [TestPlaces.testMowing, TestDesk.testAMowingOrder, TestGameWindows.testMowersRakesAndGrass]
-    Given there is no order yet
-    When the player opens the window in a mower rig
-    Then the Lotse suggests an order "mow" for the field it stands on, if there is grass ready to mow, otherwise for the
-      nearest field that has
+  Scenario: The work follows from the rig  [TestPlaces.testMowing, TestDesk.testAMowingOrder, TestDesk.testMowingIsAWorkToChooseWhereGrassStands, TestGameWindows.testMowersRakesAndGrass]
+    Given the player has chosen a field on the map where grass is ready to mow
+    When he opens the window in a mower rig
+    Then the work is "mow", and nothing else can be chosen: the mower decides it
+    And in a rig without a mower or a harvester he can choose mowing, as well as chopping the grass
     And nothing is hauled, so the order needs no silo
 
   Scenario: No mower, no start  [TestOrder.testMowingStartsWithAMowerOrARake, TestDesk.testWhyMowingCannotStart]

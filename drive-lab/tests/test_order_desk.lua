@@ -698,15 +698,16 @@ local function meadow()
     there.rigs[#there.rigs + 1] = { id = "m", machine = "1000 Vario + GMD 8730", kind = "mower", capacity = 0, x = 600, z = 0 }
     there.rigs[#there.rigs + 1] = { id = "r", machine = "1000 Vario + TOP 1403", kind = "rake", capacity = 0, x = 610, z = 0 }
     there.fields[#there.fields + 1] = field(14, 600, GRASS)
-    return desk({ world = there })
+    return desk({ world = there, field = 14 })
 end
 
 -- Scenario: The work follows from the rig
 function TestDesk:testAMowingOrder()
     local d = meadow()
     local w = sit(d, "m")
-    lu.assertEquals(say(w.order), "Vorschlag: Feld 14 · Gras mähen")
+    lu.assertEquals(say(w.order), "Feld 14 · Gras mähen", "the mower decides the work")
     lu.assertEquals(say(w.rig.doing), "Dieses Gespann würde mähen")
+    lu.assertEquals(#w.work.names, 1)
     d:press("first")
     lu.assertEquals(say(sit(d, "r").rig.doing), "Dieses Gespann würde das Gras zu Schwaden legen")
     d:press("first")
@@ -720,6 +721,15 @@ function TestDesk:testAMowingOrder()
     lu.assertTrue(w.buttons.start.on)
     d:press("start")
     lu.assertEquals(d.crews.said, { "start" })
+end
+
+-- Scenario: The work follows from the rig
+function TestDesk:testMowingIsAWorkToChooseWhereGrassStands()
+    local d = meadow()
+    local w = sit(d, "f1")
+    local names = {}
+    for i, text in ipairs(w.work.names) do names[i] = say(text) end
+    lu.assertEquals(names, { "Häckseln", "Mähen" }, "grass: chopped standing, or mown")
 end
 
 -- Scenario: What does not fit has no role
