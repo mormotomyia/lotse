@@ -1630,19 +1630,27 @@ end
 -- operations: what the page sends, replayed on the base network
 ---------------------------------------------------------------------------------------------------------------------
 
+--- "prev" in an operation: the last node the operations before it made (the page does not know new ids yet)
+local function resolve(g, id)
+    if id ~= "prev" then return id end
+    if g.lastCreated == nil then error("kein Punkt davor", 0) end
+    return g.lastCreated
+end
+
 local OPS = {
     road = function(g, op) return ADEdit.road(g, op) end,
     node = function(g, op)
         -- a node of its own at x, z; with `from`, linked from that one (kind: "one" default, "dual", "reverse")
-        if op.from ~= nil and not g.byId[op.from] then error("keinen Punkt " .. tostring(op.from), 0) end
+        local from = op.from ~= nil and resolve(g, op.from) or nil
+        if from ~= nil and not g.byId[from] then error("keinen Punkt " .. tostring(from), 0) end
         local id = ADEdit.addNode(g, op.x, op.z, op.flags or 0)
-        if op.from ~= nil then ADEdit.link(g, op.from, id, op.kind or "one") end
+        if from ~= nil then ADEdit.link(g, from, id, op.kind or "one") end
         return { created = { id } }
     end,
     move = function(g, op) ADEdit.moveNode(g, op.id, op.x, op.z); return {} end,
     delete = function(g, op) ADEdit.deleteNodes(g, op.nodes or { op.id }); return {} end,
     deleteEdge = function(g, op) ADEdit.unlink(g, op.a, op.b); return {} end,
-    link = function(g, op) ADEdit.link(g, op.a, op.b, op.kind or "one"); return {} end,
+    link = function(g, op) ADEdit.link(g, resolve(g, op.a), resolve(g, op.b), op.kind or "one"); return {} end,
     edgeKind = function(g, op) ADEdit.setEdgeKind(g, op.a, op.b, op.kind); return {} end,
     marker = function(g, op) ADEdit.setMarker(g, op.id, op.name, op.group); return {} end,
     unmarker = function(g, op) ADEdit.removeMarker(g, op.id); return {} end,
@@ -1675,6 +1683,7 @@ function ADEdit.replay(g, ops)
         local ok, r = pcall(ADEdit.apply, g, op)
         if ok then
             results[i] = r
+            if r.created and #r.created > 0 then g.lastCreated = r.created[#r.created] end
         else
             if before then
                 g.nodes, g.byId, g.markers, g.nextId = before.nodes, before.byId, before.markers, beforeNext

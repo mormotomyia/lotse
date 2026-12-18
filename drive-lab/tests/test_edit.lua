@@ -918,3 +918,27 @@ function TestEditPlacing:testFromANodeThatIsNotThereChangesNothing()
     lu.assertNotNil(r[1].error)
     lu.assertNil(g.byId[2])
 end
+
+--- the page does not know a new node's id before the server answers: "prev" is the node the operation before made
+function TestEditPlacing:testPrevIsTheNodeTheOperationBeforeMade()
+    local n = net()
+    local a, b = n:node(0, 0), n:node(100, 0)
+    local g = n:graph()
+    local r = ADEdit.replay(g, {
+        { op = "node", x = 0, z = 10, from = a },
+        { op = "node", x = 0, z = 20, from = "prev", kind = "dual" },
+        { op = "link", a = "prev", b = b, kind = "one" },
+    })
+    lu.assertNil(r[2].error)
+    lu.assertNil(r[3].error)
+    lu.assertEquals(AD.edgeKind(g, 3, 4), "dual")
+    lu.assertEquals(AD.edgeKind(g, 4, b), "one")
+end
+
+function TestEditPlacing:testPrevWithNothingMadeBeforeChangesNothing()
+    local n = net()
+    local a = n:node(0, 0)
+    local g = n:graph()
+    local r = ADEdit.replay(g, { { op = "link", a = "prev", b = a } })
+    lu.assertNotNil(r[1].error)
+end
