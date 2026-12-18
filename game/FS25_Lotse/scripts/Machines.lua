@@ -12,6 +12,11 @@ drive-lab/tests/test_game_machines.lua.
      machine:work(wants { work, header }) ; machine:read(reads)            each frame; reads.headerDown, reads.loads
      machine:rest()                                                        header up, turned off
      machine.header, machine.speed (m/s it may harvest at)
+  Lotse.Machines.mower(vehicle) -> machine, or nil, why                  its mowers: what hangs on it, or itself (features/mowing.feature)
+     machine:work(wants { work, lower, fold }) ; machine:read(reads)      each frame; reads.down (all of them down and turned on),
+                                                                           reads.folded
+     machine:rest()                                                        up, turned off
+     machine.tools ({ object, joint }), machine.speed (m/s it may mow at)
   Lotse.Machines.wagon(vehicle, fillType) -> machine, or nil, why
      machine:work(wants { unload, looks }) ; machine:read(reads)           reads.fill, reads.can, reads.open; machine.capacity
      machine:rest()
@@ -124,6 +129,94 @@ function Chopper:rest()
     self:lower(false)
     if vehicle:getIsTurnedOn() then vehicle:setIsTurnedOn(false) end
     if vehicle.spec_dischargeable.forcedFillTypeIndex ~= nil then vehicle:setForcedFillTypeIndex(nil) end
+end
+
+---------------------------------------------------------------------------------------------------------------------
+-- the mower: front and rear on a tractor, or a self-propelled one (features/mowing.feature)
+---------------------------------------------------------------------------------------------------------------------
+
+local Mower = {}
+Mower.__index = Mower
+
+function Machines.mower(vehicle)
+    local tools = {}
+    if vehicle.spec_mower ~= nil then tools[#tools + 1] = { object = vehicle } end
+    for _, implement in ipairs(vehicle:getAttachedImplements()) do
+        local object = implement.object
+        if object ~= nil and object.spec_mower ~= nil then tools[#tools + 1] = { object = object, joint = implement.jointDescIndex } end
+    end
+    if #tools == 0 then return nil, "it has no mower" end
+    local self = setmetatable({ vehicle = vehicle, tools = tools }, Mower)
+    local speed = vehicle:getRawSpeedLimit()
+    for _, t in ipairs(tools) do
+        if t.object.getRawSpeedLimit ~= nil then speed = math.min(speed, t.object:getRawSpeedLimit()) end
+    end
+    self.speed = speed / 3.6
+    return self
+end
+
+--- a tool down or up: its joint on the tractor, and where it is lifted by folding it half, that (a butterfly mower's headland position)
+local function lower(vehicle, t, down)
+    local object = t.object
+    if t.joint ~= nil then
+        local joint = vehicle:getAttacherJointByJointDescIndex(t.joint)
+        if joint.allowsLowering and joint.moveDown ~= down and object:getAllowsLowering() then vehicle:setJointMoveDown(t.joint, down, false) end
+    end
+    if object.spec_foldable ~= nil and object:getIsUnfolded() and object:getIsFoldMiddleAllowed() and t.middle ~= down then
+        t.middle = down
+        object:setFoldMiddleState(down)
+    end
+end
+
+--- is it down, really (not on its way)
+local function isDown(vehicle, t)
+    if t.object.getIsLowered ~= nil and not t.object:getIsLowered(true) then return false end
+    if t.joint == nil then return true end
+    return not vehicle:getAttacherJointByJointDescIndex(t.joint).isMoving
+end
+
+function Mower:work(wants)
+    if wants.fold then return self:fold() end
+    if not wants.work then return self:rest() end
+    local ready = true
+    for _, t in ipairs(self.tools) do ready = unfold(t.object) and ready end
+    if not ready then return end
+    for _, t in ipairs(self.tools) do
+        local object = t.object
+        if not object:getIsTurnedOn() and object:getCanBeTurnedOn() then object:setIsTurnedOn(true) end
+        lower(self.vehicle, t, wants.lower == true)
+    end
+end
+
+function Mower:read(reads)
+    local down = true
+    for _, t in ipairs(self.tools) do down = down and isDown(self.vehicle, t) and t.object:getIsTurnedOn() end
+    reads.down = down
+    -- (folded for the road: none of them is unfolded any more)
+    local folded = true
+    for _, t in ipairs(self.tools) do
+        if t.object.spec_foldable ~= nil and t.object:getIsUnfolded() then folded = false end
+    end
+    reads.folded = folded
+end
+
+function Mower:rest()
+    for _, t in ipairs(self.tools) do
+        lower(self.vehicle, t, false)
+        if t.object:getIsTurnedOn() then t.object:setIsTurnedOn(false) end
+    end
+end
+
+--- at the end: up, turned off, folded for the road
+function Mower:fold()
+    self:rest()
+    for _, t in ipairs(self.tools) do
+        local object, foldable = t.object, t.object.spec_foldable
+        if foldable ~= nil then
+            local direction = -foldable.turnOnFoldDirection
+            if foldable.foldMoveDirection ~= direction and object:getIsFoldAllowed(direction, false) then object:setFoldDirection(direction) end
+        end
+    end
 end
 
 ---------------------------------------------------------------------------------------------------------------------

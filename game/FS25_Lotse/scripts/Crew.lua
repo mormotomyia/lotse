@@ -39,6 +39,8 @@ function Crew.new()
         local machine
         if reader.model.kind == "chopper" then
             machine, why = Crew.machines.chopper(vehicle)
+        elseif reader.model.kind == "mower" then
+            machine, why = Crew.machines.mower(vehicle)
         else
             machine, why = Crew.machines.wagon(vehicle, fillType)
         end
@@ -53,6 +55,7 @@ function Crew.new()
 
     function game.field(order, chopper)
         local machine, model = chopper.game.machine, chopper.vehicle
+        if order.work == "mow" then return Lotse.FieldReader.grass(order.field.id, machine, { x = model.x, z = model.z }) end
         return Lotse.FieldReader.map(order.field.id, machine.header, { x = model.x, z = model.z }, model.headerWidth)
     end
 
@@ -150,6 +153,8 @@ function Crew.new()
         local machine, wants = rig.game.machine, rig.wants or {}
         if rig.game.reader.model.kind == "chopper" then
             machine:work(wants, rig.game.fillType)
+        elseif rig.game.reader.model.kind == "mower" then
+            machine:work(wants)
         elseif wants.tip ~= nil then
             -- a bunker silo: it tips to the ground while it drives, as the player's key does (Lotse.BunkerSilos); where the game
             -- does not let it, it says why

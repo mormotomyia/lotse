@@ -128,6 +128,61 @@ function TestGameCrew:testAnOrderDrivesRealVehicles()
     lu.assertEquals(problems, {})
 end
 
+--- features/mowing.feature: a Fendt 1000 Vario with a Kuhn GMD 8730 behind it, an order to mow a field of 120 x 200 m; what the zip
+--- cannot run in place: the mower (Machines: down when asked, folded at once) and the grass (FieldReader.grass)
+-- Scenario: One mower: the headland first, then lanes back and forth
+function TestGameCrew:testAnOrderToMowDrivesARealMower()
+    if not SOURCE or not FOLDER then lu.skip("no game (tools/build-lotse.ps1)") end
+    local game = Game.new(SOURCE)
+    Gui.install(game, { folder = FOLDER, files = Build.files(ROOT) })
+    Farm.install(game, FOLDER)
+    local env = game.loadMod("FS25_Lotse", Build.files(ROOT))
+    for _, listener in ipairs(game.listeners) do listener:loadMap("map") end
+    local function base(path, specs)
+        return Vehicle.load(game, { xml = FOLDER .. "/data/vehicles/" .. path .. ".xml", i3d = FOLDER .. "/data/vehicles/" .. path .. ".i3d",
+                                    specs = specs })
+    end
+    local tractor = base("fendt/vario1000/vario1000")
+    Vehicle.attach(game, tractor, base("kuhn/gmd8730/gmd8730", { "spec_mower" }), "implement")
+    local reader = assert(env.Lotse.VehicleReader.new(tractor))
+    lu.assertEquals(reader.model.kind, "mower")
+    local pose = { x = 75, z = -20, yaw = 0 }
+    local motion = Vehicle.Motion.new(game, tractor, Vehicles.mower(pose, { tractor = "fendt1050", tools = reader.model.tools }), pose)
+    local down = {}
+    env.Lotse.Crew.machines = {
+        mower = function() return { speed = 15 / 3.6, tools = {}, rest = function() end,
+                                    work = function(_, wants) down.lower, down.fold = wants.lower, wants.fold end,
+                                    read = function(_, reads) reads.down, reads.folded = down.lower == true, down.fold == true end } end,
+    }
+    env.Lotse.FieldReader.grass = function(_, _, from)
+        return { points = { { x = -60, z = 0 }, { x = 60, z = 0 }, { x = 60, z = 200 }, { x = -60, z = 200 } }, from = from,
+                 isFree = function() return true end, stands = function(x, z) return x > -60 and x < 60 and z > 0 and z < 200 end }
+    end
+    local Order = env.Lotse.require("order.Order")
+    local order = Order.new({ field = { id = 1, name = "1" }, work = "mow" })
+    order:add({ id = tractor:getUniqueId(), kind = "mower", capacity = 0 })
+    lu.assertTrue(order:start())
+    local ok, why = env.Lotse.crews.start(order)
+    lu.assertTrue(ok, why)
+    lu.assertEquals(#game.G.g_currentMission.aiSystem.activeJobs, 1)
+    local work = env.Lotse.crews.workOf(order)
+    local id = tractor:getUniqueId()
+    local from = { x = motion.truth.x, z = motion.truth.z }
+    play(game, { motion }, 300, function() return work:does(id) == "mows" end)
+    lu.assertEquals(work:does(id), "mows", tostring(work.why))
+    lu.assertEquals(env.Lotse.crews.stateOf(order, id), "works")
+    lu.assertTrue(down.lower, "its mower is down")
+    lu.assertTrue((motion.truth.x - from.x) ^ 2 + (motion.truth.z - from.z) ^ 2 > 25, "it has driven to where it begins")
+    env.Lotse.crews.stop(order)
+    play(game, { motion }, 0.1)
+    lu.assertEquals(#game.G.g_currentMission.aiSystem.activeJobs, 0)
+    local problems = {}
+    for _, l in ipairs(game.log) do
+        if l.level:lower():find("warning") or l.level:lower():find("error") then problems[#problems + 1] = l.level .. ": " .. l.text end
+    end
+    lu.assertEquals(problems, {})
+end
+
 --- a rig's id is the vehicle's unique id on both sides: the windows' (Lotse.Rigs) and the crews' (Lotse.Crew)
 function TestGameCrew:testTheWindowsAndTheCrewsKnowARigByTheSameId()
     local game, env, vehicles = crew()

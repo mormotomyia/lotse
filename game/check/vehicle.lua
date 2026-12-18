@@ -448,11 +448,13 @@ function Motion:put()
     Scene.place(self.vehicle.rootNode, t.x - c * self.centreX - s * self.centreZ, t.z + s * self.centreX - c * self.centreZ, t.yaw,
                 self.vehicle.components)
     if self.trailer then
+        -- (a tool on the three-point hitch, a mower: it turns with the tractor)
+        local yaw = t.trailerYaw or t.yaw
         local input = self.trailer.spec_attachable.attacherJoint.node
-        Scene.place(self.trailer.rootNode, 0, 0, t.trailerYaw)
+        Scene.place(self.trailer.rootNode, 0, 0, yaw)
         local hx, _, hz = G.getWorldTranslation(self.joint)
         local ix, _, iz = G.getWorldTranslation(input)
-        Scene.place(self.trailer.rootNode, hx - ix, hz - iz, t.trailerYaw, self.trailer.components)
+        Scene.place(self.trailer.rootNode, hx - ix, hz - iz, yaw, self.trailer.components)
     end
 end
 

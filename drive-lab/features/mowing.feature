@@ -39,11 +39,12 @@ Feature: Mowing: the mowers cut the grass, then the rakes lay it into swaths
     Then it cannot be started, and the window says that a mower is missing
     And where the whole field lies mown already the rake alone may start it, and a mower alone may not: a rake is missing
 
-  # (2026-12-18: until the way over the field is built)
-  Scenario: The Lotse does not drive mowers yet  [TestCrewsCalls.testWhatItDoesNotStart]
-    Given an order "mow" that could start
+  # (2026-12-18: one mower is driven; several and the rakes are not built yet)
+  Scenario: What the Lotse does not drive yet  [TestCrewsCalls.testWhatItDoesNotStart, TestMowingWork.testAnOrderToMowThroughTheCrews]
+    Given an order "mow" with two mowers in it, or with rakes only
     When the player starts it
-    Then it does not start, and the window says that the Lotse cannot drive mowers and rakes yet
+    Then it does not start, and the window says that so far the Lotse drives one mower per order, or no rakes
+    And an order with one mower and a rake starts: the mower mows, the rake stays where it is
 
   # (the player has mown by hand, or the mowers have finished an earlier order)
   @wanted
@@ -52,8 +53,7 @@ Feature: Mowing: the mowers cut the grass, then the rakes lay it into swaths
     When the player starts an order "mow" with only rakes in it
     Then the rakes lay the grass into swaths, as after mowing
 
-  @wanted
-  Scenario: One mower: the headland first, then lanes back and forth  [wanted]
+  Scenario: One mower: the headland first, then lanes back and forth  [TestMow.testAsManyRoundsAsItNeedsToTurnIn, TestMow.testTheHeadlandFirstThenLanesAlongTheLongSide, TestMow.testDrivenEverySquareMetreIsMown, TestMowingWork, TestGameVehicle.testATractorWithMowersFrontAndRear, TestGameCrew.testAnOrderToMowDrivesARealMower]
     Given an order "mow" with one mower 9 m wide
     When it is started
     Then the mower drives to the field and mows round its edge, as many rounds as it needs to turn in
@@ -61,6 +61,9 @@ Feature: Mowing: the mowers cut the grass, then the rakes lay it into swaths
     And then it mows straight lanes back and forth along the long side, turning on the headland
     And every square metre of grass is mown, the lanes overlap by at most 0.3 m
     And no wheel of it is on grass that still stands, except where its own mower cuts in front of it
+    And where it does not mow it drives 6.5 km/h at most (faster, it swings past the next lane out of its bend)
+    And its tools are down where it mows: it waits for them where they are not yet
+    And at the end it folds them where it stands
 
   # (the user, 2026-12-18, seeing it back up at the end of every lane: "leave out a lane, that is much smarter")
   Scenario: Lanes: one left out, no backing up at their ends  [TestMow.testItLeavesOutEveryOtherLaneAndTurnsForwards, TestMow.testDrivenEverySquareMetreIsMown]

@@ -9,6 +9,8 @@ A field of the game as work.FieldShape needs it. drive-lab/tests/test_game_field
   Lotse.FieldReader.at(x, z) -> the id of the field there, or nil
   Lotse.FieldReader.map(id, header, chopper { x, z }) -> map (what FieldShape.of takes), or nil, why
      header: the chopper's header (its Cutter), for what it can harvest and how much of it comes into the wagon
+  Lotse.FieldReader.grass(id, mower, from { x, z }) -> map as work.Mowing takes it, or nil, why (features/mowing.feature)
+     mower: Lotse.Machines.mower's (its tools: what each mows, Mower's fruitTypeConverters); stands: grass ready to mow there
 
 What is read: the polygon the map has for the field (Courseplay: CpFieldUtil.getFieldPolygon; a field enlarged by ploughing is
 bigger than that: not seen); the crop by FSDensityMapUtil.getFruitTypeIndexAtWorldPos, one place at a time; whatever stands beside
@@ -78,6 +80,32 @@ local function cropOf(points)
         end
     end
     return nil
+end
+
+function FieldReader.grass(id, mower, from)
+    local field = fieldOf(id)
+    if field == nil then return nil, "there is no such field" end
+    local points = pointsOf(field)
+    if #points < 3 then return nil, "the map has no outline for this field" end
+    local desc, growth = cropOf(points)
+    if desc == nil then return nil, "nothing grows on the field" end
+    local mows = false
+    for _, t in ipairs(mower.tools) do
+        local spec = t.object.spec_mower
+        mows = mows or (spec ~= nil and spec.fruitTypeConverters[desc.index] ~= nil)
+    end
+    if not mows then return nil, "the mower does not mow what grows there" end
+    -- (the game's mowers take it where it is ready to harvest, Mower.lua:224-228)
+    local least, most = desc.minHarvestingGrowthState, desc.maxHarvestingGrowthState
+    if growth < least or growth > most then return nil, "the grass is not ready to mow" end
+    local index = desc.index
+    return {
+        points = points, from = { x = from.x, z = from.z }, isFree = isFree,
+        stands = function(x, z)
+            local fruit, state = FSDensityMapUtil.getFruitTypeIndexAtWorldPos(x, z)
+            return fruit == index and state ~= nil and state >= least and state <= most
+        end,
+    }
 end
 
 function FieldReader.map(id, header, chopper, width)

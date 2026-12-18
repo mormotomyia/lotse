@@ -20,6 +20,7 @@ local KEYS = {
     ["its trailer has a front axle that turns with the drawbar"] = "troubleTurntable",
     ["its trailer has no axle behind the hitch"] = "troubleNoAxle",
     ["a harvester with a trailer"] = "troubleHarvesterTrailer",
+    ["a mower with a trailer"] = "troubleMowerTrailer",
 }
 Troubles.KEYS = KEYS
 

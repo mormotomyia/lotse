@@ -44,7 +44,7 @@ local Crews = {}
 local STATE = {
     prepares = "waits", waits = "waits", waiting = "waits", yard = "waits", rejoins = "waits", away = "waits", spare = "waits", parked = "waits",
     toItsPlace = "toField",
-    harvests = "works", turns = "works", pipe = "works", behind = "works", toEdge = "works", mows = "works",
+    harvests = "works", turns = "works", pipe = "works", behind = "works", toEdge = "works", mows = "works", folds = "works",
     leaving = "toSilo", toSilo = "toSilo", unloads = "unloads",
     road = "comesBack", coming = "comesBack", back = "comesBack",
 }

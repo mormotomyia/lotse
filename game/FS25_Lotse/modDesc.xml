@@ -159,6 +159,10 @@
         <text name="lotse_whyOneMower"><en>So far the Lotse drives one mower per order.</en><de>Bisher fährt der Lotse ein Mähwerk je Auftrag.</de></text>
         <text name="lotse_whyNoRakesYet"><en>The Lotse cannot drive rakes yet.</en><de>Schwader fährt der Lotse noch nicht.</de></text>
         <text name="lotse_whyMowerNoPause"><en>A mower cannot be paused yet.</en><de>Ein Mähwerk kann noch nicht angehalten werden.</de></text>
+        <text name="lotse_whyMowerWrongCrop"><en>The mower does not mow what grows there.</en><de>Das Mähwerk mäht nicht, was dort wächst.</de></text>
+        <text name="lotse_whyGrassNotReady"><en>The grass is not ready to mow.</en><de>Das Gras ist noch nicht mähreif.</de></text>
+        <text name="lotse_whyNoMower"><en>It has no mower.</en><de>Es hat kein Mähwerk.</de></text>
+        <text name="lotse_troubleMowerTrailer"><en>A mower with a trailer behind it cannot be driven yet.</en><de>Ein Mähwerk mit Anhänger dahinter fährt der Lotse noch nicht.</de></text>
         <text name="lotse_whyTooSmallToMow"><en>The field is too small for this mower.</en><de>Das Feld ist zu klein für dieses Mähwerk.</de></text>
         <text name="lotse_whyOnlyUnloadersJoin"><en>Only unloaders can join an order at work so far.</en><de>In einen laufenden Auftrag kommen bisher nur Abfahrer.</de></text>
         <text name="lotse_whyNotRunning"><en>The order is not at work.</en><de>Der Auftrag läuft nicht.</de></text>

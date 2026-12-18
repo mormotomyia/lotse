@@ -36,7 +36,7 @@ function TestMowingWork:testFromBesideTheFieldUntilNothingStands()
     lu.assertEquals(r.work.phase, "done", tostring(r.work.why))
     local left = r.grass:uncut()
     lu.assertTrue(#left == 0, #left .. " squares stand, the first at " .. (left[1] and (left[1].x .. " " .. left[1].z) or ""))
-    lu.assertEquals(r.seen, { prepares = true, toItsPlace = true, mows = true, turns = true, none = true })
+    lu.assertEquals(r.seen, { prepares = true, toItsPlace = true, mows = true, turns = true, folds = true, none = true })
     -- at the end it folds its tools and stands
     lu.assertEquals(r.rig.wants, { work = false, lower = false, fold = true })
     lu.assertEquals(r.rig.command.speed, 0)

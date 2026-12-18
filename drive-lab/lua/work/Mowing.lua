@@ -11,7 +11,8 @@ update, and does what it wants.
   approach    it drives to where it begins (work.Approach)
   work        along its way: its tools down along each pass, at most turnSpeed where it does not mow; where its tools are to
               be down and are not yet, it waits for them
-  done        nobody drives any more; it folds its tools
+  folds       it stands and folds its tools for the road, until they are (reads.folded) or `folding` s have gone by
+  done        nobody drives any more
   failed      why says why
   stopped     the player has stopped it
 
@@ -19,10 +20,10 @@ Mowing.new(q) -> work
   q = { map (work.FieldShape.of's: points, stands), or block = { x0, x1, z0, z1 } (the grass, in the frame the mower is read in)
         mower = rig { id, name, vehicle (sim.Vehicles.mower, where it is), make(pose), state { pose }, speed (m/s it may mow at) },
         seenFrom(at): from now on the mower is read as seen from there (the field's frame) }
-work:update(dt)        each frame, after the mower was read: rig.reads.down (its tools are down and turned on)
+work:update(dt)        each frame, after the mower was read: rig.reads.down (its tools are down and turned on), folded
   and then rig.command = { curvature, speed } (nil: it is not driven), rig.wants = { work (unfolded and turned on), lower
   (its tools down), fold (at the end) }
-work:stop(), work:rig(id), work:does(id) ("prepares", "toItsPlace", "mows", "turns", nil), work.rigs, work.phase, work.why,
+work:stop(), work:rig(id), work:does(id) ("prepares", "toItsPlace", "mows", "turns", "folds", nil), work.rigs, work.phase, work.why,
 work.plan (team.Mow's, once there is one)
 work:pause(id), work:goOn(id), work:replace(id), work:add(rig): not for a mower yet -> false, why
 ]]
@@ -38,6 +39,7 @@ Mowing.__index = Mowing
 Mowing.DEFAULTS = {
     gap = 0.5,              -- m its way to where it begins keeps to what is in the way
     speed = 15 / 3.6,       -- m/s it mows at, at most (the machine may say less)
+    folding = 20,           -- s it folds at most at the end
 }
 
 function Mowing.new(q)
@@ -71,7 +73,7 @@ function Mowing:prepare()
         local rect, why = FieldShape.rectangle(self.map.points)
         if not rect then return nil, why end
         local standing = FieldShape.look(rect, self.map.stands)
-        if not standing then return nil, "nothing stands on the field" end
+        if not standing then return nil, "nothing stands on the field any more" end
         local at = { x = rect.x, z = rect.z, yaw = rect.yaw }
         if self.seenFrom then self.seenFrom(at) end
         self.at = at
@@ -108,7 +110,7 @@ function Mowing:update(dt)
         m.command, m.wants = { curvature = 0, speed = 0 }, { work = true, lower = false }
         if not self.job.done then return end
         local result = self.job.result
-        if not result[1] then return self:fail(result[2] or "no way for it") end
+        if not result[1] then return self:fail(result[2] or "no way found") end
         self.plan, self.course = result[1], result[2]
         self.driver = Driver.new(m.vehicle, result[3], { speed = math.min(self.D.speed, m.speed or self.D.speed) })
         self.phase = "approach"
@@ -122,10 +124,12 @@ function Mowing:update(dt)
     end
     if self.phase == "work" then
         self:drive(dt, self.driver, self.plan.turnSpeed)
-        if self.driver:isFinished() then self.phase = "done" end
+        if self.driver:isFinished() then self.phase, self.folding = "folds", 0 end
     end
-    if self.phase == "done" then
+    if self.phase == "folds" then
         m.command, m.wants = { curvature = 0, speed = 0 }, { work = false, lower = false, fold = true }
+        self.folding = self.folding + dt
+        if m.reads.folded or self.folding >= self.D.folding then self.phase = "done" end
     end
 end
 
@@ -133,6 +137,7 @@ function Mowing:does(id)
     if id ~= self.mower.id then return nil end
     if self.phase == "preparing" then return "prepares" end
     if self.phase == "approach" then return "toItsPlace" end
+    if self.phase == "folds" then return "folds" end
     if self.phase ~= "work" then return nil end
     local sec = self.driver.course.sections[self.driver:sectionIndex()]
     return sec and sec.work and "mows" or "turns"
