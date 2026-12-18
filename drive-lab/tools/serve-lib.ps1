@@ -160,7 +160,7 @@ function New-EditSnapshot($list, [string]$id, [string]$editDir) {
     $file = Resolve-NetworkFile $list $id
     if (-not $file) { return $null }
     New-Item -ItemType Directory -Force $editDir | Out-Null
-    Get-ChildItem $editDir -File -Filter '*.xml' | Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-1) } |
+    Get-ChildItem $editDir -File | Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-1) } |
         Remove-Item -ErrorAction SilentlyContinue
     $bytes = New-Object byte[] 8
     (New-Object System.Security.Cryptography.RNGCryptoServiceProvider).GetBytes($bytes)
@@ -172,6 +172,7 @@ function New-EditSnapshot($list, [string]$id, [string]$editDir) {
         $ms = New-Object System.IO.MemoryStream
         $fs.CopyTo($ms)
         [System.IO.File]::WriteAllBytes((Join-Path $editDir "$token.xml"), $ms.ToArray())
+        [System.IO.File]::WriteAllText((Join-Path $editDir "$token.base"), $id)      # which network it is a copy of
     } finally {
         $fs.Close()
     }
@@ -247,4 +248,145 @@ function Save-EditedNetwork([string]$lua, [string]$lab, [string]$network, [strin
     } finally {
         Remove-Item $tmp -ErrorAction SilentlyContinue
     }
+}
+
+# ---------------------------------------------------------------------------------------------------------------
+# saving into the savegame, backups, the FS25 lock and stopping when idle (decided by the user 2026-12-18,
+# features/network_editor_start.feature). AutoDrive reads its AutoDrive_config.xml only when a savegame is loaded and
+# writes it again whenever the game saves: so nothing is written while FS25 runs, and before writing, the file the
+# editor replaces is backed up (the newest 10 per savegame are kept).
+
+$script:GameProcessNames = @('FarmingSimulator2025Game', 'FarmingSimulator2025')
+
+# whether one of these processes runs (by default FS25's)
+function Test-GameRunning([string[]]$names = $script:GameProcessNames) {
+    foreach ($n in $names) {
+        if (Get-Process -Name $n -ErrorAction SilentlyContinue) { return $true }
+    }
+    return $false
+}
+
+# whether the server should stop: nothing from the page for longer than $seconds (0: never)
+function Test-IdleTimeout([datetime]$lastSeen, [datetime]$now, [int]$seconds) {
+    if ($seconds -le 0) { return $false }
+    return ($now - $lastSeen).TotalSeconds -gt $seconds
+}
+
+# the routes of this part: POST /savegame/save, POST /savegame/restore, GET /savegame/backups/<id>, POST /alive
+function Get-SavegameRoute([string]$method, [string]$path) {
+    if ($method -eq 'POST' -and $path -eq '/savegame/save') { return [pscustomobject]@{ action = 'save'; id = $null } }
+    if ($method -eq 'POST' -and $path -eq '/savegame/restore') { return [pscustomobject]@{ action = 'restore'; id = $null } }
+    if ($method -eq 'POST' -and $path -eq '/alive') { return [pscustomobject]@{ action = 'alive'; id = $null } }
+    if ($method -eq 'GET' -and $path -match '^/savegame/backups/(.+)$') { return [pscustomobject]@{ action = 'backups'; id = $Matches[1] } }
+    return $null
+}
+
+# the SHA-256 of a file (read with sharing: the game may have it open), '' when it is missing
+function Get-FileSha([string]$file) {
+    if (-not (Test-Path $file -PathType Leaf)) { return '' }
+    $fs = New-Object System.IO.FileStream($file, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read,
+                                          [System.IO.FileShare]'ReadWrite, Delete')
+    try {
+        $sha = [System.Security.Cryptography.SHA256]::Create()
+        return -join ($sha.ComputeHash($fs) | ForEach-Object { $_.ToString('x2') })
+    } finally {
+        $fs.Close()
+    }
+}
+
+# a copy of $file in $dir as "AutoDrive_config <yyyy-MM-dd HH-mm-ss>.xml" (" (2)" … when that exists); then only the
+# newest $keep are kept. The backup's path
+function New-Backup([string]$file, [string]$dir, [int]$keep = 10, [datetime]$now = (Get-Date)) {
+    New-Item -ItemType Directory -Force $dir | Out-Null
+    $stem = 'AutoDrive_config ' + $now.ToString('yyyy-MM-dd HH-mm-ss')
+    $target = Join-Path $dir "$stem.xml"
+    for ($i = 2; Test-Path $target; $i++) { $target = Join-Path $dir "$stem ($i).xml" }
+    [System.IO.File]::WriteAllBytes($target, [System.IO.File]::ReadAllBytes($file))
+    $all = @(Get-ChildItem $dir -File -Filter 'AutoDrive_config *.xml' | Sort-Object Name -Descending)
+    if ($all.Count -gt $keep) { $all[$keep..($all.Count - 1)] | Remove-Item -ErrorAction SilentlyContinue }
+    return $target
+}
+
+# a savegame's id is plain (savegameN): its backup folder, $null for anything else
+function Get-BackupDir([string]$backupRoot, [string]$id) {
+    if ($id -notmatch '^savegame\d{1,4}$') { return $null }
+    return Join-Path $backupRoot $id
+}
+
+# the backups of one savegame, newest first: [{ name, label }] (label: "18.12.2026 10:30:00")
+function Get-BackupList([string]$backupRoot, [string]$id) {
+    $dir = Get-BackupDir $backupRoot $id
+    if (-not $dir -or -not (Test-Path $dir -PathType Container)) { return @() }
+    $list = @()
+    foreach ($f in (Get-ChildItem $dir -File -Filter 'AutoDrive_config *.xml' | Sort-Object Name -Descending)) {
+        $label = $f.Name
+        if ($f.Name -match '^AutoDrive_config (\d{4})-(\d\d)-(\d\d) (\d\d)-(\d\d)-(\d\d)( \(\d+\))?\.xml$') {
+            $label = "$($Matches[3]).$($Matches[2]).$($Matches[1]) $($Matches[4]):$($Matches[5]):$($Matches[6])"
+        }
+        $list += [pscustomobject]@{ name = $f.Name; label = $label }
+    }
+    return $list
+}
+
+function ConvertTo-BackupListJson($list) {
+    $items = @($list | ForEach-Object { '{"name":' + (ConvertTo-Json -Compress $_.name) + ',"label":' + (ConvertTo-Json -Compress $_.label) + '}' })
+    return '[' + ($items -join ',') + ']'
+}
+
+function New-Answer([int]$status, [string]$body) { return [pscustomobject]@{ status = $status; body = $body } }
+$script:GameRunningText = 'FS25 läuft. Bitte schließe FS25 zuerst: AutoDrive würde die Änderungen sonst beim nächsten Speichern im Spiel überschreiben.'
+
+# "In den Spielstand speichern": the edited network (snapshot of $token + request) into the savegame it was copied
+# from. { status, body }: 410 unknown editing, 400 not a savegame, 423 FS25 runs, 409 the file changed since it was
+# opened (or since this editor last saved it) and not $force, 500 the edit failed (nothing written), 200 saved
+# { saved, nodes, savegame, backup }
+function Save-IntoSavegame([string]$lua, [string]$lab, [string]$editDir, [string]$token, [string]$request, $list,
+                           [string]$backupRoot, [bool]$gameRunning, [bool]$force) {
+    $snap = Resolve-EditSnapshot $editDir $token
+    if (-not $snap) { return New-Answer 410 '{"error":"Bearbeitung abgelaufen: bitte neu beginnen"}' }
+    $baseFile = Join-Path $editDir "$token.base"
+    $id = if (Test-Path $baseFile) { [System.IO.File]::ReadAllText($baseFile) } else { '' }
+    $target = Resolve-NetworkFile $list $id
+    $entry = @($list | Where-Object { $_.id -ceq $id })
+    if (-not $target -or $entry.Count -eq 0 -or $entry[0].source -ne 'savegame') {
+        return New-Answer 400 '{"error":"Das ist kein Spielstand: in einen Spielstand speichern geht nur mit dem Netz eines Spielstands."}'
+    }
+    if ($gameRunning) { return New-Answer 423 ('{"game":true,"error":' + (ConvertTo-Json -Compress $script:GameRunningText) + '}') }
+    $lastFile = Join-Path $editDir "$token.last"
+    $known = if (Test-Path $lastFile) { [System.IO.File]::ReadAllText($lastFile) } else { Get-FileSha $snap }
+    $now = Get-FileSha $target
+    if ($now -ne $known -and -not $force) {
+        return New-Answer 409 '{"changed":true,"error":"Der Spielstand hat sich geändert, seit du ihn geöffnet hast (das Spiel hat gespeichert)."}'
+    }
+    $tmp = Join-Path $editDir "$token.saving"
+    try {
+        $out = Invoke-LabEdit $lua $lab $snap $request $tmp
+        if ($out -notmatch '"saved":true' -or -not (Test-Path $tmp)) {
+            if (-not $out) { $out = '{"error":"nichts geschrieben"}' }
+            return New-Answer 500 $out
+        }
+        $backup = New-Backup $target (Get-BackupDir $backupRoot $id)
+        [System.IO.File]::WriteAllBytes($target, [System.IO.File]::ReadAllBytes($tmp))
+        [System.IO.File]::WriteAllText($lastFile, (Get-FileSha $target))
+        $nodes = if ($out -match '"nodes":(\d+)') { $Matches[1] } else { 'null' }
+        return New-Answer 200 ('{"saved":true,"nodes":' + $nodes + ',"savegame":' + (ConvertTo-Json -Compress $id) +
+                               ',"backup":' + (ConvertTo-Json -Compress $backup) + '}')
+    } finally {
+        Remove-Item $tmp -ErrorAction SilentlyContinue
+    }
+}
+
+# "zurückholen": a backup ($name, one of Get-BackupList's) back into its savegame; the file it replaces is backed up
+# first. { status, body }: 400 not a savegame, 404 no such backup, 423 FS25 runs, 200 { restored, backup }
+function Restore-Backup($list, [string]$id, [string]$name, [string]$backupRoot, [bool]$gameRunning) {
+    $entry = @($list | Where-Object { $_.id -ceq $id })
+    if ($entry.Count -eq 0 -or $entry[0].source -ne 'savegame') { return New-Answer 400 '{"error":"kein Spielstand"}' }
+    $known = @(Get-BackupList $backupRoot $id | Where-Object { $_.name -ceq $name })
+    if ($known.Count -eq 0) { return New-Answer 404 '{"error":"Diese Sicherung gibt es nicht."}' }
+    if ($gameRunning) { return New-Answer 423 ('{"game":true,"error":' + (ConvertTo-Json -Compress $script:GameRunningText) + '}') }
+    $dir = Get-BackupDir $backupRoot $id
+    $bytes = [System.IO.File]::ReadAllBytes((Join-Path $dir $name))      # read first: the backup below may prune it
+    $backup = New-Backup $entry[0].path $dir
+    [System.IO.File]::WriteAllBytes($entry[0].path, $bytes)
+    return New-Answer 200 ('{"restored":true,"backup":' + (ConvertTo-Json -Compress $backup) + '}')
 }
