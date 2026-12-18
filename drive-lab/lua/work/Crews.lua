@@ -5,13 +5,13 @@ License: GNU General Public License v3.0 or later, see LICENSE.
 
 The table of calls the order window has for whoever drives (order.Desk, CREWS; features/crew_in_game.feature): Lotse.crews in
 the mod. An order of order.Order (with field, crop, fill, silo as order.Places has them) becomes a work.FieldWork: one chopper,
-as many unloaders as are put in. Not team.Crews, which is several crews on one field.
+as many unloaders as are put in; an order to mow a work.Mowing: one mower. Not team.Crews, which is several crews on one field.
 
 Crews.new(game) -> crews        game: what only the game part can do (game/FS25_Lotse/scripts; a test's simulated world)
    game.rig(id, order) -> rig as work.FieldWork takes it ({ id, name, vehicle, make, state, reads, speed }), or nil, why
    game.hire(rig) -> true, or false, why   optional: a helper of the game takes it over (at the start, let go on, put in)
    game.pauses(rig)                optional: its helper goes, the player may drive it (it stays in the order)
-   game.field(order, chopper rig) -> map (what work.FieldShape.of takes), or nil, why
+   game.field(order, chopper or mower rig) -> map (what work.FieldShape.of takes), or nil, why
    game.network() -> AutoDrive's graph (network.ADNetwork), or nil, why
    game.seenFrom(order, at)        from now on the order's rigs are read in the field's frame
    game.letGo(id)                  optional: the rig is free again (its helper goes)
@@ -35,6 +35,7 @@ The calls of order.Desk, each a function of its own (crews.start(order) ...):
                                     nil: it is in no order at work or not driven now (features/way_shown.feature)
 ]]
 local FieldWork = require("work.FieldWork")
+local Mowing = require("work.Mowing")
 local Silos = require("work.Silos")
 
 local Crews = {}
@@ -43,7 +44,7 @@ local Crews = {}
 local STATE = {
     prepares = "waits", waits = "waits", waiting = "waits", yard = "waits", rejoins = "waits", away = "waits", spare = "waits", parked = "waits",
     toItsPlace = "toField",
-    harvests = "works", turns = "works", pipe = "works", behind = "works", toEdge = "works",
+    harvests = "works", turns = "works", pipe = "works", behind = "works", toEdge = "works", mows = "works",
     leaving = "toSilo", toSilo = "toSilo", unloads = "unloads",
     road = "comesBack", coming = "comesBack", back = "comesBack",
 }
@@ -57,10 +58,38 @@ function Crews.new(game)
         if game.letGo then for _, r in ipairs(entry.work.rigs) do game.letGo(r.id) end end
     end
 
+    --- an order to mow (features/mowing.feature): one mower, work.Mowing; several of them and the rakes are not driven yet
+    local function startMowing(order)
+        local mowerId
+        for _, rig in ipairs(order.rigs) do
+            if order:roleOf(rig.id) == "mow" then
+                if mowerId then return false, "only one mower is driven so far" end
+                mowerId = rig.id
+            end
+        end
+        if not mowerId then return false, "rakes are not driven yet" end
+        local mower, why = game.rig(mowerId, order)
+        if not mower then return false, string.format("%s: %s", tostring(mowerId), tostring(why)) end
+        local map
+        map, why = game.field(order, mower)
+        if not map then return false, why end
+        local work = Mowing.new({ map = map, mower = mower, seenFrom = function(at) game.seenFrom(order, at) end })
+        local entry = { work = work, order = order }
+        if game.hire then
+            local ok, because = game.hire(mower)
+            if not ok then
+                work:stop()
+                letGo(entry)
+                return false, string.format("%s: %s", tostring(mower.name or mower.id), tostring(because))
+            end
+        end
+        running[order] = entry
+        return true
+    end
+
     function crews.start(order)
         if running[order] and not running[order].free then return true end
-        -- (features/mowing.feature: which way the mowers and rakes go is not built yet)
-        if order.work == "mow" then return false, "mowing is not driven yet" end
+        if order.work == "mow" then return startMowing(order) end
         local chopperId, unloaderIds = nil, {}
         for _, rig in ipairs(order.rigs) do
             local role = order:roleOf(rig.id)

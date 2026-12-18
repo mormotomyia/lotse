@@ -1056,7 +1056,8 @@ function Planner.plan(t, tick)
     local p = {}
     for k, v in pairs(Planner.DEFAULTS) do p[k] = v end
     for k, v in pairs(t) do if Planner.DEFAULTS[k] ~= nil then p[k] = v end end
-    local kind = t.vehicle or "rig"
+    -- (a vehicle without a trailer, a chopper or a tractor with mowers, is planned as a chopper of its sizes: t.chopper)
+    local kind = (t.vehicle == nil or t.vehicle == "rig") and "rig" or "chopper"
     local obstacles = Obstacles.new(t.obstacles or {})
     -- the plan's own: how it hands on, the vehicle it drives in thought
     p.tick = counter(tick, obstacles)

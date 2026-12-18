@@ -156,7 +156,10 @@
         <text name="lotse_troubleHarvesterTrailer"><en>A trailer hangs on the harvester: unhitch it.</en><de>Am Erntefahrzeug hängt ein Anhänger: Häng ihn ab.</de></text>
         <text name="lotse_troubleOther"><en>The Lotse cannot drive it.</en><de>Damit kann der Lotse nicht fahren.</de></text>
         <text name="lotse_whyOnlyChoppers"><en>Only forage harvesters are driven so far.</en><de>Bisher fährt der Lotse nur Häcksler.</de></text>
-        <text name="lotse_whyNoMowingYet"><en>The Lotse cannot drive mowers and rakes yet.</en><de>Mähwerke und Schwader fährt der Lotse noch nicht.</de></text>
+        <text name="lotse_whyOneMower"><en>So far the Lotse drives one mower per order.</en><de>Bisher fährt der Lotse ein Mähwerk je Auftrag.</de></text>
+        <text name="lotse_whyNoRakesYet"><en>The Lotse cannot drive rakes yet.</en><de>Schwader fährt der Lotse noch nicht.</de></text>
+        <text name="lotse_whyMowerNoPause"><en>A mower cannot be paused yet.</en><de>Ein Mähwerk kann noch nicht angehalten werden.</de></text>
+        <text name="lotse_whyTooSmallToMow"><en>The field is too small for this mower.</en><de>Das Feld ist zu klein für dieses Mähwerk.</de></text>
         <text name="lotse_whyOnlyUnloadersJoin"><en>Only unloaders can join an order at work so far.</en><de>In einen laufenden Auftrag kommen bisher nur Abfahrer.</de></text>
         <text name="lotse_whyNotRunning"><en>The order is not at work.</en><de>Der Auftrag läuft nicht.</de></text>
         <text name="lotse_whyNeedsUnloader"><en>A chopper needs an unloader.</en><de>Ein Häcksler braucht einen Abfahrer.</de></text>

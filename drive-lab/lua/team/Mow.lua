@@ -39,6 +39,8 @@ Mow.DEFAULTS = {
     margin = 0.5,           -- m more headland than its turn needs
     step = 0.5,             -- m between the points of a bend
     past = 0.5,             -- m its tools go on past the end of the grass, and begin before it (it drives that exactly)
+    edgeOver = 0.6,         -- m its outermost round mows beyond the edge of the grass, all round: where the grass ends is
+                            -- known to half a metre (work.FieldShape.look)
     settle = 4,             -- m straight on a lane's line after a turn before a tool meets the grass (the steering lags)
     turnSpeed = 1.8,        -- m/s at most where it does not mow (6.5 km/h): faster, it swings out of its bend past the
                             -- lane, and leaves grass standing by the next one (2.5 m/s: 4 m^2 on 600 x 200 m, 2: none)
@@ -182,6 +184,7 @@ local function shrunk(b, d) return { x0 = b.x0 + d, x1 = b.x1 - d, z0 = b.z0 + d
 function Mow.plan(block, vehicle, q)
     q = q or {}
     local D, M = Mow.DEFAULTS, Mow.shape(vehicle)
+    block = shrunk(block, -D.edgeOver)
     local w = M.width
     local step = w - (q.overlap or D.overlap)
     -- the headland: as wide as its turn out of a lane needs, its outline's furthest corner beyond the bend

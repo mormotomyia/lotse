@@ -92,7 +92,7 @@ end
 --- lastChopper: m a chopper drives straight onto its place at least
 local function waysOf(kind, at, goal, radius, trailerBehind, tail, lastChopper)
     local D, out = Approach.DEFAULTS, {}
-    local chopper = kind == "chopper"
+    local chopper = kind ~= "rig"            -- (nothing behind it that swings: a chopper, a tractor with mowers)
     local function add(...)
         local way = { pieces = {}, cost = 0 }
         for i = 1, select("#", ...) do
