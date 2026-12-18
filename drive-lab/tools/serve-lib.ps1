@@ -391,3 +391,9 @@ function Restore-Backup($list, [string]$id, [string]$name, [string]$backupRoot, 
     [System.IO.File]::WriteAllBytes($entry[0].path, $bytes)
     return New-Answer 200 ('{"restored":true,"backup":' + (ConvertTo-Json -Compress $backup) + '}')
 }
+
+# Test-GameRunning with the given names, FS25's when none are given
+function Test-GameRunningOf([string[]]$names) {
+    if ($names -and $names.Count -gt 0) { return Test-GameRunning $names }
+    return Test-GameRunning
+}

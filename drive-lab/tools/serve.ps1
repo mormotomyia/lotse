@@ -29,7 +29,8 @@
 # Only http://localhost: nothing outside this computer can reach it.
 param([int]$Port = 8770, [string]$Games = (Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'My Games\FarmingSimulator2025'),
       [string]$BackupRoot = '',      # the backups of saved savegames (default: <Games>\AutoDrive-Netz-Editor\Sicherungen)
-      [int]$IdleStop = 0)            # seconds without any call from the page after which the server stops (0: never)
+      [int]$IdleStop = 0,            # seconds without any call from the page after which the server stops (0: never)
+      [string[]]$GameProcesses = @())   # the game's process names (default: FS25's; tests give others)
 if (-not $BackupRoot) { $BackupRoot = Join-Path $Games 'AutoDrive-Netz-Editor\Sicherungen' }
 if ($env:PORT) { $Port = [int]$env:PORT }      # the port the preview assigned
 $ErrorActionPreference = 'Stop'
@@ -98,9 +99,9 @@ while ($listener.IsListening) {
             try { $q = $body | ConvertFrom-Json } catch { }
             if (-not $q) { SendText $ctx 400 'application/json' '{"error":"no JSON"}'; continue }
             if ($sg.action -eq 'save') {
-                $r = Save-IntoSavegame $lua $lab $editDir ([string]$q.token) $body $list $BackupRoot (Test-GameRunning) ([bool]$q.force)
+                $r = Save-IntoSavegame $lua $lab $editDir ([string]$q.token) $body $list $BackupRoot (Test-GameRunningOf $GameProcesses) ([bool]$q.force)
             } else {
-                $r = Restore-Backup $list ([string]$q.base) ([string]$q.name) $BackupRoot (Test-GameRunning)
+                $r = Restore-Backup $list ([string]$q.base) ([string]$q.name) $BackupRoot (Test-GameRunningOf $GameProcesses)
             }
             SendText $ctx $r.status 'application/json' $r.body
         } elseif ($edit = Get-EditRoute $req.HttpMethod $path) {

@@ -7,19 +7,19 @@ Feature: The player starts the network editor alone and saves into the savegame
 
   Rule: Starting with the desktop icon (decided 2026-12-18)
 
-    Scenario: A double-click opens the editor
+    Scenario: A double-click opens the editor  [Start-NetworkEditor.ps1: starts the hidden server, browser check by hand 2026-12-18]
       Given the icon "AutoDrive-Netz-Editor" is on the desktop
       When the player double-clicks it
       Then their browser opens the editor
       And no other window opens (the server runs hidden)
 
-    Scenario: A second double-click starts no second server
+    Scenario: A second double-click starts no second server  [Start-NetworkEditor.ps1: a second start starts no second one]
       Given the editor is already running
       When the player double-clicks the icon again
       Then their browser opens the editor once more
       And the editor still runs only once
 
-    Scenario: It stops by itself after the page is closed
+    Scenario: It stops by itself after the page is closed  [serve.ps1 with -IdleStop, Test-IdleTimeout; the page calls /alive every 30 s]
       Given the editor is running
       When the player closes every tab of the editor
       Then the hidden server stops by itself within 3 minutes
@@ -30,14 +30,14 @@ Feature: The player starts the network editor alone and saves into the savegame
       When the player double-clicks the icon
       Then a message box says in German what is missing and how to install it
 
-    Scenario: Putting the icon on the desktop
+    Scenario: Putting the icon on the desktop  [Install-NetworkEditor.ps1]
       When the install step runs once
       Then the icon is on the desktop, with its own picture
       And nothing else on the computer is changed
 
   Rule: Saving into the savegame (decided 2026-12-18)
 
-    Scenario: Saving puts the edited network into the savegame, with a backup first
+    Scenario: Saving puts the edited network into the savegame, with a backup first  [Save-IntoSavegame: writes the edited network into the savegame after a backup of the old one]
       Given the player edited the network of savegame3
       And FS25 is closed
       When they click "In den Spielstand speichern"
@@ -46,7 +46,7 @@ Feature: The player starts the network editor alone and saves into the savegame
       And AutoDrive's settings in that file stay as they were
       And the page says which savegame was saved and where the backup is
 
-    Scenario: Not while FS25 runs
+    Scenario: Not while FS25 runs  [Save-IntoSavegame: writes nothing while FS25 runs; Test-GameRunning]
       Given FS25 is running
       When the player clicks "In den Spielstand speichern"
       Then nothing is written
@@ -55,7 +55,7 @@ Feature: The player starts the network editor alone and saves into the savegame
 
   Rule: When the savegame changed meanwhile, and backups (decided 2026-12-18)
 
-    Scenario: The game saved the savegame while the player was editing
+    Scenario: The game saved the savegame while the player was editing  [Save-IntoSavegame: asks first when the game saved the savegame meanwhile]
       Given the player opened savegame3 in the editor
       And afterwards the game saved savegame3, so its AutoDrive network changed
       When they click "In den Spielstand speichern"
@@ -63,7 +63,7 @@ Feature: The player starts the network editor alone and saves into the savegame
       And the page says that the savegame changed since it was opened, and that saving would lose those changes
       And the player chooses "trotzdem speichern" or "abbrechen"
 
-    Scenario: Getting a backup back
+    Scenario: Getting a backup back  [Restore-Backup, New-Backup, Get-BackupList]
       Given there are backups of savegame3
       And FS25 is closed
       When the player picks one in the list "Sicherungen" and clicks "zurückholen"

@@ -100,17 +100,30 @@
   #edWarn .w:hover { background: #f3f1ea; }
   #edWarn .e { font-size: 12px; color: var(--bad); font-weight: 600; }
   #chkList .edFix { padding: 2px 6px; font-size: 11px; margin-top: 3px; }
+  /* saving into the savegame and its backups (2026-12-18) */
+  .sgMsg { font-size: 12px; margin-top: 4px; }
+  .sgMsg.bad { color: var(--bad); }
+  .sgMsg.ask { color: #9a4a00; background: #fbf3e4; padding: 6px; border-radius: 6px; }
+  .sgMsg button { margin: 4px 4px 0 0; }
+  #bkRow select { max-width: 170px; }
+  /* the editor alone (?editor, started from its desktop icon): only the road network and editing it */
+  body.editorOnly .labOnly, body.editorOnly #player, body.editorOnly #legend .single, body.editorOnly #legend .multi { display: none !important; }
+  #gone { display: none; background: #fde8e6; color: var(--bad); padding: 8px; border-radius: 6px; font-size: 12px; margin-bottom: 8px; }
 </style>
 </head>
 <body>
 <aside>
-  <h1>Fahrschule</h1>
-  <div class="hint">Kurs zeichnen, fahren lassen, nachmessen.</div>
+  <div id="gone">Der Editor läuft nicht mehr (die Seite war wohl lange zu oder im Hintergrund).
+    Doppelklicke das Desktop-Symbol „AutoDrive-Netz-Editor“: Deine Änderungen hier bleiben erhalten.</div>
+  <h1 id="title">Fahrschule</h1>
+  <div class="hint" id="subtitle">Kurs zeichnen, fahren lassen, nachmessen.</div>
 
+  <div class="labOnly">
   <h2>Szenarien</h2>
   <div class="hint">Ein Klick lädt ein Szenario, fährt es und spielt es ab.</div>
   <div id="scenarios"></div>
   <div id="scenarioInfo" class="hint"></div>
+  </div>
 
   <h2>Straßennetz (AutoDrive)</h2>
   <div class="row"><select id="netSel"></select></div>
@@ -118,6 +131,8 @@
   <div id="netInfo" class="hint"></div>
   <div class="row"><button id="chkRun">Netz prüfen</button>
     <label><input type="checkbox" id="chkInfos"> Hinweise zeigen</label></div>
+  <div class="row" id="bkRow" style="display:none"><label>Sicherungen</label><select id="bkSel"></select><button id="bkRestore">zurückholen</button></div>
+  <div id="bkMsg" class="sgMsg"></div>
   <div id="chkInfo" class="hint"></div>
   <div id="chkList"></div>
 
@@ -146,7 +161,9 @@
     <div class="row"><button id="edUndo">↶ Rückgängig</button><button id="edRedo">↷ Wiederholen</button></div>
     <div id="edStatus" class="hint"></div>
     <div id="edWarn"></div>
-    <div class="row"><input id="edName" type="text" placeholder="Name" style="width:140px"><button id="edSave">Speichern als …</button></div>
+    <div class="row" id="sgRow"><button id="sgSave" class="primary">In den Spielstand speichern</button></div>
+    <div id="sgMsg" class="sgMsg"></div>
+    <div class="row labOnly"><input id="edName" type="text" placeholder="Name" style="width:140px"><button id="edSave">Speichern als …</button></div>
     <div class="row"><button id="edDownload">Herunterladen</button></div>
     <div class="hint" id="edSaved"></div>
     <div class="hint" style="margin-top:6px"><b>Auswählen</b>: Klick auf Punkt oder Verbindung; Punkt ziehen verschiebt ihn;
@@ -154,9 +171,11 @@
       <b>Straße</b>: Klicks setzen Punkte, ziehen formt die Kurve (Anfasser wie beim Kurs). Anfang und Ende nahe am Netz
       rasten ein (grüner Ring) und werden angeschlossen, <b>Alt</b> verhindert das. Rot: enger als der Mindestradius.
       <b>Enter</b> übernimmt, <b>Esc</b> verwirft, <b>⌫</b> letzter Punkt.<br>
-      <b>Strg+Z</b> / <b>Strg+Y</b>: rückgängig / wiederholen. Gearbeitet wird an einer Kopie; die Spieldatei bleibt unberührt.</div>
+      <b>Strg+Z</b> / <b>Strg+Y</b>: rückgängig / wiederholen. Gearbeitet wird an einer Kopie; die Spieldatei bleibt unberührt, bis du <b>In den Spielstand speichern</b> klickst
+      (nur bei geschlossenem FS25, vorher wird eine Sicherung angelegt).</div>
   </div>
 
+  <div class="labOnly">
   <h2>Fahrzeuge</h2>
   <div id="fleet"></div>
   <div class="row"><button id="addVehicle">+ Fahrzeug</button></div>
@@ -228,6 +247,7 @@
   <div class="row"><input id="name" type="text" placeholder="Name" style="width:150px"><button id="save">Speichern</button></div>
   <div class="row"><select id="saved" style="width:150px"></select><button id="load">Laden</button></div>
   <div id="description" class="hint"></div>
+  </div>
 </aside>
 <main>
   <canvas id="view"></canvas>
@@ -573,6 +593,7 @@ view.addEventListener('mousedown', e => {
   const px = e.clientX - r.left, py = e.clientY - r.top, w = toWorld(px, py);
   if (e.button !== 0) { drag = { kind: 'pan', x: e.clientX, z: e.clientY, cx: cam.x, cz: cam.z }; return; }
   if (ED.on) { edDown(e, w, px, py); return; }      // the network editor has the left button while it is on
+  if (EDITOR_ONLY) { drag = { kind: 'pan', x: e.clientX, z: e.clientY, cx: cam.x, cz: cam.z }; return; }      // the editor alone: no courses
   if (S.tool !== 'course') { toolDown(w, px, py); draw(); return; }
   if (F.list.length > 1 && (leaderOf(F.list[F.sel]) || chopperOf(F.list[F.sel]))) {
     // it drove another's way: drawing gives it its own (asked for by the user: a third vehicle could not get a course)
@@ -2724,8 +2745,112 @@ $('vehicle').onchange = () => { showRigParts(); draw(); };
 $('tractor').onchange = $('trailer').onchange = () => { dropPlan(); draw(); };
 
 window.addEventListener('resize', () => { resize(); if (!$('camWho').value) aimCam(); });
+// ---------------------------------------------------------------------------------------------------------------
+// saving into the savegame and its backups; the editor alone (?editor, from its desktop icon). Decided by the user
+// 2026-12-18 (features/network_editor_start.feature). The server writes nothing while FS25 runs (423) and asks first
+// when the game saved the savegame since it was opened (409).
+const EDITOR_ONLY = new URLSearchParams(location.search).has('editor');
+const GAME_RUNS = 'FS25 läuft. Schließe FS25 zuerst: AutoDrive würde deine Änderungen sonst beim nächsten Speichern im Spiel ' +
+                  'überschreiben. Deine Änderungen bleiben hier, du kannst danach speichern.';
+function isSavegame(id) { return !!(NET.list || []).find(n => n.id === id && n.source === 'savegame'); }
+function netLabel(id) { return ((NET.list || []).find(n => n.id === id) || {}).label || id; }
+function sgMsg(el, cls, html) { $(el).className = 'sgMsg ' + (cls || ''); $(el).innerHTML = html; }
+function sgPost(path, body) {
+  return fetch(path, { method: 'POST', body: JSON.stringify(body) })
+    .then(async r => ({ status: r.status, body: await r.json().catch(() => ({})) }))
+    .catch(e => ({ status: 0, body: { error: String(e) } }));
+}
+function sgShow() { $('sgRow').style.display = ED.on && isSavegame(ED.base) ? '' : 'none'; }
+async function sgSave(force) {
+  if (!ED.token) return;
+  const label = esc(netLabel(ED.base));
+  sgMsg('sgMsg', '', 'speichert …');
+  const r = await sgPost('/savegame/save', { token: ED.token, ops: ED.ops, force: !!force });
+  if (r.status === 200) {
+    ED.savedOps = ED.ops.length; edStatus();
+    sgMsg('sgMsg', '', `Gespeichert in <b>${label}</b> (${r.body.nodes} Punkte). Die Datei davor ist gesichert (unter „Sicherungen“).<br>` +
+                       'Nach dem nächsten Laden des Spielstands fahren AutoDrive und der Lotse auf dem neuen Netz.');
+    bkList();
+  } else if (r.status === 423) {
+    sgMsg('sgMsg', 'bad', GAME_RUNS);
+  } else if (r.status === 409) {
+    sgMsg('sgMsg', 'ask', `<b>${label}</b> hat sich geändert, seit du ihn geöffnet hast: Das Spiel hat gespeichert. ` +
+          'Speicherst du jetzt, gehen die Änderungen am AutoDrive-Netz aus dem Spiel verloren (eine Sicherung wird trotzdem angelegt).<br>' +
+          '<button id="sgForce">trotzdem speichern</button><button id="sgCancel">abbrechen</button>');
+    $('sgForce').onclick = () => sgSave(true);
+    $('sgCancel').onclick = () => sgMsg('sgMsg', '', 'Nicht gespeichert.');
+  } else if (r.status === 400 && r.body.notSavegame) {
+    sgMsg('sgMsg', 'bad', 'Nur das Netz eines Spielstands kann in den Spielstand gespeichert werden.');
+  } else if (r.status === 410) {
+    sgMsg('sgMsg', 'bad', 'Die Bearbeitung ist abgelaufen (älter als ein Tag): bitte „Bearbeiten beenden“ und neu beginnen.');
+  } else {
+    sgMsg('sgMsg', 'bad', 'Nicht gespeichert: ' + esc(r.body.error || String(r.status)));
+  }
+}
+$('sgSave').onclick = () => sgSave(false);
+
+//--- the backups of the savegame chosen above: the newest 10, each can be got back (not while editing)
+async function bkList() {
+  const id = ED.on ? ED.base : $('netSel').value;
+  if (!isSavegame(id)) { $('bkRow').style.display = 'none'; return; }
+  const l = await fetch('/savegame/backups/' + encodeURIComponent(id)).then(r => (r.ok ? r.json() : [])).catch(() => []);
+  $('bkSel').innerHTML = l.map(b => `<option value="${esc(b.name)}">${esc(b.label)}</option>`).join('');
+  $('bkRow').style.display = l.length ? '' : 'none';
+  $('bkRestore').disabled = !!ED.on;
+  $('bkRestore').title = ED.on ? 'Erst „Bearbeiten beenden“' : '';
+}
+$('bkRestore').onclick = () => {
+  const id = $('netSel').value, name = $('bkSel').value;
+  if (ED.on || !name) return;
+  const when = $('bkSel').selectedOptions[0].textContent;
+  sgMsg('bkMsg', 'ask', `Die Sicherung vom <b>${esc(when)}</b> in „${esc(netLabel(id))}“ zurückholen? ` +
+        'Das jetzige AutoDrive-Netz des Spielstands wird vorher auch gesichert.<br>' +
+        '<button id="bkYes">ja, zurückholen</button><button id="bkNo">abbrechen</button>');
+  $('bkYes').onclick = () => bkRestore(id, name, when);
+  $('bkNo').onclick = () => sgMsg('bkMsg', '', '');
+};
+async function bkRestore(id, name, when) {
+  const r = await sgPost('/savegame/restore', { base: id, name });
+  if (r.status === 200) {
+    sgMsg('bkMsg', '', `Zurückgeholt: die Sicherung vom ${esc(when)}. Das Netz davor ist jetzt auch gesichert.`);
+    NET.id = null; await $('netShow').onclick(); bkList();
+  } else if (r.status === 423) {
+    sgMsg('bkMsg', 'bad', 'FS25 läuft. Schließe FS25 zuerst: AutoDrive würde die Datei sonst beim nächsten Speichern im Spiel überschreiben.');
+  } else {
+    sgMsg('bkMsg', 'bad', 'Nicht zurückgeholt: ' + esc(r.body.error || String(r.status)));
+  }
+}
+$('netSel').addEventListener('change', () => { sgMsg('bkMsg', '', ''); bkList(); });
+{
+  const on0 = $('edOn').onclick, off0 = $('edOff').onclick;
+  $('edOn').onclick = async () => { await on0(); sgMsg('sgMsg', '', ''); sgShow(); bkList(); };
+  $('edOff').onclick = async () => { await off0(); sgShow(); bkList(); };
+}
+
+//--- the page tells the server it is open (started from the icon, the server stops a while after it is closed)
+async function alive() {
+  const ok = await fetch('/alive', { method: 'POST' }).then(r => r.ok).catch(() => false);
+  $('gone').style.display = ok || !EDITOR_ONLY ? 'none' : 'block';
+}
+setInterval(alive, 30000);
+
+if (EDITOR_ONLY) {
+  document.body.classList.add('editorOnly');
+  document.title = 'AutoDrive-Netz-Editor';
+  $('title').textContent = 'AutoDrive-Netz-Editor';
+  $('subtitle').textContent = 'AutoDrive-Wege deiner Spielstände ansehen, prüfen und bearbeiten.';
+}
+async function startNetworks() {
+  await listNetworks();
+  if (EDITOR_ONLY) {
+    const first = (NET.list || []).find(n => n.source === 'savegame');
+    if (first) { $('netSel').value = first.id; await $('netShow').onclick(); }
+  }
+  bkList();
+}
+
 F.list = [newVehicle('A', PALETTE[0])]; F.sel = 0; syncIn(); renderFleet();
-resize(); listSaved(); listNetworks(); setTool('course');
+resize(); listSaved(); startNetworks(); setTool('course');
 </script>
 </body>
 </html>
