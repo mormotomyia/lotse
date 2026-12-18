@@ -64,6 +64,7 @@ Whoever drives is work.Crews (the mod: Lotse.crews, made in Main.lua with the ga
 vehicle's unique id (Vehicle:getUniqueId) on both sides.
 ]]
 local Order, Names, Places, Reasons = require("order.Order"), require("order.Names"), require("order.Places"), require("order.Reasons")
+local Loads = require("order.Loads")
 
 local Desk = {}
 Desk.__index = Desk
@@ -92,10 +93,28 @@ Desk.TEXTS = {
     "chooseField", "makeOrder", "putIn", "takeOut", "pause", "goOn", "replaceNow", "start", "stop", "rename", "rigs",
     -- messages, the question before a running order is ended
     "done", "askStop",
+    -- how much a rig carries, its power (features/rig_loads.feature); what all unloaders of the order take together
+    "loadOf", "loadEmpty", "loadShort", "noTank", "hpPerTonne", "hpPerTonneShort", "powerUnknown", "powerUnknownShort",
+    "orderSum", "orderSumOne", "orderSumNone",
+    -- what sets thousands apart in the player's language
+    "thousands",
 }
+
+--- a whole number with its thousands set apart as in the player's language: 50.000, 50,000
+local function grouped(get, n)
+    local digits = tostring(n)
+    if n ~= math.floor(n) or math.abs(n) < 1000 then return digits end
+    local sign, rest = digits:match("^(-?)(%d+)$")
+    if not rest then return digits end
+    local by, head = get("thousands"), (#rest - 1) % 3 + 1
+    local out = rest:sub(1, head)
+    for i = head + 1, #rest, 3 do out = out .. by .. rest:sub(i, i + 2) end
+    return sign .. out
+end
 
 --- the text in the player's language
 function Desk.say(get, text)
+    if type(text) == "number" then return grouped(get, text) end
     if type(text) ~= "table" then return tostring(text) end
     return (get(text[1]):gsub("{(%d)}", function(n)
         local argument = text[tonumber(n) + 1]
@@ -524,6 +543,47 @@ end
 -- what is shown
 ---------------------------------------------------------------------------------------------------------------------
 
+--- the fill type the rig would haul in the order: nil if it is in none
+function Desk:fillOf(id)
+    local order = self.order
+    return order and byId(order.rigs, id) and order.fill or nil
+end
+
+--- how much it carries: the window's long text and its bar, or the list's short one; nil for a rig of no kind
+function Desk:loadOf(rig, short)
+    if not rig.kind then return nil end
+    local load = Loads.load(rig, self.world.perLiter or {})
+    if not load then return { text = { "noTank" } } end
+    if short then return { text = { "loadShort", load.filled, load.capacity }, share = load.share } end
+    if load.filled == 0 then return { text = { "loadEmpty", load.capacity }, share = 0 } end
+    return { text = { "loadOf", load.filled, load.capacity, load.percent, load.tonnes or "?" }, share = load.share }
+end
+
+--- its hp per tonne of the full rig: { text, share, level }; level nil: not known
+function Desk:powerOf(rig, short)
+    if not rig.kind then return nil end
+    local power = Loads.power(rig, self:fillOf(rig.id), self.world.perLiter or {})
+    if not power then return { text = { short and "powerUnknownShort" or "powerUnknown" }, share = 0 } end
+    return { text = { short and "hpPerTonneShort" or "hpPerTonne", power.shown }, share = power.share, level = power.level }
+end
+
+--- under the list: what all those of the order that take the crop away take together; nil without an order
+function Desk:sum()
+    local order = self.order
+    if not order then return nil end
+    local n, litres = 0, 0
+    for _, r in ipairs(order.rigs) do
+        if order:roleOf(r.id) == "haul" then
+            n = n + 1
+            local rig = self.rigs[r.id]
+            litres = litres + math.floor((rig and rig.capacity or r.capacity or 0) + 0.5)
+        end
+    end
+    if n == 0 then return { "orderSumNone", order.field.name } end
+    if n == 1 then return { "orderSumOne", order.field.name, litres } end
+    return { "orderSum", order.field.name, n, litres }
+end
+
 --- how far a silo is from the middle of the field, as the crow flies, in tens of metres
 local function metres(field, silo)
     return math.floor(math.sqrt((silo.x - field.x) ^ 2 + (silo.z - field.z) ^ 2) / 10 + 0.5) * 10
@@ -564,6 +624,7 @@ function Desk:window()
         out.rig.name = rig.kind and self:nameOf(rig.id) or rig.machine
         if not rig.kind then out.rig.machine = "" end
         if rig.trouble or not rig.kind then note(rig.trouble or { "noUse" }) end
+        out.rig.load, out.rig.power = self:loadOf(rig), self:powerOf(rig)
     end
     local isIn = order and rig and byId(order.rigs, rig.id)
     if isIn then
@@ -623,7 +684,8 @@ function Desk:list()
         if isIn or (rig.kind and not rig.trouble) then
             rows[#rows + 1] = { id = rig.id, name = self:nameOf(rig.id), machine = rig.machine, isIn = isIn,
                                 order = isIn and titleOf(order.work, order.field, order.crop) or nil,
-                                doing = self:doing(rig.id), here = rig.id == self.world.sitsIn }
+                                doing = self:doing(rig.id), here = rig.id == self.world.sitsIn,
+                                load = rig.kind and self:loadOf(rig, true).text or nil, power = self:powerOf(rig, true) }
         end
     end
     table.sort(rows, function(a, b)
@@ -632,7 +694,7 @@ function Desk:list()
         if x ~= y then return x < y end
         return tostring(a.id) < tostring(b.id)
     end)
-    return { rows = rows }
+    return { rows = rows, sum = self:sum() }
 end
 
 --- time goes on: whoever has been paused for long enough is replaced; the field may be done

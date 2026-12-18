@@ -735,3 +735,114 @@ function TestDeskTexts:testEveryReasonOfTheReader()
     lu.assertTrue(n >= 8, n)
     lu.assertEquals(Troubles.of("something new"), { "troubleOther" })
 end
+
+---------------------------------------------------------------------------------------------------------------------
+-- how much a rig carries and its power (features/rig_loads.feature)
+---------------------------------------------------------------------------------------------------------------------
+
+TestDeskLoads = {}
+
+local PER_LITER = { CHAFF = 0.00030, WHEAT = 0.00078, MAIZE = 0.00072 }
+
+--- the world, with what the game part reads of loads and power: the first Fendt has 32400 l of chaff in its 50000 l
+local function loaded()
+    local w = world()
+    w.perLiter = PER_LITER
+    local by = {}
+    for _, rig in ipairs(w.rigs) do by[rig.id] = rig end
+    by.j.emptyMass, by.j.kw = 19.6, 680 / 1.35962
+    for _, id in ipairs({ "f1", "f2" }) do
+        by[id].capacity, by[id].filled, by[id].emptyMass, by[id].kw = 50000, 0, 25, 380
+    end
+    by.f1.filled, by.f1.fill = 32400, "CHAFF"
+    by.l.emptyMass, by.l.kw, by.l.filled = 20, 581, 0
+    return w
+end
+
+-- Scenario: The rig the player sits in shows its load
+-- Scenario: The power of a rig, in hp per tonne of the full rig
+-- Scenario: A rig that carries nothing
+function TestDeskLoads:testTheWindowShowsLoadAndPower()
+    local d = desk({ world = loaded() })
+    local w = sit(d, "f1")
+    lu.assertEquals(say(w.rig.load.text), "32.400 von 50.000 l (65 %, etwa 10 t)")
+    lu.assertAlmostEquals(w.rig.load.share, 0.648, 1e-9)
+    -- (in no order, full of what is in it: chaff, 25 t + 15 t)
+    lu.assertEquals(say(w.rig.power.text), "13 PS pro Tonne")
+    lu.assertEquals(w.rig.power.level, "tight")
+    lu.assertTrue(w.rig.power.share > 0 and w.rig.power.share < 1)
+    -- empty
+    w = sit(d, "f2")
+    lu.assertEquals(say(w.rig.load.text), "leer, fasst 50.000 l")
+    lu.assertEquals(w.rig.load.share, 0)
+    -- the chopper
+    w = sit(d, "j")
+    lu.assertEquals(say(w.rig.load.text), "kein Bunker")
+    lu.assertNil(w.rig.load.share)
+    lu.assertEquals(say(w.rig.power.text), "35 PS pro Tonne")
+    lu.assertEquals(w.rig.power.level, "good")
+    -- in an order that threshes wheat, a tipper is weighed full of wheat, whatever was in it
+    local world2 = loaded()
+    world2.rigs[2].kind = "tipper"
+    d = desk({ world = world2 })
+    sit(d, "l")
+    d:press("first")
+    lu.assertEquals(say(sit(d, "f1").rig.power.text), "13 PS pro Tonne", "not in it yet: full of what is in it")
+    d:press("first")
+    w = sit(d, "f1")
+    lu.assertEquals(say(w.rig.power.text), "8 PS pro Tonne", "25 t + 39 t of wheat")
+    lu.assertEquals(w.rig.power.level, "tight")
+    -- a tractor alone shows neither, one whose power is not known says so
+    lu.assertNil(sit(d, "loader").rig.load)
+    lu.assertNil(sit(d, "loader").rig.power)
+    local world3 = loaded()
+    world3.rigs[2].kw = nil
+    w = sit(desk({ world = world3 }), "f1")
+    lu.assertEquals(say(w.rig.power.text), "PS pro Tonne nicht bekannt")
+    lu.assertNil(w.rig.power.level)
+end
+
+-- Scenario: Every rig in the list
+function TestDeskLoads:testTheListShowsLoadAndPower()
+    local d = desk({ world = loaded() })
+    local out = {}
+    for _, r in ipairs(d:list().rows) do
+        out[#out + 1] = table.concat({ r.name, say(r.load), say(r.power.text), tostring(r.power.level) }, " | ")
+    end
+    lu.assertEquals(out, {
+        "Abfahrer 1 | 32.400 / 50.000 l | 13 PS/t | tight",
+        "Abfahrer 2 | 0 / 50.000 l | 13 PS/t | tight",
+        "Drescher 1 | 0 / 18.000 l | 23 PS/t | good",
+        "Häcksler 1 | kein Bunker | 35 PS/t | good",
+    })
+end
+
+-- Scenario: What the unloaders of the order take together
+function TestDeskLoads:testTheSumOfTheOrder()
+    local d = desk({ world = loaded() })
+    lu.assertNil(d:list().sum, "no order")
+    sit(d, "j")
+    d:press("first")
+    sit(d, "f1")
+    d:press("first")
+    lu.assertEquals(say(d:list().sum), "Feld 12: 1 Abfahrer, 50.000 l")
+    sit(d, "f2")
+    d:press("first")
+    lu.assertEquals(say(d:list().sum), "Feld 12: 2 Abfahrer, zusammen 100.000 l")
+    lu.assertEquals(say(d:list().sum, "en"), "Field 12: 2 unloaders, together 100,000 l")
+    -- only those that take the crop away count
+    d:takeOut("f1")
+    d:takeOut("f2")
+    lu.assertEquals(say(d:list().sum), "Feld 12: kein Abfahrer")
+end
+
+-- Scenario: Numbers as the player writes them
+function TestDeskLoads:testNumbersInThePlayersLanguage()
+    local function get(key) return ({ n = "{1} l", thousands = "." })[key] end
+    lu.assertEquals(Desk.say(get, { "n", 50000 }), "50.000 l")
+    lu.assertEquals(Desk.say(get, { "n", 1234567 }), "1.234.567 l")
+    lu.assertEquals(Desk.say(get, { "n", 999 }), "999 l")
+    lu.assertEquals(Desk.say(get, { "n", 0 }), "0 l")
+    lu.assertEquals(Desk.say(get, { "n", "50000" }), "50000 l", "a text stays as it is")
+    lu.assertEquals(say({ "loadShort", 32400, 50000 }, "en"), "32,400 / 50,000 l")
+end
