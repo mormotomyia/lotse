@@ -1,6 +1,6 @@
 -- Test entry point: luajit tests/run.lua [luaunit options]
 -- Runs every tests/test_*.lua. Set the environment variable TEST_ONLY to a Lua pattern to run only
--- matching files, e.g. TEST_ONLY=course runs test_course*.lua.
+-- matching files, e.g. TEST_ONLY=perfprobe runs test_perfprobe.lua.
 -- Finds the repo root from its own path, so it works from any working directory.
 local script = arg and arg[0] or "tests/run.lua"
 local testsDir = script:gsub("\\", "/"):match("^(.*)/[^/]*$") or "."

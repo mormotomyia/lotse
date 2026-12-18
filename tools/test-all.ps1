@@ -142,7 +142,7 @@ foreach ($lf in $luaFiles) {
 
 # the behaviour scenarios of the mod (features/*.feature), one process per file; drive-lab's own are checked by its
 # test_features
-foreach ($f in Get-ChildItem "$root/features" -Filter '*.feature' | Sort-Object Name) {
+foreach ($f in @(if (Test-Path "$root/features") { Get-ChildItem "$root/features" -Filter '*.feature' | Sort-Object Name })) {
     $key = 'features/' + $f.Name
     $t = $times[$key]
     Add-Unit $f.BaseName $key 'plain' "`"$lua`" `"$root/tests/bdd/run_features.lua`"" `
