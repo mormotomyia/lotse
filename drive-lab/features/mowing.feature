@@ -62,8 +62,15 @@ Feature: Mowing: the mowers cut the grass, then the rakes lay it into swaths
     And every square metre of grass is mown, the lanes overlap by at most 0.3 m
     And no wheel of it is on grass that still stands, except where its own mower cuts in front of it
 
-  @wanted
-  Scenario: The last lane is narrower  [wanted]
+  # (the user, 2026-12-18, seeing it back up at the end of every lane: "leave out a lane, that is much smarter")
+  Scenario: Lanes: one left out, no backing up at their ends  [TestMow.testItLeavesOutEveryOtherLaneAndTurnsForwards, TestMow.testDrivenEverySquareMetreIsMown]
+    Given an order "mow" with one mower 8.3 m wide, whose tightest bend is 6.6 m
+    Then it mows lanes 1, 3, 5 ... to the other side of the field, then ... 6, 4, 2 back
+    And at the end of a lane it turns round into the next one forwards, in one bend
+    And it backs up once only: from the one series of lanes to the other, where the next lane is the one beside it
+    And with a narrower mower, whose bend needs more than two lanes, it leaves out as many as it needs
+
+  Scenario: The last lane is narrower  [TestMow.testDrivenEverySquareMetreIsMown]
     Given the grass left between the headland and the last lane is narrower than the mower
     Then the mower mows it with part of its width, and no grass is left standing
 

@@ -123,6 +123,16 @@ function TestMow:testItLeavesOutEveryOtherLaneAndTurnsForwards()
     end
     lu.assertTrue(lanes)
     lu.assertEquals(backs, 1)
+    -- a front mower alone, 3.1 m: so many left out that its bend fits between two lanes
+    local narrow = assert(Mow.plan(BLOCK, mower({ { ahead = 5, depth = 1.8, width = 3.1 } })))
+    local first, second
+    for _, p in ipairs(narrow.passes) do
+        if p.round == 0 then
+            if first then second = second or p.lane else first = p.lane end
+        end
+    end
+    lu.assertTrue((second - first) * narrow.step >= 2 * narrow.shape.tightest, (second - first) .. " lanes apart")
+    lu.assertTrue((second - first - 1) * narrow.step < 2 * narrow.shape.tightest, "no more than it needs")
     -- it begins at the corner nearer to where it stands
     lu.assertTrue(plan.start.x > 0 and plan.start.z < 50, plan.start.x .. " " .. plan.start.z)
     local other = assert(Mow.plan(BLOCK, mower(), { from = { x = -120, z = 650 } }))
