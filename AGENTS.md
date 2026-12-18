@@ -2,6 +2,24 @@
 
 The user decided these. They are not suggestions; breaking them has cost real time and trust before.
 
+## First: a worktree of your own
+
+The very first thing a session does, before it edits a file, runs a test that writes, or touches git: it makes a worktree of
+its own on a branch of its own, made from the current `main`, and moves into it. Everything after that happens there.
+
+- With Claude Code: `EnterWorktree`. By hand, in the main checkout: `git worktree add .claude/worktrees/<name> -b <name> main`,
+  then work only in `.claude/worktrees/<name>`. Check there with `git branch --show-current`.
+- The main checkout (the folder the repository was cloned into) always stays on `main` and is never worked in. Never edit a
+  file there, never switch its branch, never make a branch in it (`git switch -c` / `git checkout -b`), never commit in it.
+  On 2026-12-18 a session made its branch right in the main checkout; a merge meant for `main` landed on that branch, and the
+  next session edited files there without noticing which branch it was on.
+- The only things done in the main checkout: `git worktree add`, reading (`status`, `log`, `diff`), and, on the user's word,
+  `git merge --ff-only <branch>` (below), `git pull --ff-only`, tagging and building a release.
+- A session that finds its own edits in the main checkout moves them into its worktree at once and tells the user.
+- `.claude/settings.json` enforces this: a hook (`tools/guard-main-checkout.ps1`) refuses edits of files in the main checkout and
+  git commands there that commit, change its files or switch its branch. It does not see files changed by other shell commands
+  (`sed -i`, `>`, `Set-Content`); this rule holds for those all the same.
+
 ## Branches: main is the only line
 
 - `main` is the main branch. There is no other integration or collecting branch, and none is to be made.
