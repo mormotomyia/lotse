@@ -13,8 +13,9 @@ local OUT = assert(arg[1], "which folder?"):gsub("\\", "/")
 
 local files = Build.files(root)
 
---- the game with the mod, its windows ready; the desk sees `world` instead of what is on the map
-local function play(world)
+--- the game with the mod, its windows ready; the desk sees `world` instead of what is on the map; field 12 chosen on
+--- the map, unless field is false
+local function play(world, field)
     local game = Game.new(assert(Game.source(), "no gamesource: tools/build-lotse.ps1"))
     game.language = "de"
     Gui.install(game, { folder = Game.folder(), files = files })
@@ -29,11 +30,12 @@ local function play(world)
     env.Lotse.crews.isDone = function() return false end
     env.Lotse.crews.stateOf = function(_, id) return world.states and world.states[id] end
     Office.look()
+    if field ~= false then Office.desk:chooseField(field or 12) end
     return game, env, Office
 end
 
 local function field(id, x, crop)
-    return { id = id, name = tostring(id), x = x, z = 0, crop = crop, points = { { x = x - 90, z = -90 }, { x = x + 90, z = -90 },
+    return { id = id, name = tostring(id), x = x, z = 0, crop = crop, area = 8.4, points = { { x = x - 90, z = -90 }, { x = x + 90, z = -90 },
              { x = x + 90, z = 90 }, { x = x - 90, z = 90 } } }
 end
 
@@ -93,9 +95,9 @@ local function save(game, name, whole)
     print("  " .. name)
 end
 
-local function window(name, prepare, whole)
+local function window(name, prepare, whole, field)
     local world = example()
-    local game, env, office = play(world)
+    local game, env, office = play(world, field)
     prepare(world, office, game)
     game.G.g_localPlayer.vehicle = { rootVehicle = { getUniqueId = function() return world.sitsIn end } }
     game.G.g_gui:showDialog(env.LotseOrderWindow.NAME)
@@ -103,7 +105,9 @@ local function window(name, prepare, whole)
     save(game, name, whole)
 end
 
-window("1-neuer-auftrag", function(world) world.sitsIn = "j1" end)
+window("1-neuer-auftrag", function(world) world.sitsIn = "j1" end, false, false)
+window("1b-feld-gewaehlt", function(world) world.sitsIn = "j1" end)
+window("1c-arbeit-waehlen", function(world) world.sitsIn = "t1" end, false, 27)
 window("2-dazu", function(world, office)
     with(office, world, "j1", "f1")
     world.sitsIn = "f3"
@@ -139,6 +143,21 @@ window("8-haecksler-laeuft", function(world, office)
     world.states = { j1 = "works", f1 = "works", f2 = "toSilo" }
     world.sitsIn = "j1"
 end)
+
+-- the big map: the check draws no map (the game's IngameMap is not in the zip), only what lies over it
+do
+    local world = example()
+    local game, env, office = play(world, false)
+    world.sitsIn = "j1"
+    game.G.g_localPlayer.vehicle = { rootVehicle = { getUniqueId = function() return world.sitsIn end } }
+    env.Lotse.FieldReader.at = function(x) return x < 100 and 12 or nil end
+    game.G.g_gui:showDialog(env.LotseOrderWindow.NAME)
+    game.gui:wait(50)
+    game.gui:click(game.gui:top().fieldButton)
+    game.gui:move(0.5, 0.5)
+    game.gui:wait(100)
+    save(game, "9-karte", true)
+end
 
 do
     local world = example()

@@ -44,6 +44,9 @@ Gui.REBUILT = [[
   ListItemElement    getAttribute (by name), setAlternating
   MultiTextOption    inputLeft, inputRight, releaseInput, raiseClickCallback
   SliderElement      onBindUpdate, updateSliderPosition; ButtonOverlay renderBackground; all constants
+  the HUD's map       (IngameMap, not in the zip): the whole screen is the map, twice as big as the map itself as the
+                     game lays it out (IngameMapElement:getLocalPosition), the world's middle in the screen's middle;
+                     drawing it draws nothing. Platform.ingameMap: zoom 1 to 8, as IngameMapElement.new takes it
   the engine's own   texts (with the game's font: font.lua), images, input events]]
 
 ---------------------------------------------------------------------------------------------------------------------
@@ -514,7 +517,7 @@ local function rebuilt(G, gui)
         C.ELEMENT_PROCESSING_FUNCTIONS = {}
         local names = { "GuiElement", "BitmapElement", "TextElement", "ButtonElement", "BoxLayoutElement", "SliderElement",
                         "SmoothListElement", "ListItemElement", "MultiTextOptionElement", "ThreePartBitmapElement",
-                        "RoundCornerElement", "TextInputElement" }
+                        "RoundCornerElement", "TextInputElement", "IngameMapElement" }
         C.CONFIGURATION_CLASS_MAPPING = setmetatable({}, { __index = function(_, name)
             for _, class in ipairs(names) do
                 if class:upper() == name or class:upper() == name .. "ELEMENT" then return G[class] end
@@ -574,12 +577,15 @@ local function inputs(G, gui)
             return true, action
         end,
         setActionEventTextVisibility = function() end,
+        removeActionEventsByTarget = function(_, target)
+            for action, event in pairs(gui.events) do if event.target == target then gui.events[action] = nil end end
+        end,
     }, { __index = function(_, name) error("InputBinding: " .. name, 2) end })
     G.Input = setmetatable({ isKeyPressed = function() return false end, isMouseButtonPressed = function(b) return gui.wheel == b end },
             { __index = function(_, name) return name end })
     G.InputAction = setmetatable({}, { __index = function(_, name)
         if type(name) ~= "string" then return nil end
-        return (name:match("^MENU_") or name:match("^AXIS_") or gui.game.actions[name]) and name or nil
+        return (name:match("^MENU_") or name:match("^AXIS_") or name:match("^INGAMEMAP_") or gui.game.actions[name]) and name or nil
     end })
 end
 
@@ -616,6 +622,14 @@ function Gui.install(game, q)
     G.g_analogStickHTolerance, G.g_analogStickVTolerance = 0.45, 0.45
     G.GS_INPUT_HELP_MODE_KEYBOARD, G.GS_INPUT_HELP_MODE_GAMEPAD, G.GS_INPUT_HELP_MODE_TOUCH = 1, 2, 3
     G.Platform.guiPrefixes, G.Platform.hasTouchInput = {}, false
+    G.Platform.ingameMap = { zoomDefault = 1, zoomSpeedFactor = 1, dragStartDistance = 10, canZoom = true, resetZoomOnOpen = false }
+    G.g_currentMission.terrainSize = G.g_currentMission.terrainSize or 2048
+    local layout = { width = 1, getMapSize = function() return 2, 2 end, getMapPosition = function() return -0.5, -0.5 end,
+                     setMapCenter = function() end, setMapZoom = function() end, setMapWidth = function() end }
+    local map = { fullScreenLayout = layout, layout = layout, filter = {}, drawMapOnly = function() end,
+                  drawHotspotsOnly = function() end, setFullscreen = function(self, on) self.fullscreen = on end }
+    gui.map = map
+    G.g_currentMission.hud = { getIngameMap = function() return map end }
     G.RenderText = { ALIGN_LEFT = "left", ALIGN_CENTER = "center", ALIGN_RIGHT = "right", DEFAULT_LINE_HEIGHT_SCALE = 1.1,
                      VERTICAL_ALIGN_BASELINE = "base", VERTICAL_ALIGN_MIDDLE = "middle" }
     G.MessageType = setmetatable({}, { __index = function(_, name) return name == "SETTING_CHANGED" and {} or name end })

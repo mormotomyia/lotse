@@ -7,7 +7,8 @@ The map's fields, what stands on them, and where a crop can be unloaded, as orde
 here. drive-lab/tests/test_game_windows.lua.
 
   Places.fields(farmId) -> { field ... }   those the farm may work on: its own ones, those of farms it works for, and
-                                           the one of a contract it has taken
+                                           the one of a contract it has taken; field.area (ha), field.growing (the
+                                           name of what grows there, not ripe yet; only when there is nothing to harvest)
   Places.silos(farmId) -> { silo ... }     silos, plants and points of sale the farm may use, and bunker silos that are
                                            open for filling and open at both ends; silo.placeable: the game's object.
                                            A bunker silo: kind "bunker", x, z the middle of its inner area, bunker = what
@@ -27,7 +28,7 @@ local function nameOfFill(index)
     return index ~= nil and g_fillTypeManager:getFillTypeNameByIndex(index) or nil
 end
 
---- what there is to harvest at a place, or nil
+--- what there is to harvest at a place, or nil and the name of what grows there (nil: nothing)
 local function cropAt(state, x, z)
     state:update(x, z)
     local fruit = state.fruitTypeIndex ~= FruitType.UNKNOWN and g_fruitTypeManager:getFruitTypeByIndex(state.fruitTypeIndex) or nil
@@ -35,7 +36,11 @@ local function cropAt(state, x, z)
     local growth = state.growthState
     local ripe = fruit.minHarvestingGrowthState > 0 and growth >= fruit.minHarvestingGrowthState and growth <= fruit.maxHarvestingGrowthState
     local forage = fruit.minForageGrowthState > 0 and growth >= fruit.minForageGrowthState and growth <= fruit.maxForageGrowthState
-    if not ripe and not forage then return nil end
+    if not ripe and not forage then
+        -- (cut, withered: nothing grows there any more)
+        local growing = growth > 0 and growth < fruit.minHarvestingGrowthState
+        return nil, growing and fruit.fillType.title or nil
+    end
     local chops = g_fruitTypeManager:getConverterDataByName(CHOPPING)
     local chopped = chops ~= nil and chops[fruit.index] or nil
     local threshes = ripe and g_fillTypeManager:getIsFillTypeInCategory(fruit.fillType.index, THRESHED)
@@ -43,15 +48,18 @@ local function cropAt(state, x, z)
              threshed = threshes and fruit.name or nil }
 end
 
---- what there is to harvest on a field: in its middle, otherwise halfway to its corners (its middle may be cut already)
+--- what there is to harvest on a field: in its middle, otherwise halfway to its corners (its middle may be cut already);
+--- nothing: nil, and what grows there
 local function cropOf(state, x, z, points)
-    local crop = cropAt(state, x, z)
+    local crop, growing = cropAt(state, x, z)
     local step = math.max(1, math.floor(#points / 8))
     for i = 1, #points, step do
         if crop ~= nil then return crop end
-        crop = cropAt(state, (x + points[i].x) / 2, (z + points[i].z) / 2)
+        local grows
+        crop, grows = cropAt(state, (x + points[i].x) / 2, (z + points[i].z) / 2)
+        growing = growing or grows
     end
-    return crop
+    return crop, crop == nil and growing or nil
 end
 
 function Places.fields(farmId)
@@ -65,8 +73,9 @@ function Places.fields(farmId)
                 local px, _, pz = getWorldTranslation(node)
                 points[i] = { x = px, z = pz }
             end
+            local crop, growing = cropOf(state, x, z, points)
             out[#out + 1] = { id = field:getId(), name = tostring(field:getId()), x = x, z = z, points = points,
-                              crop = cropOf(state, x, z, points) }
+                              crop = crop, growing = growing, area = field:getAreaHa() }
         end
     end
     return out

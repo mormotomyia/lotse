@@ -142,6 +142,11 @@ function Farm.install(game, folder)
     G.g_farmlandManager = { getCanAccessLandAtWorldPosition = function(_, farmId, x, z)
         local f = fieldAt(x, z)
         return f ~= nil and f.owner == farmId
+    end,
+    -- (here a farmland is just its field)
+    getFarmlandAtWorldPosition = function(_, x, z)
+        local f = fieldAt(x, z)
+        return f ~= nil and { getField = function() return f end } or nil
     end }
     G.g_missionManager = { getIsMissionWorkAllowed = function(_, farmId, x, z)
         local f = fieldAt(x, z)
@@ -171,6 +176,7 @@ function Farm:field(id, q)
     end
     function f:getId() return self.id end
     function f:getCenterOfFieldWorldPosition() return self.x, self.z end
+    function f:getAreaHa() return (2 * self.half) ^ 2 / 10000 end
     function f:getPolygonPoints() return self.nodes end
     self.fields[#self.fields + 1] = f
     return f

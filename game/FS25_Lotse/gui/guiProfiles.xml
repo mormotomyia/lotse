@@ -104,4 +104,36 @@
         <iconColor value="0 0 0 0"/>
         <iconSize value="0px 0px"/>
     </Profile>
+    <!-- the field in the order window, and the button that opens the map -->
+    <Profile name="lotse_fieldButton" extends="lotse_listButton" with="anchorTopLeft">
+        <size value="160px 30px"/>
+    </Profile>
+
+    <!-- the big map (scripts/FieldPicker.lua): the whole screen, a dark bar above with what is under the mouse -->
+    <Profile name="lotse_mapBackground" extends="baseReference" with="anchorStretchingYStretchingX">
+        <imageSliceId value="noSlice"/>
+        <imageColor value="0 0 0 1"/>
+    </Profile>
+    <Profile name="lotse_map" extends="baseReference" with="anchorStretchingYStretchingX">
+        <mapAlpha value="1"/>
+        <limitMapWidth value="false"/>
+    </Profile>
+    <Profile name="lotse_mapBar" extends="baseReference" with="anchorTopStretchingX">
+        <height value="100px"/>
+        <imageSliceId value="noSlice"/>
+        <imageColor value="0 0 0 0.8"/>
+    </Profile>
+    <Profile name="lotse_mapTitle" extends="lotse_head" with="anchorTopLeft">
+        <size value="1400px 30px"/>
+        <textSize value="22px"/>
+        <textUpperCase value="true"/>
+    </Profile>
+    <Profile name="lotse_mapInfo" extends="lotse_text" with="anchorTopLeft">
+        <size value="1400px 28px"/>
+        <textSize value="20px"/>
+        <textColor value="$preset_fs25_colorMainHighlight"/>
+        <textBold value="true"/>
+    </Profile>
+    <Profile name="lotse_mapButtons" extends="fs25_buttonBox">
+    </Profile>
 </GUIProfiles>

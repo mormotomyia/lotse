@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8" standalone="no" ?>
+<GUI onOpen="onOpen" onClose="onClose" onCreate="onCreate">
+    <!-- the game's big map; a click on it chooses the field there (scripts/FieldPicker.lua) -->
+    <Bitmap profile="lotse_mapBackground"/>
+    <InGameMap profile="lotse_map" id="map" cursorId="mapCursor" onClickMap="onClickMap"/>
+    <Bitmap profile="ingameMapCursor" id="mapCursor" visible="false"/>
+
+    <Bitmap profile="lotse_mapBar" id="bar">
+        <Text profile="lotse_mapTitle" position="60px -18px" text="$l10n_lotse_mapTitle"/>
+        <Text profile="lotse_mapInfo" position="60px -60px" id="info"/>
+    </Bitmap>
+
+    <BoxLayout profile="lotse_mapButtons" id="buttonBox">
+        <Button profile="buttonBack" text="$l10n_lotse_back" onClick="onClickBack"/>
+    </BoxLayout>
+</GUI>

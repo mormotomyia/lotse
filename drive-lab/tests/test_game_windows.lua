@@ -67,7 +67,8 @@ end
 --- the game with the mod, a map loaded: field 12 with ripe maize, a bunker silo open at both ends and one closed at its
 --- back (nearer: the Lotse does not use it, features/bunker_silo_ends.feature), a biogas plant, and the player's
 --- vehicles: a Jaguar 990, two Fendt 1050 with a Cargos 750 each, a Fendt 1050 alone.
---- q: language ("en"), saved (files of a savegame, as gui.saved has them), savegame (its folder)
+--- q: language ("en"), saved (files of a savegame, as gui.saved has them), savegame (its folder), field (false: none
+--- chosen on the map yet; otherwise field 12 is)
 local function play(q)
     q = q or {}
     local game = Game.new(SOURCE)
@@ -102,6 +103,10 @@ local function play(q)
     end
     lab.alone = farm:vehicle("alone", load(FOLDER .. FENDT))
     farm:place(lab.alone, 30, 10)
+    if q.field ~= false then
+        lab.Office.look()
+        assert(lab.Office.desk:chooseField(12))
+    end
     return lab
 end
 
@@ -129,7 +134,7 @@ local function click(lab, element)
 end
 
 local function shown(w)
-    return { name = w.rigName.text, machine = w.rigMachine.text, doing = w.rigDoing.text, order = w.orderName.text,
+    return { name = w.rigName.text, machine = w.rigMachine.text, doing = w.rigDoing.text, field = w.fieldName.text,
              with = w.orderWith.text, notes = w.notes.text }
 end
 
@@ -144,7 +149,7 @@ end
 --- the buttons below that can be pressed: { [id] = text }
 local function pressable(w)
     local out = {}
-    for _, id in ipairs({ "first", "start", "replace", "rename", "rigs" }) do
+    for _, id in ipairs({ "first", "start", "replace", "rename", "rigs", "field" }) do
         local b = w[id .. "Button"]
         if visible(b) and not b.disabled then out[id] = b.text end
     end
@@ -248,8 +253,8 @@ function TestGameWindows:testEachButtonByMouseAndByKey()
     sit(lab, lab.jaguar)
     local w = key(lab)
     lu.assertEquals(shown(w), { name = "Chopper 1", machine = "JAGUAR 990 TERRA TRAC", doing = "This rig would chop",
-                                order = "Suggested: Field 12 · chop Mais", with = "", notes = "" })
-    lu.assertEquals(pressable(w), { first = "MAKE ORDER", rename = "RENAME", rigs = "RIGS" })
+                                field = "Field 12 · Mais, ripe · 4.0 ha", with = "", notes = "" })
+    lu.assertEquals(pressable(w), { first = "MAKE ORDER", field = "CHOOSE FIELD", rename = "RENAME", rigs = "RIGS" })
     click(lab, w.firstButton)
     lu.assertEquals(shown(w).with, "Chopper 1")
     lu.assertIs(press(lab, "MENU_ACCEPT"), w.firstButton)
@@ -295,6 +300,79 @@ function TestGameWindows:testEachButtonByMouseAndByKey()
     lu.assertIs(lab.game.gui:top(), w)
     click(lab, w.rigsButton)
     lu.assertTrue(isA(lab.game.gui:top(), lab.env.LotseRigList))
+end
+
+--- the left button down and up at a place of the screen (0 to 1, from the lower left corner)
+local function clickAt(lab, x, y)
+    lab.game.gui:move(x, y)
+    lab.G.g_gui:mouseEvent(x, y, true, false, "MOUSE_BUTTON_LEFT")
+    lab.game.gui:wait(50)
+    lab.G.g_gui:mouseEvent(x, y, false, true, "MOUSE_BUTTON_LEFT")
+    lab.game.gui:wait(300)
+end
+
+--- where a place of the world is on the big map (as the check lays it out: the whole map on the screen)
+local function onMap(lab, x, z)
+    local size = lab.G.g_currentMission.terrainSize
+    return (x + size / 2) / size, (size / 2 - z) / size
+end
+
+-- Scenario: The player chooses the field on the map
+function TestGameWindows:testChoosingTheField()
+    needs()
+    local lab = play({ field = false })
+    lab.farm:field(5, { x = -600, z = 0, size = 100, fruit = "WHEAT", owner = 2 })
+    sit(lab, lab.jaguar)
+    local w = key(lab)
+    lu.assertEquals(shown(w).field, "-")
+    lu.assertEquals(shown(w).notes, "Choose the field on the map.")
+    lu.assertEquals(pressable(w), { field = "CHOOSE FIELD", rename = "RENAME", rigs = "RIGS" })
+    -- the big map; back with Esc, nothing chosen
+    click(lab, w.fieldButton)
+    local map = lab.game.gui:top()
+    lu.assertTrue(isA(map, lab.env.LotseFieldPicker))
+    lu.assertTrue(lab.game.gui.map.fullscreen, "the game's map, on the whole screen")
+    lu.assertEquals(#lab.G.g_gui.dialogs, 1, "nothing of the window stays beside the map")
+    lu.assertNotNil(lab.game.gui.events.AXIS_MAP_ZOOM_OUT, "it can be zoomed")
+    lu.assertEquals(map.info.text, "Choose the field on the map.")
+    press(lab, "MENU_BACK")
+    lu.assertIs(lab.game.gui:top(), w)
+    lu.assertFalse(lab.game.gui.map.fullscreen)
+    lu.assertNil(lab.game.gui.events.AXIS_MAP_ZOOM_OUT)
+    lu.assertNil(lab.Office.desk:chosenField())
+
+    click(lab, w.fieldButton)
+    map = lab.game.gui:top()
+    -- above the map it says what is under the mouse
+    lab.game.gui:move(onMap(lab, 500, 0))
+    lab.game.gui:wait(100)
+    lu.assertEquals(map.info.text, "There is no field here.")
+    lab.game.gui:move(onMap(lab, -600, 10))
+    lab.game.gui:wait(100)
+    lu.assertEquals(map.info.text, "You may not work on field 5.")
+    lab.game.gui:move(onMap(lab, 30, -40))
+    lab.game.gui:wait(100)
+    lu.assertEquals(map.info.text, "Field 12 · Mais, ripe · 4.0 ha")
+    -- zoomed in this window too (the game zooms its map only while no dialog is open)
+    map.map.accumZoomInput = -1
+    lab.game.gui:wait(50)
+    lu.assertTrue(map.map.mapZoom > 1, map.map.mapZoom)
+    -- a click beside the fields chooses nothing
+    clickAt(lab, onMap(lab, -600, 10))
+    lu.assertIs(lab.game.gui:top(), map)
+    lu.assertEquals(map.info.text, "You may not work on field 5.")
+    clickAt(lab, onMap(lab, 500, 0))
+    lu.assertIs(lab.game.gui:top(), map)
+    -- a click on field 12: back in the window, with the field
+    clickAt(lab, onMap(lab, 30, -40))
+    lu.assertIs(lab.game.gui:top(), w)
+    lu.assertEquals(shown(w).field, "Field 12 · Mais, ripe · 4.0 ha")
+    lu.assertEquals(shown(w).notes, "")
+    lu.assertEquals(pressable(w), { first = "MAKE ORDER", field = "CHOOSE FIELD", rename = "RENAME", rigs = "RIGS" })
+    lu.assertFalse(lab.game.gui.map.fullscreen)
+    press(lab, "MENU_ACCEPT")
+    lu.assertEquals(shown(w).with, "Chopper 1")
+    lu.assertEquals(lab.Office.desk.order.field.id, 12)
 end
 
 -- Scenario: Rigs are added to a running order
@@ -460,7 +538,7 @@ function TestGameWindows:testSavedAndLoaded()
     sit(again, again.fendt2)
     w = key(again)
     lu.assertEquals(shown(w), { name = "Max", machine = "1000 Vario + CARGOS 750", doing = "paused, replaced in 30 s",
-                                order = "Field 12 · chop Mais", with = "Chopper 1, Unloader 1, Max", notes = "" })
+                                field = "Field 12 · Mais, ripe · 4.0 ha", with = "Chopper 1, Unloader 1, Max", notes = "" })
     lu.assertStrContains(w.siloOption.texts[w.siloOption.state], "Biogasanlage")
     -- nothing saved: a game without the file
     local none = play({ savegame = "savegames/savegame4" })

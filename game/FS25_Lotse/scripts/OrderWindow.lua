@@ -43,20 +43,17 @@ function LotseOrderWindow:refresh()
     self.rigName:setText(shown.rig.name or "")
     self.rigMachine:setText(shown.rig.machine or "")
     self.rigDoing:setText(shown.rig.doing ~= nil and say(shown.rig.doing) or "")
-    self.orderName:setText(say(shown.order))
+    self.fieldName:setText(shown.field ~= nil and say(shown.field) or "-")
+    local field = shown.buttons.field
+    self.fieldButton:setVisible(field ~= nil)
+    if field ~= nil then
+        self.fieldButton:setText(say(field.text))
+        self.fieldButton:setDisabled(not field.on)
+    end
     self.orderWith:setText(table.concat(shown.with, ", "))
     self.withLabel:setVisible(#shown.with > 0)
-
-    local silo = shown.silo
-    self.siloLabel:setVisible(silo ~= nil)
-    self.siloOption:setVisible(silo ~= nil)
-    if silo ~= nil then
-        local names = {}
-        for n, name in ipairs(silo.names) do names[n] = say(name) end
-        self.siloOption:setTexts(names)
-        self.siloOption:setState(silo.chosen)
-        self.siloOption:setDisabled(silo.fixed)
-    end
+    self:choice(self.workLabel, self.workOption, shown.work)
+    self:choice(self.siloLabel, self.siloOption, shown.silo)
 
     local notes = {}
     for i, note in ipairs(shown.notes) do notes[i] = say(note) end
@@ -74,11 +71,28 @@ function LotseOrderWindow:refresh()
     self.buttonBox:invalidateLayout()
 end
 
+--- a choice of the desk's ({ names, chosen, fixed }, nil: none) in an option
+function LotseOrderWindow:choice(label, option, shown)
+    label:setVisible(shown ~= nil)
+    option:setVisible(shown ~= nil)
+    if shown == nil then return end
+    local names = {}
+    for n, name in ipairs(shown.names) do names[n] = Lotse.Office.say(name) end
+    option:setTexts(names)
+    option:setState(shown.chosen)
+    option:setDisabled(shown.fixed)
+end
+
 function LotseOrderWindow:press(button)
     Lotse.Office.look()
     local what, id = Lotse.Office.desk:press(button)
     if what == "rename" then
         Lotse.Office.rename(id, self.refresh, self)
+    elseif what == "chooseField" then
+        -- (the map is square, the screen wider: nothing of this window shall stay beside it)
+        g_gui:closeDialogByName(LotseOrderWindow.NAME)
+        LotseFieldPicker.open(function() g_gui:showDialog(LotseOrderWindow.NAME) end)
+        return
     elseif what == "rigs" then
         g_gui:showDialog(LotseRigList.NAME)
     elseif what == "askStop" then
@@ -97,6 +111,12 @@ function LotseOrderWindow:onClickStart() self:press("start") end
 function LotseOrderWindow:onClickReplace() self:press("replace") end
 function LotseOrderWindow:onClickRename() self:press("rename") end
 function LotseOrderWindow:onClickRigs() self:press("rigs") end
+function LotseOrderWindow:onClickField() self:press("field") end
+
+function LotseOrderWindow:onClickWork(state)
+    Lotse.Office.desk:chooseWork(state)
+    self:refresh()
+end
 
 function LotseOrderWindow:onClickSilo(state)
     Lotse.Office.desk:chooseSilo(state)

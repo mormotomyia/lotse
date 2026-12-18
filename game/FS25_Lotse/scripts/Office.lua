@@ -61,6 +61,7 @@ local function windows(folder)
     g_gui:loadProfiles(folder .. "gui/guiProfiles.xml")
     g_gui:loadGui(folder .. "gui/orderWindow.xml", LotseOrderWindow.NAME, LotseOrderWindow.new())
     g_gui:loadGui(folder .. "gui/rigList.xml", LotseRigList.NAME, LotseRigList.new())
+    g_gui:loadGui(folder .. "gui/fieldPicker.xml", LotseFieldPicker.NAME, LotseFieldPicker.new())
 end
 
 --- folder: the mod's

@@ -155,7 +155,9 @@ function Picture:draw(list)
             local group = groupOf(d.slice)
             if group then
                 local x1, y1, x2, y2 = d.x, d.y, d.x + d.w, d.y + d.h
-                while list[i + 1] and list[i + 1].kind == "image" and groupOf(list[i + 1].slice) == group do
+                -- (the parts of one element; the same part as its first one again begins the next element)
+                while list[i + 1] and list[i + 1].kind == "image" and groupOf(list[i + 1].slice) == group
+                        and list[i + 1].slice ~= d.slice do
                     i = i + 1
                     local e = list[i]
                     x1, y1, x2, y2 = math.min(x1, e.x), math.min(y1, e.y), math.max(x2, e.x + e.w), math.max(y2, e.y + e.h)
