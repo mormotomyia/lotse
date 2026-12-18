@@ -3,6 +3,7 @@
 local Engine = {}
 
 local realPrint = print
+local realCollectgarbage = collectgarbage
 
 function Engine.reset()
     Engine.now = 0
@@ -12,6 +13,9 @@ function Engine.reset()
     Engine.timerStart = {}
     Engine.nextTimer = 0
     Engine.renderCalls = 0
+    Engine.timerReads = 0
+    Engine.luaMemKB = nil      -- set to fake collectgarbage("count")
+    Engine.readCostMs = 0      -- every clock reading advances time by this much
 
     _G.print = function(...)
         local parts = {}
@@ -20,6 +24,15 @@ function Engine.reset()
         end
         table.insert(Engine.output, table.concat(parts, "\t"))
     end
+    _G.printError = _G.print
+    _G.printCallstack = function() end
+
+    _G.collectgarbage = function(opt, ...)
+        if (opt == "count" or opt == nil) and Engine.luaMemKB ~= nil then
+            return Engine.luaMemKB
+        end
+        return realCollectgarbage(opt, ...)
+    end
 
     _G.openIntervalTimer = function()
         Engine.nextTimer = Engine.nextTimer + 1
@@ -27,6 +40,8 @@ function Engine.reset()
         return Engine.nextTimer
     end
     _G.readIntervalTimerMs = function(id)
+        Engine.timerReads = Engine.timerReads + 1
+        Engine.now = Engine.now + Engine.readCostMs
         return Engine.now - Engine.timerStart[id]
     end
     _G.closeIntervalTimer = function(id)
@@ -36,6 +51,8 @@ function Engine.reset()
         return Engine.now / 1000
     end
 
+    -- like the game's main.lua: listeners are kept in g_modEventListeners
+    _G.g_modEventListeners = Engine.listeners
     _G.addModEventListener = function(listener)
         table.insert(Engine.listeners, listener)
     end
@@ -61,6 +78,7 @@ end
 --- restore what reset() replaced that the test runner itself needs
 function Engine.restore()
     _G.print = realPrint
+    _G.collectgarbage = realCollectgarbage
 end
 
 function Engine.advance(ms)

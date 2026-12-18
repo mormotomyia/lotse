@@ -12,10 +12,12 @@ AutoDrive (MIT) keeps its copyright notice. `tests/lib/luaunit.lua` is under the
 
 | Path | What |
 |---|---|
-| `probe/FS25_PerfProbe/` | Measurement mod. Measures AutoDrive and Courseplay functions in the running game, changes no behaviour. |
+| `probe/FS25_PerfProbe/` | Measurement mod. Measures AutoDrive and Courseplay functions in the running game, changes no behaviour. `FrameBreakdown.lua` splits every frame into game, every mod and engine (see below). |
 | `drive-lab/` | The driving itself, in a simulation ([README](drive-lab/README.md)). |
 | `game/` | The mod FS25_Lotse: `drive-lab/lua` in the game. See [below](#the-mod-fs25_lotse). |
 | `tools/build-lotse.ps1` | Builds and checks it. |
+| `tools/gpu-log.ps1` | Writes the graphics card's load and memory (nvidia-smi) while the game runs. |
+| `tools/fps_report.lua` | Report "Wohin die Bildzeit geht" (HTML, German) from log.txt and the graphics card log. |
 | `tools/build.ps1` | Packs the measurement mod into `dist/FS25_PerfProbe.zip`, with `-Install` directly into the mod folder. |
 | `tools/analyze.ps1` | Evaluates the `[PerfProbe]` lines from `log.txt`. |
 | `docs/findings.md` | What stands out in the code of AutoDrive 3.0.1.4 / Courseplay 8.1.0.3. |
@@ -134,6 +136,36 @@ Always the same savegame, the same camera position, do not change the graphics s
 | `ppDetail` | Also measure inner functions (collision check per node, etc.). Costs time itself, use only when needed. |
 | `ppSpike <ms>` | Frame time from which a stutter is logged individually (default 50). |
 | `ppEnable` | Measurement off/on. |
+
+### Where the frame time goes (PerfProbe 0.2)
+
+Behaviour: [features/frame_breakdown.feature](features/frame_breakdown.feature). No console needed: just play.
+
+PerfProbe splits every frame into the Lua time of the game (vehicles, placeables, game systems, the rest), the Lua
+time of every mod (its specializations and its own per-frame code) and the rest the engine needs (graphics,
+physics, loading). At every frame over 50 ms it notes which parts took the time, how the Lua memory changed and
+the situation (vehicles, moving vehicles, pallets, helpers, bales, logs, animals, camera height). The display
+gets a fourth line: frame = Lua (game, mods) + engine/GPU, Lua memory.
+
+1. Before or while playing, log the graphics card (ends by itself when the game ends):
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File .\tools\gpu-log.ps1
+   ```
+2. Play normally.
+3. Make the report (all `results\gpu-*.csv` of the session can be given):
+   ```powershell
+   luajit tools\fps_report.lua "$env:USERPROFILE\Documents\My Games\FarmingSimulator2025\log.txt" results\fps-bericht.html (Get-ChildItem results\gpu-*.csv).FullName
+   ```
+
+The report says whether the graphics card is the bottleneck (busy >= 90 % in the seconds below 40 FPS), or the
+game's main thread (<= 80 %), ranks mods and vehicles by ms per frame and lists the longest stutters with the
+engine's own log lines around them.
+
+Limits: the engine part is not measured directly, it is frame time minus Lua time. Lua code the game runs outside
+the mission's update and draw (menus, physics callbacks) counts as engine. The tests check the hooks against the
+game's own Lua (sdk/debugger/gameSource.zip); that `g_modEventListeners` holds the mods' listeners and that the
+main loop calls `g_currentMission:update` is not in that source and is reported in log.txt (`I;breakdown;...`,
+`tick=mission`, `listeners=N`).
 
 ### Removing
 

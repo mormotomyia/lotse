@@ -99,3 +99,20 @@ Describe 'make-icon.ps1' {
         $bytes.Length | Should Be (128 + 256 * 256 * 4)
     }
 }
+
+Describe 'gpu-log.ps1' {
+    $out = Join-Path $env:TEMP ("gpu-log-test-" + [guid]::NewGuid())
+
+    It 'logs nothing and ends when the game does not run' {
+        $r = Invoke-Tool 'gpu-log.ps1' @('-OutDir', $out, '-ProcessName', 'NoSuchGame12345', '-WaitMinutes', '0')
+        $r.ExitCode | Should Be 0
+        $r.Output | Should Match 'Game not running'
+        Test-Path $out | Should Be $false
+    }
+    It 'fails clearly when nvidia-smi is missing' {
+        $self = (Get-Process -Id $PID).ProcessName
+        $r = Invoke-Tool 'gpu-log.ps1' @('-OutDir', $out, '-ProcessName', $self, '-WaitMinutes', '0', '-NvidiaSmi', 'no-such-smi-tool')
+        $r.ExitCode | Should Not Be 0
+        $r.Output | Should Match 'nvidia-smi not found'
+    }
+}

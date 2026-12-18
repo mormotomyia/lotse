@@ -88,6 +88,7 @@ end
 ---------------------------------------------------------------------------
 local function loadProbe()
     PerfProbe = nil
+    PerfBreakdown = nil   -- these tests cover PerfProbe alone
     dofile(PROBE_FILE)
     return PerfProbe
 end

@@ -3,16 +3,17 @@
     <author>fs25-ai-perf</author>
     <version>0.1.0.0</version>
     <title>
-        <en>PerfProbe (AutoDrive / Courseplay profiler)</en>
-        <de>PerfProbe (AutoDrive / Courseplay Messung)</de>
+        <en>PerfProbe (FPS profiler: game, mods, engine)</en>
+        <de>PerfProbe (FPS-Messung: Spiel, Mods, Engine)</de>
     </title>
     <description>
-        <en><![CDATA[Measurement tool. Wraps functions of FS25_AutoDrive and FS25_Courseplay with timers and writes frame times, per-function cost and pathfinding durations to log.txt (lines starting with [PerfProbe]). Does not change any behaviour.]]></en>
-        <de><![CDATA[Messwerkzeug. Misst Funktionen von FS25_AutoDrive und FS25_Courseplay und schreibt Frame-Zeiten, Kosten pro Funktion und Dauer der Wegsuchen in die log.txt (Zeilen mit [PerfProbe]). Verändert kein Verhalten.]]></de>
+        <en><![CDATA[Measurement tool. Splits every frame into the Lua time of the game, of every mod and the rest the engine needs (graphics, physics, loading), and notes what was going on at every stutter. Wraps functions of FS25_AutoDrive and FS25_Courseplay with timers and writes frame times, per-function cost and pathfinding durations to log.txt (lines starting with [PerfProbe]). Does not change any behaviour.]]></en>
+        <de><![CDATA[Messwerkzeug. Teilt jedes Bild auf in Lua-Zeit des Spiels, jedes Mods und den Rest der Engine (Grafik, Physik, Laden) und hält bei jedem Ruckler fest, was gerade los war. Misst Funktionen von FS25_AutoDrive und FS25_Courseplay und schreibt Frame-Zeiten, Kosten pro Funktion und Dauer der Wegsuchen in die log.txt (Zeilen mit [PerfProbe]). Verändert kein Verhalten.]]></de>
     </description>
     <iconFilename>icon_PerfProbe.dds</iconFilename>
     <multiplayer supported="false" />
     <extraSourceFiles>
+        <sourceFile filename="FrameBreakdown.lua" />
         <sourceFile filename="PerfProbe.lua" />
     </extraSourceFiles>
 </modDesc>

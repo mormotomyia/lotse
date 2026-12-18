@@ -1,5 +1,6 @@
 --[[
 PerfProbe - measures where AutoDrive and Courseplay spend CPU time in FS25.
+  FrameBreakdown.lua (loaded before this file) adds where the whole frame goes: game, every mod, engine.
 
 How it works
   * On loadMap (all mod scripts are loaded by then) it replaces selected functions of
@@ -33,7 +34,7 @@ Console (needs <development><controls>true</controls></development> in game.xml)
 PerfProbe = {}
 local P = PerfProbe
 
-P.VERSION = "0.1.0"
+P.VERSION = "0.2.0"
 P.PREFIX = "[PerfProbe] "
 P.MOD_NAME = g_currentModName
 
@@ -634,9 +635,17 @@ function PerfProbe:loadMap(name)
     P.lastT = nil
     P.lastReportT = P.now()
     resetWindow(P.now())
+
+    -- after our own hooks, so that leaving the savegame removes them in reverse order
+    if PerfBreakdown ~= nil then
+        PerfBreakdown.install()
+    end
 end
 
 function PerfProbe:deleteMap()
+    if PerfBreakdown ~= nil then
+        PerfBreakdown.uninstall()
+    end
     if P.startT ~= nil then
         printTotals("exit")
     end
@@ -651,7 +660,7 @@ function PerfProbe:deleteMap()
     end
 end
 
-function PerfProbe:update(dt)
+local function updateProbe(dt)
     if P.startT == nil then
         return
     end
@@ -684,7 +693,18 @@ function PerfProbe:update(dt)
     end
 end
 
-function PerfProbe:draw()
+function PerfProbe:update(dt)
+    local breakdown = PerfBreakdown
+    if breakdown ~= nil then
+        breakdown.beginOwn(true)
+    end
+    updateProbe(dt)
+    if breakdown ~= nil then
+        breakdown.endOwn()
+    end
+end
+
+local function drawProbe()
     if not P.showHud or P.hudLines == nil then
         return
     end
@@ -696,7 +716,21 @@ function PerfProbe:draw()
         renderText(0.32, y, 0.011, line)
         y = y - 0.014
     end
+    if PerfBreakdown ~= nil and PerfBreakdown.hudLine ~= nil then
+        renderText(0.32, y, 0.011, PerfBreakdown.hudLine)
+    end
     setTextColor(1, 1, 1, 1)
+end
+
+function PerfProbe:draw()
+    local breakdown = PerfBreakdown
+    if breakdown ~= nil then
+        breakdown.beginOwn(false)
+    end
+    drawProbe()
+    if breakdown ~= nil then
+        breakdown.endOwn()
+    end
 end
 
 ---------------------------------------------------------------------------
@@ -742,6 +776,9 @@ end
 function PerfProbe:consoleEnable()
     P.enabled = not P.enabled
     P.lastT = nil
+    if PerfBreakdown ~= nil then
+        PerfBreakdown.active = P.enabled
+    end
     out("M;" .. f1(elapsedSec()) .. ";" .. clean(P.tag) .. ";enabled=" .. tostring(P.enabled))
     return "PerfProbe: measuring " .. (P.enabled and "on" or "off")
 end

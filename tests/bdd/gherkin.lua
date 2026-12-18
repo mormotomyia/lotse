@@ -10,6 +10,9 @@ Step definitions are Lua patterns; captures and an optional data table are passe
 
 Gherkin = {}
 
+-- the runner's own output; steps may replace the global print (tests/mocks/engine.lua captures it)
+local runnerPrint = print
+
 local BLOCKS = {
     { kind = "feature", words = { "Feature", "Funktionalität", "Funktion" } },
     { kind = "background", words = { "Background", "Grundlage", "Hintergrund", "Voraussetzungen" } },
@@ -256,7 +259,7 @@ local LABEL = { passed = "[OK]     ", failed = "[FAILED] ", undefined = "[MISSIN
 
 --- print results; returns { passed, failed, pending }
 function Gherkin.report(featureResults, out)
-    out = out or print
+    out = out or runnerPrint
     local summary = { passed = 0, failed = 0, pending = 0 }
     for _, fr in ipairs(featureResults) do
         out("")
