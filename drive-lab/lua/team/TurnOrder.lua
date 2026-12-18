@@ -1,6 +1,6 @@
 --[[
 drive-lab - team.TurnOrder (the mod side: the decisions)
-Copyright (C) 2026 fs25-ai-perf contributors
+Copyright (C) 2026 Lotse contributors
 License: GNU General Public License v3.0 or later, see LICENSE.
 
 Two or three vehicles of a team in a narrow place, their ways known to the end: who goes first where, worked out once

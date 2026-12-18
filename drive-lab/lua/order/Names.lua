@@ -1,6 +1,6 @@
 --[[
 drive-lab - order.Names (the mod side: the decisions)
-Copyright (C) 2026 fs25-ai-perf contributors
+Copyright (C) 2026 Lotse contributors
 License: GNU General Public License v3.0 or later, see LICENSE.
 
 A name for each rig, to tell several of the same kind apart (features/orders.feature). It gets one by what it is and a

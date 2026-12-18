@@ -1,6 +1,6 @@
 --[[
 drive-lab - ADNetwork
-Copyright (C) 2026 fs25-ai-perf contributors
+Copyright (C) 2026 Lotse contributors
 License: GNU General Public License v3.0 or later, see LICENSE.
 
 The road network of the FS25 mod AutoDrive: its waypoint graph exactly as AutoDrive stores it in a savegame's

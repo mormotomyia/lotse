@@ -1,6 +1,6 @@
 --[[
 drive-lab - ADBuild
-Copyright (C) 2026 fs25-ai-perf contributors
+Copyright (C) 2026 Lotse contributors
 License: GNU General Public License v3.0 or later, see LICENSE.
 
 Small AutoDrive networks built in AutoDrive's own terms (ADNetwork's graph form), as AutoDrive networks on the maps

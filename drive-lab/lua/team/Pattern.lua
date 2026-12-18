@@ -1,6 +1,6 @@
 --[[
 drive-lab - team.Pattern (the mod side: the decisions)
-Copyright (C) 2026 fs25-ai-perf contributors
+Copyright (C) 2026 Lotse contributors
 License: GNU General Public License v3.0 or later, see LICENSE.
 
 In which order a chopper cuts a rectangle of maize (decided by the user 2026-12-12, features/field_pattern.feature):

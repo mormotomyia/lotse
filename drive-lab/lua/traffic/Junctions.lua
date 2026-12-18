@@ -1,6 +1,6 @@
 --[[
 drive-lab - traffic.Junctions (the mod side: right of way on the road network, lesson 3)
-Copyright (C) 2026 fs25-ai-perf contributors
+Copyright (C) 2026 Lotse contributors
 License: GNU General Public License v3.0 or later, see LICENSE.
 
 features/right_of_way.feature; tests/test_right_of_way.lua describes it. Decided by the user 2026-12-08 and

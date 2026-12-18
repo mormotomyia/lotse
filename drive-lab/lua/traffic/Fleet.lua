@@ -1,6 +1,6 @@
 --[[
 drive-lab - traffic.Fleet (the mod side: tours on the road network)
-Copyright (C) 2026 fs25-ai-perf contributors
+Copyright (C) 2026 Lotse contributors
 License: GNU General Public License v3.0 or later, see LICENSE.
 
 Many vehicles on the user's AutoDrive network (lesson 4). tests/test_real_network.lua describes it.

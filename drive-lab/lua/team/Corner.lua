@@ -1,6 +1,6 @@
 --[[
 drive-lab - team.Corner (the mod side: the decisions)
-Copyright (C) 2026 fs25-ai-perf contributors
+Copyright (C) 2026 Lotse contributors
 License: GNU General Public License v3.0 or later, see LICENSE.
 
 The corner through the maize (features/headland.feature): on the headland the chopper has no room behind a row to turn in. It

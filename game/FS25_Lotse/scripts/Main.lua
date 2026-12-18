@@ -1,6 +1,6 @@
 --[[
 FS25_Lotse - Main
-Copyright (C) 2026 fs25-ai-perf contributors
+Copyright (C) 2026 Lotse contributors
 License: GNU General Public License v3.0 or later, see LICENSE.
 
   Lotse.drive(vehicle, sections, options) -> true, or false and why not

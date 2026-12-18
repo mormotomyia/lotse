@@ -1,6 +1,6 @@
 --[[
 drive-lab - order.Kinds (the mod side: the decisions)
-Copyright (C) 2026 fs25-ai-perf contributors
+Copyright (C) 2026 Lotse contributors
 License: GNU General Public License v3.0 or later, see LICENSE.
 
 What kind of rig a vehicle is, by what it and what hangs on it can do, never by its make or its file

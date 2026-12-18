@@ -1,6 +1,6 @@
 --[[
 drive-lab - make_viewer
-Copyright (C) 2026 fs25-ai-perf contributors
+Copyright (C) 2026 Lotse contributors
 License: GNU General Public License v3.0 or later, see LICENSE.
 
 One HTML file with the page and the finished runs of some challenges, to watch without the local server (the user

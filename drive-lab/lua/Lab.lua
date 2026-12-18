@@ -1,6 +1,6 @@
 --[[
 drive-lab - Lab
-Copyright (C) 2026 fs25-ai-perf contributors
+Copyright (C) 2026 Lotse contributors
 License: GNU General Public License v3.0 or later, see LICENSE.
 
 One run of a challenge: the vehicle drives the course, the run is recorded and measured against the challenge's

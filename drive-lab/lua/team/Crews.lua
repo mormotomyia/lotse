@@ -1,6 +1,6 @@
 --[[
 drive-lab - team.Crews (the mod side: the decisions)
-Copyright (C) 2026 fs25-ai-perf contributors
+Copyright (C) 2026 Lotse contributors
 License: GNU General Public License v3.0 or later, see LICENSE.
 
 Several choppers on one field, a bed each, and one pool of unloaders (features/several_choppers.feature). Each chopper and

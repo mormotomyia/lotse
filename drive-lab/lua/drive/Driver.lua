@@ -1,6 +1,6 @@
 --[[
 drive-lab - Driver
-Copyright (C) 2026 fs25-ai-perf contributors
+Copyright (C) 2026 Lotse contributors
 License: GNU General Public License v3.0 or later, see LICENSE.
 
 Drives a course (drive.Course) as exactly as the vehicle allows. tests/test_driver.lua describes the behaviour.

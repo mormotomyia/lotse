@@ -1,6 +1,6 @@
 --[[
 drive-lab - work.FieldShape (the mod side: the decisions)
-Copyright (C) 2026 fs25-ai-perf contributors
+Copyright (C) 2026 Lotse contributors
 License: GNU General Public License v3.0 or later, see LICENSE.
 
 A field of the map as the crews need it: a rectangle in a frame of its own, with what still stands on it

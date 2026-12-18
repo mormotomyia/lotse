@@ -1,6 +1,6 @@
 --[[
 drive-lab - work.Unloading (the mod side: the decisions)
-Copyright (C) 2026 fs25-ai-perf contributors
+Copyright (C) 2026 Lotse contributors
 License: GNU General Public License v3.0 or later, see LICENSE.
 
 A full wagon at the silo (features/crew_in_game.feature). The marker of the silo is where AutoDrive would unload too: often the

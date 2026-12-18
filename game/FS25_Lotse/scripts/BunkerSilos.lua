@@ -1,6 +1,6 @@
 --[[
 FS25_Lotse - BunkerSilos
-Copyright (C) 2026 fs25-ai-perf contributors
+Copyright (C) 2026 Lotse contributors
 License: GNU General Public License v3.0 or later, see LICENSE.
 
 The map's bunker silos and a wagon's tipping, as team.Bunker and team.Trips take them (features/bunker_silo.feature,

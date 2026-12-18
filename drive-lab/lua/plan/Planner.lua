@@ -1,6 +1,6 @@
 --[[
 drive-lab - Planner
-Copyright (C) 2026 fs25-ai-perf contributors
+Copyright (C) 2026 Lotse contributors
 License: GNU General Public License v3.0 or later, see LICENSE.
 
 A drivable way from a start to a goal around obstacles, through waypoints in their order (decided by the user

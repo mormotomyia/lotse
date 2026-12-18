@@ -1,6 +1,6 @@
 --[[
 drive-lab - sweep_several
-Copyright (C) 2026 fs25-ai-perf contributors
+Copyright (C) 2026 Lotse contributors
 License: GNU General Public License v3.0 or later, see LICENSE.
 
 How often do several choppers on one field get stuck or break a rule? Many different fields (size, gate, unloaders, rig,

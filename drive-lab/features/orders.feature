@@ -1,7 +1,8 @@
 Feature: An order: a field, what is to be done there, and the vehicles for it
   Described by the user on 2026-12-14. This is how the player uses the Lotse: he makes an order, puts his rigs into it and
   starts it. The Lotse looks at each rig and finds its role, and does everything else by itself.
-  Built: putting an order together, the two windows, the savegame (game/FS25_Lotse); the order does not drive anything yet.
+  Built: putting an order together, the two windows, the savegame (game/FS25_Lotse); the order's crew drives
+  (crew_in_game.feature).
   First version (agreed with the user, 2026-12-14): one order at a time, one harvester that goes round the
   field, always tighter (field_pattern.feature), as that works reliably today. After that: several harvesters in beds, and
   one harvester that cuts several narrow beds one after the other.

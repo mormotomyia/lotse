@@ -1,6 +1,6 @@
 --[[
 drive-lab - ADRoundabout
-Copyright (C) 2026 fs25-ai-perf contributors
+Copyright (C) 2026 Lotse contributors
 License: GNU General Public License v3.0 or later, see LICENSE.
 
 The roundabout of lesson 2 (challenges/l2-7-kreisverkehr.json, tools/make_roundabout.lua) as an AutoDrive network:

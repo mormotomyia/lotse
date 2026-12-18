@@ -1,6 +1,6 @@
 --[[
 drive-lab - make_courses
-Copyright (C) 2026 fs25-ai-perf contributors
+Copyright (C) 2026 Lotse contributors
 License: GNU General Public License v3.0 or later, see LICENSE.
 
 Writes the drawn-course challenges of stage 1 of the user's scenario catalogue (challenges/s1-*.json): waves for the

@@ -1,6 +1,6 @@
 --[[
 FS25_Lotse - CrewTask
-Copyright (C) 2026 fs25-ai-perf contributors
+Copyright (C) 2026 Lotse contributors
 License: GNU General Public License v3.0 or later, see LICENSE.
 
 What a helper of the game does for one rig of a crew: every frame it steers and drives as the crew has said (rig.command,

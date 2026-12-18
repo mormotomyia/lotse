@@ -1,6 +1,6 @@
 --[[
 drive-lab - work.FieldWork (the mod side: the decisions)
-Copyright (C) 2026 fs25-ai-perf contributors
+Copyright (C) 2026 Lotse contributors
 License: GNU General Public License v3.0 or later, see LICENSE.
 
 One chopper and its unloaders on one field, from where they stand to where nothing stands any more (features/crew_in_game.feature).

@@ -1,6 +1,6 @@
 --[[
 FS25_Lotse - VehicleReader
-Copyright (C) 2026 fs25-ai-perf contributors
+Copyright (C) 2026 Lotse contributors
 License: GNU General Public License v3.0 or later, see LICENSE.
 
 A vehicle of the game as the decisions of drive-lab need it: an object of sim.Vehicles (rig or chopper) with the real

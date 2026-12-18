@@ -1,6 +1,6 @@
 --[[
 drive-lab - team.SiloEnds (the mod side: a decision)
-Copyright (C) 2026 fs25-ai-perf contributors
+Copyright (C) 2026 Lotse contributors
 License: GNU General Public License v3.0 or later, see LICENSE.
 
 Is a bunker silo (Fahrsilo) open at both ends? Only such silos are used: the unloaders drive through them while they tip

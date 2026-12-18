@@ -1,6 +1,6 @@
 --[[
 drive-lab - team.Thinking (the mod side: the decisions)
-Copyright (C) 2026 fs25-ai-perf contributors
+Copyright (C) 2026 Lotse contributors
 License: GNU General Public License v3.0 or later, see LICENSE.
 
 What takes long to work out, a little each frame (features/no_stutter.feature): a row with its turn, a way back to the

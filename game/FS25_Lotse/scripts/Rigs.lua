@@ -1,6 +1,6 @@
 --[[
 FS25_Lotse - Rigs
-Copyright (C) 2026 fs25-ai-perf contributors
+Copyright (C) 2026 Lotse contributors
 License: GNU General Public License v3.0 or later, see LICENSE.
 
 The player's vehicles as order.Desk takes them: what each can do (the facts for order.Kinds), why it cannot be driven

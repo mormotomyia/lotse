@@ -1,6 +1,6 @@
 --[[
 FS25_Lotse - Crew
-Copyright (C) 2026 fs25-ai-perf contributors
+Copyright (C) 2026 Lotse contributors
 License: GNU General Public License v3.0 or later, see LICENSE.
 
 What only the game can do for the crews (work.Crews, Lotse.crews): find a rig, read it and its machines, hire a helper of the

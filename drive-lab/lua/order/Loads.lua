@@ -1,6 +1,6 @@
 --[[
 drive-lab - order.Loads (the mod side: the decisions)
-Copyright (C) 2026 fs25-ai-perf contributors
+Copyright (C) 2026 Lotse contributors
 License: GNU General Public License v3.0 or later, see LICENSE.
 
 How much a rig carries, and its power in hp per tonne of the full rig (features/rig_loads.feature). The game part reads

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8" standalone="no" ?>
 <modDesc descVersion="105">
-    <author>fs25-ai-perf</author>
+    <author>Lotse</author>
     <version>0.1.0.0</version>
     <title>
         <en>PerfProbe (AutoDrive / Courseplay profiler)</en>

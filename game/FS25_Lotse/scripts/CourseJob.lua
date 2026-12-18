@@ -1,6 +1,6 @@
 --[[
 FS25_Lotse - CourseJob
-Copyright (C) 2026 fs25-ai-perf contributors
+Copyright (C) 2026 Lotse contributors
 License: GNU General Public License v3.0 or later, see LICENSE.
 
 A job of the game's helpers: one vehicle drives one course (CourseTask). To the game it is a helper like any other: it

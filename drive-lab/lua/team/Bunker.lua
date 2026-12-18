@@ -1,6 +1,6 @@
 --[[
 drive-lab - team.Bunker (the mod side: the decisions)
-Copyright (C) 2026 fs25-ai-perf contributors
+Copyright (C) 2026 Lotse contributors
 License: GNU General Public License v3.0 or later, see LICENSE.
 
 A bunker silo (Fahrsilo) the full unloaders tip into while they drive (features/bunker_silo.feature; what the game does:

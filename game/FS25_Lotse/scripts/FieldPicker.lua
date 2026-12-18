@@ -1,6 +1,6 @@
 --[[
 FS25_Lotse - FieldPicker
-Copyright (C) 2026 fs25-ai-perf contributors
+Copyright (C) 2026 Lotse contributors
 License: GNU General Public License v3.0 or later, see LICENSE.
 
 The big map of the game, to choose the order's field on it (gui/fieldPicker.xml; features/orders.feature, "The player

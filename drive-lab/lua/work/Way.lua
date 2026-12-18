@@ -1,6 +1,6 @@
 --[[
 drive-lab - work.Way (the mod side: what is shown of a rig's way)
-Copyright (C) 2026 fs25-ai-perf contributors
+Copyright (C) 2026 Lotse contributors
 License: GNU General Public License v3.0 or later, see LICENSE.
 
 What the player is shown of the way of the rig they sit in (features/way_shown.feature): the line in the terrain and the way on

@@ -1,6 +1,6 @@
 --[[
 FS25_Lotse - Loader
-Copyright (C) 2026 fs25-ai-perf contributors
+Copyright (C) 2026 Lotse contributors
 License: GNU General Public License v3.0 or later, see LICENSE.
 
 Runs the modules of drive-lab/lua in the game. drive-lab/tests/test_game_loader.lua describes it.

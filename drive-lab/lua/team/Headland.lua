@@ -1,6 +1,6 @@
 --[[
 drive-lab - team.Headland (the mod side: the decisions)
-Copyright (C) 2026 fs25-ai-perf contributors
+Copyright (C) 2026 Lotse contributors
 License: GNU General Public License v3.0 or later, see LICENSE.
 
 A field with nothing cut yet (features/headland.feature): how many rounds of headland its crew needs, and the field as

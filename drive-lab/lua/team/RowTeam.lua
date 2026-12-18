@@ -1,6 +1,6 @@
 --[[
 drive-lab - team.RowTeam (the mod side: the decisions)
-Copyright (C) 2026 fs25-ai-perf contributors
+Copyright (C) 2026 Lotse contributors
 License: GNU General Public License v3.0 or later, see LICENSE.
 
 A chopper and its unloaders over a field: who drives where (the ways: team.Rows) and how fast, each frame

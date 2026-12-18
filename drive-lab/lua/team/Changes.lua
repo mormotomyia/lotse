@@ -1,6 +1,6 @@
 --[[
 drive-lab - team.Changes (the mod side: the decisions)
-Copyright (C) 2026 fs25-ai-perf contributors
+Copyright (C) 2026 Lotse contributors
 License: GNU General Public License v3.0 or later, see LICENSE.
 
 Where the next unloader takes over from the one at the pipe (features/change_wagons.feature): the last place before the

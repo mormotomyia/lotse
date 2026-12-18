@@ -1,14 +1,14 @@
 <?xml version="1.0" encoding="utf-8" standalone="no" ?>
 <modDesc descVersion="105">
-    <author>fs25-ai-perf</author>
+    <author>Lotse</author>
     <version>0.0.0.0</version>
     <title>
         <en>Lotse (development version)</en>
         <de>Lotse (Entwicklungsversion)</de>
     </title>
     <description>
-        <en><![CDATA[Drives forage harvesters and their unloaders. So far: putting an order together (a field, its crop, the rigs for it) and a list of all rigs; the order does not drive anything yet.]]></en>
-        <de><![CDATA[Fährt Feldhäcksler und ihre Abfahrer. Bisher: einen Auftrag zusammenstellen (ein Feld, was darauf steht, die Gespanne dafür) und eine Liste aller Gespanne; der Auftrag fährt noch nichts.]]></de>
+        <en><![CDATA[Drives forage harvesters and their unloaders. Put an order together (a field, its crop, the rigs for it, the silo) and start it: the chopper harvests the field, the unloaders drive beside it and by the AutoDrive road network to the silo and back. Needs AutoDrive. Left Alt + L opens the order of the rig you sit in, on foot the list of all rigs.]]></en>
+        <de><![CDATA[Fährt Feldhäcksler und ihre Abfahrer. Stell einen Auftrag zusammen (ein Feld, was darauf steht, die Gespanne dafür, das Silo) und starte ihn: Der Häcksler erntet das Feld, die Abfahrer fahren neben ihm und über das AutoDrive-Straßennetz zum Silo und zurück. Braucht AutoDrive. Linke Alt + L öffnet den Auftrag des Gespanns, in dem du sitzt, zu Fuß die Liste aller Gespanne.]]></de>
     </description>
     <iconFilename>icon_Lotse.dds</iconFilename>
     <multiplayer supported="false" />

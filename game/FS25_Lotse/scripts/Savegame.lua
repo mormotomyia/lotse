@@ -1,6 +1,6 @@
 --[[
 FS25_Lotse - Savegame
-Copyright (C) 2026 fs25-ai-perf contributors
+Copyright (C) 2026 Lotse contributors
 License: GNU General Public License v3.0 or later, see LICENSE.
 
 The order and the names (order.Desk: desk:saved()) in a file of their own in the savegame's folder, FS25_Lotse.xml.

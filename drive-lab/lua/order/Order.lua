@@ -1,6 +1,6 @@
 --[[
 drive-lab - order.Order (the mod side: the decisions)
-Copyright (C) 2026 fs25-ai-perf contributors
+Copyright (C) 2026 Lotse contributors
 License: GNU General Public License v3.0 or later, see LICENSE.
 
 An order: a field, what is to be done there, and the rigs for it (features/orders.feature). The player puts rigs in; each

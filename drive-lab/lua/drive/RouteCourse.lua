@@ -1,6 +1,6 @@
 --[[
 drive-lab - RouteCourse (the mod side: how a vehicle drives an AutoDrive route)
-Copyright (C) 2026 fs25-ai-perf contributors
+Copyright (C) 2026 Lotse contributors
 License: GNU General Public License v3.0 or later, see LICENSE.
 
 An AutoDrive route (node ids, network.ADNetwork) as a course (drive.Course sections) the vehicle can drive.

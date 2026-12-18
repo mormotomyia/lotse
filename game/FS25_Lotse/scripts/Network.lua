@@ -1,6 +1,6 @@
 --[[
 FS25_Lotse - Network
-Copyright (C) 2026 fs25-ai-perf contributors
+Copyright (C) 2026 Lotse contributors
 License: GNU General Public License v3.0 or later, see LICENSE.
 
 The road network of the running AutoDrive as network.ADNetwork has it. AutoDrive keeps it in memory in the same form as in its

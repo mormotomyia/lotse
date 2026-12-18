@@ -1,6 +1,6 @@
 --[[
 FS25_Lotse - Machines
-Copyright (C) 2026 fs25-ai-perf contributors
+Copyright (C) 2026 Lotse contributors
 License: GNU General Public License v3.0 or later, see LICENSE.
 
 What the crew wants of the machines (work.FieldWork: rig.wants), done with the game's own functions, and what it has to know of

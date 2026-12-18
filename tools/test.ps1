@@ -1,7 +1,6 @@
-# Runs all tests:
+# Runs the tests of tests/ one after the other (all of them, drive-lab's too, on all cores: tools/test-all.ps1):
 #   1. Lua unit tests (LuaJIT, behaves like the Lua 5.1 in FS25)
-#   2. Behaviour scenarios in features/*.feature (Gherkin, English)
-#   3. PowerShell tool tests (Pester 3.4)
+#   2. PowerShell tool tests (Pester 3.4)
 #   powershell -ExecutionPolicy Bypass -File .\tools\test.ps1
 #   powershell -ExecutionPolicy Bypass -File .\tools\test.ps1 -LuaOnly -v     (-v and other args go to luaunit)
 # Set $env:TEST_ONLY to a Lua pattern to run only matching unit test files.
@@ -23,13 +22,9 @@ if (-not $lua) { throw 'luajit not found. Install with: winget install DEVCOM.Lu
 $luaExit = $LASTEXITCODE
 if ($LuaOnly) { exit $luaExit }
 
-"== Behaviour (features/*.feature)"
-& $lua (Join-Path $root 'tests\bdd\run_features.lua')
-$featureExit = $LASTEXITCODE
-
 "== PowerShell tests"
 $result = Invoke-Pester (Join-Path $root 'tests') -PassThru -Quiet
 "Pester: $($result.PassedCount) passed, $($result.FailedCount) failed"
 
-if ($luaExit -ne 0 -or $featureExit -ne 0 -or $result.FailedCount -gt 0) { exit 1 }
+if ($luaExit -ne 0 -or $result.FailedCount -gt 0) { exit 1 }
 exit 0

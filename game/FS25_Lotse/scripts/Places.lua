@@ -1,6 +1,6 @@
 --[[
 FS25_Lotse - Places
-Copyright (C) 2026 fs25-ai-perf contributors
+Copyright (C) 2026 Lotse contributors
 License: GNU General Public License v3.0 or later, see LICENSE.
 
 The map's fields, what stands on them, and where a crop can be unloaded, as order.Places takes them. Nothing is decided

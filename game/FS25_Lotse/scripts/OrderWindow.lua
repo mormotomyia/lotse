@@ -1,6 +1,6 @@
 --[[
 FS25_Lotse - OrderWindow
-Copyright (C) 2026 fs25-ai-perf contributors
+Copyright (C) 2026 Lotse contributors
 License: GNU General Public License v3.0 or later, see LICENSE.
 
 The window of the rig the player sits in (gui/orderWindow.xml): shows what order.Desk's window() says and passes on what

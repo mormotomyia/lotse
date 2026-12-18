@@ -1,6 +1,6 @@
 --[[
 drive-lab - ADCheck
-Copyright (C) 2026 fs25-ai-perf contributors
+Copyright (C) 2026 Lotse contributors
 License: GNU General Public License v3.0 or later, see LICENSE.
 
 The network check ("Netzprüfung") of an AutoDrive road network (network.ADNetwork): what is bad in a network drawn with

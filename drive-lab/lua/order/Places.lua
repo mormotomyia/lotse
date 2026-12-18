@@ -1,6 +1,6 @@
 --[[
 drive-lab - order.Places (the mod side: the decisions)
-Copyright (C) 2026 fs25-ai-perf contributors
+Copyright (C) 2026 Lotse contributors
 License: GNU General Public License v3.0 or later, see LICENSE.
 
 What is to be done on a field, and which silo takes the crop (features/orders.feature).

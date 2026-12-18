@@ -1,6 +1,6 @@
 --[[
 drive-lab - team.Rows (the mod side: the decisions)
-Copyright (C) 2026 fs25-ai-perf contributors
+Copyright (C) 2026 Lotse contributors
 License: GNU General Public License v3.0 or later, see LICENSE.
 
 The ways of a chopper and its unloaders over a field. team.Pattern says in which order the passes (here: rows) are cut:

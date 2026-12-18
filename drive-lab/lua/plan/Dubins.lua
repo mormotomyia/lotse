@@ -29,7 +29,7 @@ This is the lua port of the original C implementation by Peter Vaiko for Coursep
   url    = "https://github.com/AndrewWalker/Dubins-Curves"
 }
 
-Modified for FS25_Lotse and taken into drive-lab (2026, fs25-ai-perf contributors, GPL-3.0-or-later with the
+Modified for FS25_Lotse and taken into drive-lab (2026, Lotse contributors, GPL-3.0-or-later with the
 rest of the mod; the notice above stays): taken from Courseplay scripts/pathfinder/Dubins.lua.
   * no Courseplay classes (CpObject, State3D, AnalyticSolver), everything lives in the global table Dubins
   * Dubins.sampleMany always ends exactly at the goal and keeps samples at most stepSize apart

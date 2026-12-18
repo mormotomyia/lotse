@@ -1,5 +1,5 @@
-# Runs every test on all cores at once: the Lua unit tests (tests/ and drive-lab/tests/), the behaviour scenarios
-# (features/*.feature) and the Pester tests. Each test file is a process of its own; a file that takes long is split
+# Runs every test on all cores at once: the Lua unit tests (tests/ and drive-lab/tests/; drive-lab/features is checked
+# by its test_features) and the Pester tests. Each test file is a process of its own; a file that takes long is split
 # into pieces by its test methods, so the slowest single test, not the sum, decides how long the run takes.
 #   powershell -ExecutionPolicy Bypass -File .\tools\test-all.ps1
 #   powershell -ExecutionPolicy Bypass -File .\tools\test-all.ps1 -Only 'headland|field_work'   (pieces whose name matches)
@@ -146,15 +146,6 @@ foreach ($lf in $luaFiles) {
         $e = $baseEnv.Clone(); $e.UNIT_ARGS = ($luArgs -join "`n")
         Add-Unit $name $lf.Key 'luaunit' "`"$lua`" `"$unitRunner`"" $e ($load[$i] + $overhead)
     }
-}
-
-# the behaviour scenarios of the mod (features/*.feature), one process per file; drive-lab's own are checked by its
-# test_features
-foreach ($f in @(if (Test-Path "$root/features") { Get-ChildItem "$root/features" -Filter '*.feature' | Sort-Object Name })) {
-    $key = 'features/' + $f.Name
-    $t = $times[$key]
-    Add-Unit $f.BaseName $key 'plain' "`"$lua`" `"$root/tests/bdd/run_features.lua`"" `
-        @{ GAME_SOURCE = $gameSource; FEATURE_ONLY = $f.Name } $(if ($t) { $t['*'] } else { 1e6 })
 }
 
 # Pester, one process per file

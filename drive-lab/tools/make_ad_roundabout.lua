@@ -1,6 +1,6 @@
 --[[
 drive-lab - make_ad_roundabout
-Copyright (C) 2026 fs25-ai-perf contributors
+Copyright (C) 2026 Lotse contributors
 License: GNU General Public License v3.0 or later, see LICENSE.
 
 Writes the roundabout of lesson 2 as an AutoDrive network (network.ADRoundabout) in AutoDrive's own file format

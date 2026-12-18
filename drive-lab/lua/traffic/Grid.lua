@@ -1,6 +1,6 @@
 --[[
 drive-lab - traffic.Grid
-Copyright (C) 2026 fs25-ai-perf contributors
+Copyright (C) 2026 Lotse contributors
 License: GNU General Public License v3.0 or later, see LICENSE.
 
 The spatial hash of the reservations (traffic.Traffic): square cells of `size` m. A vehicle registers the points of

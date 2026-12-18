@@ -1,6 +1,6 @@
 --[[
 drive-lab - world.CropField (simulation: the field)
-Copyright (C) 2026 fs25-ai-perf contributors
+Copyright (C) 2026 Lotse contributors
 License: GNU General Public License v3.0 or later, see LICENSE.
 
 Standing maize, in squares of `cell` m: a rectangle `across` m wide (towards -x) and `length` m long (along +z); the

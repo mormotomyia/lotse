@@ -1,6 +1,6 @@
 --[[
 drive-lab - make_beside
-Copyright (C) 2026 fs25-ai-perf contributors
+Copyright (C) 2026 Lotse contributors
 License: GNU General Public License v3.0 or later, see LICENSE.
 
 Writes the ready-to-watch challenges of lesson 5, the unloader beside its chopper (challenges/l5-*.json,

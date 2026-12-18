@@ -1,6 +1,6 @@
 --[[
 drive-lab - work.Ahead (the mod side: the decisions)
-Copyright (C) 2026 fs25-ai-perf contributors
+Copyright (C) 2026 Lotse contributors
 License: GNU General Public License v3.0 or later, see LICENSE.
 
 Whoever is on a vehicle's way and is not one of the crew: the player's vehicles, the game's traffic, AutoDrive's

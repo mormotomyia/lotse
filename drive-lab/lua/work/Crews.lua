@@ -1,6 +1,6 @@
 --[[
 drive-lab - work.Crews (the mod side: the decisions)
-Copyright (C) 2026 fs25-ai-perf contributors
+Copyright (C) 2026 Lotse contributors
 License: GNU General Public License v3.0 or later, see LICENSE.
 
 The table of calls the order window has for whoever drives (order.Desk, CREWS; features/crew_in_game.feature): Lotse.crews in

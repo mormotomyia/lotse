@@ -1,6 +1,6 @@
 --[[
 drive-lab - work.Silos (the mod side: the decisions)
-Copyright (C) 2026 fs25-ai-perf contributors
+Copyright (C) 2026 Lotse contributors
 License: GNU General Public License v3.0 or later, see LICENSE.
 
 Where and how the crews unload at the order's silo (features/crew_in_game.feature). The kind of silo is decided here only:

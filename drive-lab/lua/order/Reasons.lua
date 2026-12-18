@@ -1,6 +1,6 @@
 --[[
 drive-lab - order.Reasons (the mod side: the decisions)
-Copyright (C) 2026 fs25-ai-perf contributors
+Copyright (C) 2026 Lotse contributors
 License: GNU General Public License v3.0 or later, see LICENSE.
 
 Why whoever drives (work.Crews) refuses or stands, as a text for the player (order.Desk). The crews say it in English words,

@@ -1,6 +1,6 @@
 --[[
 drive-lab - make_real_network
-Copyright (C) 2026 fs25-ai-perf contributors
+Copyright (C) 2026 Lotse contributors
 License: GNU General Public License v3.0 or later, see LICENSE.
 
 Many vehicles on the user's real AutoDrive network (lesson 4). The network: a snapshot of the user's savegame3

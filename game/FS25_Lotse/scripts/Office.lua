@@ -1,6 +1,6 @@
 --[[
 FS25_Lotse - Office
-Copyright (C) 2026 fs25-ai-perf contributors
+Copyright (C) 2026 Lotse contributors
 License: GNU General Public License v3.0 or later, see LICENSE.
 
 Brings the game and order.Desk together: reads the world for it, opens the windows with the key, keeps order and names

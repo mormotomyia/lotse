@@ -1,6 +1,6 @@
 --[[
 drive-lab - team.Alone (the mod side: the decisions)
-Copyright (C) 2026 fs25-ai-perf contributors
+Copyright (C) 2026 Lotse contributors
 License: GNU General Public License v3.0 or later, see LICENSE.
 
 The unloader that is on its way to a crew alone (features/crew_or_alone.feature, silo_trips.feature). It does not belong

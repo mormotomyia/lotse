@@ -1,6 +1,6 @@
 --[[
 drive-lab - team.Behind (the mod side: the decisions)
-Copyright (C) 2026 fs25-ai-perf contributors
+Copyright (C) 2026 Lotse contributors
 License: GNU General Public License v3.0 or later, see LICENSE.
 
 The unloader behind its chopper at the first cut between two beds, where no side is free (features/opening_cut.feature):

@@ -1,6 +1,6 @@
 --[[
 drive-lab - Vehicles (simulation: physics only)
-Copyright (C) 2026 fs25-ai-perf contributors
+Copyright (C) 2026 Lotse contributors
 License: GNU General Public License v3.0 or later, see LICENSE.
 
 The vehicles of the drive lab. tests/test_vehicles.lua describes them. Conventions: yaw = atan2(dirX, dirZ), facing +z

@@ -1,6 +1,6 @@
 --[[
 FS25_Lotse - Controls
-Copyright (C) 2026 fs25-ai-perf contributors
+Copyright (C) 2026 Lotse contributors
 License: GNU General Public License v3.0 or later, see LICENSE.
 
 Turns what drive.Driver wants ({ curvature (1/m, > 0 left), speed (m/s, < 0 backwards) }) into steering wheel and
