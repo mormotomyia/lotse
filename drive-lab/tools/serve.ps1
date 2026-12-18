@@ -20,8 +20,17 @@
 #   POST /edit/xml              body { token, ops } -> the edited network as AutoDrive XML (download)
 #   POST /networks/<name>       body { token, ops, overwrite } -> saved as drive-lab/networks/<name>.xml (409 when it
 #                               exists and overwrite is not set). Never into a savegame folder
+#   POST /savegame/save         body { token, ops, force } -> the edited network into the savegame it was copied from,
+#                               after a backup (only savegames; 423 while FS25 runs, 409 when the savegame changed since
+#                               it was opened, unless force)
+#   GET  /savegame/backups/<id> the backups of a savegame, newest first (JSON array of { name, label })
+#   POST /savegame/restore      body { base, name } -> that backup back into the savegame (after a backup; 423 while FS25 runs)
+#   POST /alive                 the page is open (with -IdleStop the server stops when nothing calls for that long)
 # Only http://localhost: nothing outside this computer can reach it.
-param([int]$Port = 8770, [string]$Games = (Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'My Games\FarmingSimulator2025'))
+param([int]$Port = 8770, [string]$Games = (Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'My Games\FarmingSimulator2025'),
+      [string]$BackupRoot = '',      # the backups of saved savegames (default: <Games>\AutoDrive-Netz-Editor\Sicherungen)
+      [int]$IdleStop = 0)            # seconds without any call from the page after which the server stops (0: never)
+if (-not $BackupRoot) { $BackupRoot = Join-Path $Games 'AutoDrive-Netz-Editor\Sicherungen' }
 if ($env:PORT) { $Port = [int]$env:PORT }      # the port the preview assigned
 $ErrorActionPreference = 'Stop'
 
@@ -54,8 +63,15 @@ function SendText($ctx, [int]$status, [string]$type, [string]$text) {
     Send $ctx $status $type ([System.Text.Encoding]::UTF8.GetBytes($text))
 }
 
+$lastSeen = Get-Date
 while ($listener.IsListening) {
-    $ctx = $listener.GetContext()
+    # wait for a call, a few seconds at a time, so the server can stop when the page has been closed (-IdleStop)
+    $pending = $listener.BeginGetContext($null, $null)
+    while (-not $pending.AsyncWaitHandle.WaitOne(2000)) {
+        if (Test-IdleTimeout $lastSeen (Get-Date) $IdleStop) { $listener.Stop(); exit 0 }
+    }
+    $ctx = $listener.EndGetContext($pending)
+    $lastSeen = Get-Date
     try {
         $req = $ctx.Request
         $path = [System.Uri]::UnescapeDataString($req.Url.AbsolutePath)
@@ -74,6 +90,19 @@ while ($listener.IsListening) {
             SendText $ctx 200 'application/json' ('[' + ($names -join ',') + ']')
         } elseif ($req.HttpMethod -eq 'GET' -and $path -eq '/networks') {
             SendText $ctx 200 'application/json' (ConvertTo-NetworkListJson (Get-NetworkList $Games $labNetworks))
+        } elseif ($sg = Get-SavegameRoute $req.HttpMethod $path) {
+            if ($sg.action -eq 'alive') { SendText $ctx 200 'application/json' '{"alive":true}'; continue }
+            $list = Get-NetworkList $Games $labNetworks
+            if ($sg.action -eq 'backups') { SendText $ctx 200 'application/json' (ConvertTo-BackupListJson (Get-BackupList $BackupRoot $sg.id)); continue }
+            $q = $null
+            try { $q = $body | ConvertFrom-Json } catch { }
+            if (-not $q) { SendText $ctx 400 'application/json' '{"error":"no JSON"}'; continue }
+            if ($sg.action -eq 'save') {
+                $r = Save-IntoSavegame $lua $lab $editDir ([string]$q.token) $body $list $BackupRoot (Test-GameRunning) ([bool]$q.force)
+            } else {
+                $r = Restore-Backup $list ([string]$q.base) ([string]$q.name) $BackupRoot (Test-GameRunning)
+            }
+            SendText $ctx $r.status 'application/json' $r.body
         } elseif ($edit = Get-EditRoute $req.HttpMethod $path) {
             $q = $null
             try { $q = $body | ConvertFrom-Json } catch { }

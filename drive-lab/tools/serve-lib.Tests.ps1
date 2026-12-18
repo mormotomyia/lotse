@@ -452,3 +452,21 @@ Describe 'Get-SavegameRoute' {
         Get-SavegameRoute 'GET' '/savegame/save' | Should Be $null
     }
 }
+
+Describe 'serve.ps1 with -IdleStop' {
+    $games = Join-Path $TestDrive 'games'
+    New-Item -ItemType Directory -Force (Join-Path $games 'savegame3') | Out-Null
+    $port = 8790 + (Get-Random -Maximum 50)
+    $p = Start-Process powershell -PassThru -WindowStyle Hidden -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
+        (Join-Path $here 'serve.ps1'), '-Port', $port, '-Games', $games, '-IdleStop', 4)
+    $up = $false
+    for ($i = 0; $i -lt 40 -and -not $up; $i++) {
+        Start-Sleep -Milliseconds 250
+        try { $up = (Invoke-RestMethod -Method Post "http://localhost:$port/alive").alive } catch { }
+    }
+    It 'answers while the page calls' { $up | Should Be $true }
+    It 'stops by itself when nothing calls for that long' {
+        $p.WaitForExit(15000) | Should Be $true
+    }
+    if (-not $p.HasExited) { $p.Kill() }
+}

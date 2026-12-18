@@ -294,7 +294,7 @@ function Get-FileSha([string]$file) {
     }
 }
 
-# a copy of $file in $dir as "AutoDrive_config <yyyy-MM-dd HH-mm-ss>.xml" (" (2)" … when that exists); then only the
+# a copy of $file in $dir as "AutoDrive_config <yyyy-MM-dd HH-mm-ss>.xml" (" (2)" ... when that exists); then only the
 # newest $keep are kept. The backup's path
 function New-Backup([string]$file, [string]$dir, [int]$keep = 10, [datetime]$now = (Get-Date)) {
     New-Item -ItemType Directory -Force $dir | Out-Null
@@ -334,7 +334,8 @@ function ConvertTo-BackupListJson($list) {
 }
 
 function New-Answer([int]$status, [string]$body) { return [pscustomobject]@{ status = $status; body = $body } }
-$script:GameRunningText = 'FS25 läuft. Bitte schließe FS25 zuerst: AutoDrive würde die Änderungen sonst beim nächsten Speichern im Spiel überschreiben.'
+# the page says it in German (Windows PowerShell reads this file as ANSI: no umlauts in it)
+$script:GameRunningText = 'FS25 is running'
 
 # "In den Spielstand speichern": the edited network (snapshot of $token + request) into the savegame it was copied
 # from. { status, body }: 410 unknown editing, 400 not a savegame, 423 FS25 runs, 409 the file changed since it was
@@ -349,14 +350,14 @@ function Save-IntoSavegame([string]$lua, [string]$lab, [string]$editDir, [string
     $target = Resolve-NetworkFile $list $id
     $entry = @($list | Where-Object { $_.id -ceq $id })
     if (-not $target -or $entry.Count -eq 0 -or $entry[0].source -ne 'savegame') {
-        return New-Answer 400 '{"error":"Das ist kein Spielstand: in einen Spielstand speichern geht nur mit dem Netz eines Spielstands."}'
+        return New-Answer 400 '{"notSavegame":true,"error":"not a savegame"}'
     }
     if ($gameRunning) { return New-Answer 423 ('{"game":true,"error":' + (ConvertTo-Json -Compress $script:GameRunningText) + '}') }
     $lastFile = Join-Path $editDir "$token.last"
     $known = if (Test-Path $lastFile) { [System.IO.File]::ReadAllText($lastFile) } else { Get-FileSha $snap }
     $now = Get-FileSha $target
     if ($now -ne $known -and -not $force) {
-        return New-Answer 409 '{"changed":true,"error":"Der Spielstand hat sich geändert, seit du ihn geöffnet hast (das Spiel hat gespeichert)."}'
+        return New-Answer 409 '{"changed":true,"error":"the savegame changed since it was opened"}'
     }
     $tmp = Join-Path $editDir "$token.saving"
     try {
@@ -376,13 +377,13 @@ function Save-IntoSavegame([string]$lua, [string]$lab, [string]$editDir, [string
     }
 }
 
-# "zurückholen": a backup ($name, one of Get-BackupList's) back into its savegame; the file it replaces is backed up
+# "zurueckholen" (restore): a backup ($name, one of Get-BackupList's) back into its savegame; the file it replaces is backed up
 # first. { status, body }: 400 not a savegame, 404 no such backup, 423 FS25 runs, 200 { restored, backup }
 function Restore-Backup($list, [string]$id, [string]$name, [string]$backupRoot, [bool]$gameRunning) {
     $entry = @($list | Where-Object { $_.id -ceq $id })
     if ($entry.Count -eq 0 -or $entry[0].source -ne 'savegame') { return New-Answer 400 '{"error":"kein Spielstand"}' }
     $known = @(Get-BackupList $backupRoot $id | Where-Object { $_.name -ceq $name })
-    if ($known.Count -eq 0) { return New-Answer 404 '{"error":"Diese Sicherung gibt es nicht."}' }
+    if ($known.Count -eq 0) { return New-Answer 404 '{"error":"no such backup"}' }
     if ($gameRunning) { return New-Answer 423 ('{"game":true,"error":' + (ConvertTo-Json -Compress $script:GameRunningText) + '}') }
     $dir = Get-BackupDir $backupRoot $id
     $bytes = [System.IO.File]::ReadAllBytes((Join-Path $dir $name))      # read first: the backup below may prune it
