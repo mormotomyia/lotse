@@ -485,4 +485,81 @@ function Chopper:outline(into)
     return o
 end
 
+---------------------------------------------------------------------------------------------------------------------
+-- the tractor with mowers (features/mowing.feature)
+---------------------------------------------------------------------------------------------------------------------
+
+--- A tractor with mowers on its hitches, front and rear (or a self-propelled mower): nothing swings behind it, it drives as a
+--- tractor alone. Reference: the middle of its rear axle. tools = { { ahead (m from there to the tool's front edge, < 0
+--- behind it), depth, width, aside (m its middle is to the left; 0) } }. For plan.Planner and work.Approach it is a vehicle
+--- without a trailer of one body (the tractor and its front tools) and one "header" round all of its tools (bodyFront ...,
+--- headerAhead ...): bigger than it is, never smaller.
+local Mower = setmetatable({}, { __index = Base })
+Mower.__index = Mower
+
+Vehicles.MOWER = {
+    tractor = "fendt1050",
+    -- data/vehicles/kuhn/gmd8730/gmd8730.xml: 8.3 m wide, on the three-point hitch behind the rear axle
+    tools = { { ahead = -1.3, depth = 1.8, width = 8.3, aside = 0 } },
+}
+
+function Vehicles.mower(pose, params)
+    local self = setmetatable({}, Mower)
+    local defaults = {}
+    for k, v in pairs(Vehicles.RIG) do defaults[k] = v end
+    defaults.trailer = nil
+    local tractor = (params and params.tractor) or Vehicles.MOWER.tractor
+    local data = type(tractor) == "table" and tractor or assert(Vehicles.TRACTORS[tractor], "no tractor " .. tostring(tractor))
+    for k, v in pairs(data) do defaults[k] = v end
+    defaults.tools = Vehicles.MOWER.tools
+    self:init(pose, params, defaults)
+    self.tractor, self.kind = tractor, "mower"
+    -- (what plan.Planner and work.Approach take of a vehicle without a trailer)
+    local front, back, left, right = -math.huge, math.huge, -math.huge, math.huge
+    local bodyFront, bodyWidth = self.tractorFront, self.tractorWidth
+    for _, t in ipairs(self.tools) do
+        local aside = t.aside or 0
+        front, back = max(front, t.ahead), math.min(back, t.ahead - t.depth)
+        left, right = max(left, aside + t.width / 2), math.min(right, aside - t.width / 2)
+        if t.ahead - t.depth >= 0 then bodyFront, bodyWidth = max(bodyFront, t.ahead), max(bodyWidth, t.width) end
+    end
+    self.workingWidth = left - right
+    self.bodyFront, self.bodyRear, self.bodyWidth = bodyFront, max(self.tractorRear, -back), bodyWidth
+    self.headerAhead, self.headerDepth = back, front - back
+    self.headerWidth = 2 * max(left, -right)
+    return self
+end
+
+function Mower:step(dt, cmd)
+    self:move(dt, cmd)
+end
+
+--- what each tool mows where it is now, boxes as world.Grass takes them
+function Mower:toolBoxes(into)
+    local fx, fz = sin(self.yaw), cos(self.yaw)
+    local o = into or {}
+    for i, t in ipairs(self.tools) do
+        local back, aside = t.ahead - t.depth, t.aside or 0
+        o[i] = box(self.x + fx * back + fz * aside, self.z + fz * back - fx * aside, self.yaw, t.depth, 0, t.width, o[i])
+    end
+    return o
+end
+
+--- the tractor, then each tool
+function Mower:outline(into)
+    local o = into or {}
+    o[1] = box(self.x, self.z, self.yaw, self.tractorFront, self.tractorRear, self.tractorWidth, o[1])
+    local tools = self:toolBoxes()
+    for i, b in ipairs(tools) do o[i + 1] = box(b.x, b.z, b.yaw, b.front, b.rear, b.width, o[i + 1]) end
+    return o
+end
+
+--- its wheels' middles: front left, front right, rear left, rear right
+function Mower:wheels()
+    local fx, fz = sin(self.yaw), cos(self.yaw)
+    local function at(along, aside) return { x = self.x + fx * along + fz * aside, z = self.z + fz * along - fx * aside } end
+    local f, r = (self.frontTrack or 1.8) / 2, (self.rearTrack or 2) / 2
+    return { at(self.wheelbase, f), at(self.wheelbase, -f), at(0, r), at(0, -r) }
+end
+
 return Vehicles
