@@ -26,6 +26,7 @@
 #   GET  /savegame/backups/<id> the backups of a savegame, newest first (JSON array of { name, label })
 #   GET  /savegame/version/<id>/<name> one backup of a savegame as a network (network.lua, JSON), to look at
 #   POST /savegame/restore      body { base, name } -> that backup back into the savegame (after a backup; 423 while FS25 runs)
+#   GET  /game                  { running }: whether FS25 runs (the save button says so)
 #   POST /alive                 the page is open (with -IdleStop the server stops when nothing calls for that long)
 # Only http://localhost: nothing outside this computer can reach it.
 param([int]$Port = 8770, [string]$Games = (Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'My Games\FarmingSimulator2025'),
@@ -94,6 +95,7 @@ while ($listener.IsListening) {
             SendText $ctx 200 'application/json' (ConvertTo-NetworkListJson (Get-NetworkList $Games $labNetworks))
         } elseif ($sg = Get-SavegameRoute $req.HttpMethod $path) {
             if ($sg.action -eq 'alive') { SendText $ctx 200 'application/json' '{"alive":true}'; continue }
+            if ($sg.action -eq 'game') { SendText $ctx 200 'application/json' ('{"running":' + ([string](Test-GameRunningOf $GameProcesses)).ToLower() + '}'); continue }
             $list = Get-NetworkList $Games $labNetworks
             if ($sg.action -eq 'version') {
                 $file = Resolve-BackupFile $BackupRoot $sg.id $sg.name

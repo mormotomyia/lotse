@@ -449,6 +449,7 @@ Describe 'Get-SavegameRoute' {
         $r.action | Should Be 'backups'
         $r.id | Should Be 'savegame3'
         (Get-SavegameRoute 'POST' '/alive').action | Should Be 'alive'
+        (Get-SavegameRoute 'GET' '/game').action | Should Be 'game'
         Get-SavegameRoute 'GET' '/savegame/save' | Should Be $null
     }
 }

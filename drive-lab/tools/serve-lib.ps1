@@ -277,6 +277,7 @@ function Get-SavegameRoute([string]$method, [string]$path) {
     if ($method -eq 'POST' -and $path -eq '/savegame/save') { return [pscustomobject]@{ action = 'save'; id = $null } }
     if ($method -eq 'POST' -and $path -eq '/savegame/restore') { return [pscustomobject]@{ action = 'restore'; id = $null } }
     if ($method -eq 'POST' -and $path -eq '/alive') { return [pscustomobject]@{ action = 'alive'; id = $null } }
+    if ($method -eq 'GET' -and $path -eq '/game') { return [pscustomobject]@{ action = 'game'; id = $null } }
     if ($method -eq 'GET' -and $path -match '^/savegame/backups/(.+)$') { return [pscustomobject]@{ action = 'backups'; id = $Matches[1] } }
     if ($method -eq 'GET' -and $path -match '^/savegame/version/([^/]+)/([^/]+)$') { return [pscustomobject]@{ action = 'version'; id = $Matches[1]; name = $Matches[2] } }
     return $null
