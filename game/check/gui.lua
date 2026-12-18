@@ -23,6 +23,9 @@ local XmlFiles = require("xml_files")
 
 local Gui = {}
 
+--- what is drawn of the game's UI file where no slice of it is chosen: the whole atlas (see g_baseUIFilename below)
+Gui.WHOLE_ATLAS = "gui.wholeAtlas"
+
 --- what the game has but its zip leaves out altogether, and how other mods use it: assumed the same way here
 Gui.NOT_IN_THE_ZIP = {
     TextInputDialog = "show(callback, target, text, prompt, title, most, confirm, args): callback(target, text, ok, args), "
@@ -617,7 +620,9 @@ function Gui.install(game, q)
     G.g_pixelSizeX, G.g_pixelSizeY, G.g_screenAspectRatio = 1 / width, 1 / height, width / height
     -- (a screen that is not 16:9: the game keeps the proportions; not looked at here)
     G.g_aspectScaleX, G.g_aspectScaleY = 1, 1
-    G.g_baseUIPostfix, G.g_baseUIFilename, G.g_baseHUDFilename, G.g_iconsUIFilename, G.g_languageSuffix = "", "gui.colorPreset", "hud", "icons", "_de"
+    -- (the game's UI file is an atlas of all its pictures: an image of it without a slice, imageSliceId "noSlice", shows
+    -- all of them at once, squeezed into the element, a smear of text on the screen. Its name here says so.)
+    G.g_baseUIPostfix, G.g_baseUIFilename, G.g_baseHUDFilename, G.g_iconsUIFilename, G.g_languageSuffix = "", Gui.WHOLE_ATLAS, "hud", "icons", "_de"
     G.g_textWidthScale, G.g_time, G.g_uiDebugEnabled, G.g_uiFocusDebugEnabled = 1, 0, false, false
     G.g_analogStickHTolerance, G.g_analogStickVTolerance = 0.45, 0.45
     G.GS_INPUT_HELP_MODE_KEYBOARD, G.GS_INPUT_HELP_MODE_GAMEPAD, G.GS_INPUT_HELP_MODE_TOUCH = 1, 2, 3

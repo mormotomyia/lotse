@@ -770,6 +770,31 @@ function TestGameWindowsFit:testEverythingFitsItsPlace()
     end
 end
 
+--- nothing on the screen is the whole atlas of the game's pictures, as an image without a slice of it is (a smear of
+--- text, as the bar above the map was): the order window, the big map, the list
+function TestGameWindowsFit:testNoImageIsTheWholeAtlas()
+    needs()
+    local lab = play({ field = false })
+    local seen = {}
+    local function look(name)
+        lab.game.gui:wait(300)
+        for _, d in ipairs(lab.game.gui:draw()) do
+            if d.kind == "image" and d.slice == Gui.WHOLE_ATLAS and d.color[4] > 0 then
+                seen[#seen + 1] = string.format("%s: %d x %d px at %d, %d", name, d.w, d.h, d.x, d.y)
+            end
+        end
+    end
+    sit(lab, lab.jaguar)
+    local w = key(lab)
+    look("the order window")
+    click(lab, w.fieldButton)
+    look("the map")
+    press(lab, "MENU_BACK")
+    press(lab, "MENU_EXTRA_2")
+    look("the list")
+    lu.assertEquals(seen, {})
+end
+
 --- what whoever drives says why (order.Reasons): each fits, in the chopper's window at work, under the line why it has no
 --- pause, in English and German
 function TestGameWindowsFit:testEveryReasonFitsItsPlace()

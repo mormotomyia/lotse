@@ -125,9 +125,9 @@
         <size value="160px 30px"/>
     </Profile>
 
-    <!-- the big map (scripts/FieldPicker.lua): the whole screen, a dark bar above with what is under the mouse -->
+    <!-- the big map (scripts/FieldPicker.lua): the whole screen, a dark bar above with what is under the mouse. Their colour
+         on baseReference's plain slice: imageSliceId "noSlice" would draw the whole atlas of the game's pictures there -->
     <Profile name="lotse_mapBackground" extends="baseReference" with="anchorStretchingYStretchingX">
-        <imageSliceId value="noSlice"/>
         <imageColor value="0 0 0 1"/>
     </Profile>
     <Profile name="lotse_map" extends="baseReference" with="anchorStretchingYStretchingX">
@@ -136,7 +136,6 @@
     </Profile>
     <Profile name="lotse_mapBar" extends="baseReference" with="anchorTopStretchingX">
         <height value="100px"/>
-        <imageSliceId value="noSlice"/>
         <imageColor value="0 0 0 0.8"/>
     </Profile>
     <Profile name="lotse_mapTitle" extends="lotse_head" with="anchorTopLeft">
