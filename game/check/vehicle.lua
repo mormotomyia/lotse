@@ -136,6 +136,8 @@ local function loadWheels(game, vehicle, xml, which)
         end
         i = i + 1
     end
+    -- (a tool on the three-point hitch, a mower or a rake, may have no wheels of its own at all)
+    if n == 0 and which == 1 then return end
     assert(configuration, "no such wheelConfiguration")
     G.WheelsUtil.getTireType = function() return 1 end
     local w = 0

@@ -3,7 +3,8 @@ Farm - what is on a map, outside the game: the game's fill types and fruits (its
 fields with a crop, silos, and the player's vehicles with the abilities their types give them (sdk/xmlDoku/vehicleTypes.xml).
 
   Farm.install(game, folder of the installed game)
-      game.farm:field(id, { x, z, size, fruit, growth, owner, contract })        a square one; growth: a state, "ripe" (default)
+      game.farm:field(id, { x, z, size, fruit, growth, owner, contract, lying })  a square one; growth: a state, "ripe" (default);
+                                              lying: the fill type of mown grass that lies all over it
       game.farm:silo(id, name, { x, z, fills = "CHAFF WHEAT", owner })           one to unload at
       game.farm:bunker(id, name, { x, z, owner, full, closed, width, length })   a bunker silo (inner area width x length,
                                               11.5 x 58 m, its start corner's end across (x, z), along +z); full: it
@@ -11,12 +12,14 @@ fields with a crop, silos, and the player's vehicles with the abilities their ty
       game.farm.rays                          what raycastAll was asked: { x, y, z, dx, dz, distance, hit (id of the bunker
                                               silo whose wall it hit first) } ...
       game.farm:vehicle(id, vehicle, owner)                                      the player's; vehicle: Vehicle.load's
-      game.farm:abilities(vehicle, xml)       spec_combine, spec_trailer, spec_pipe by its type, as the game sets them
+      game.farm:abilities(vehicle, xml)       spec_combine, spec_trailer, spec_pipe, spec_mower, spec_windrower by its type, as the
+                                              game sets them
       game.farm.entered                       the vehicle the player asked to get into
 
 Rebuilt, as the zip leaves it out: Field, FieldState:update, how far a fruit has grown (the foliage files are not read:
 ripe is state 7, ready for chopping 6, cut 9), UnloadingStation, AccessHandler (a farm gets to its own things and to
-those of nobody). Of the engine: a flat terrain (getTerrainHeightAtWorldPos: 0), raycastAll (synchronous, level rays: it
+those of nobody). Of the engine: a flat terrain (getTerrainHeightAtWorldPos: 0), what lies on the ground
+(DensityMapHeightUtil.getFillLevelAtArea, by the area's start corner: a field's lying), raycastAll (synchronous, level rays: it
 hits the end walls of bunker silos only, the nearest first, where the ray's collision mask has a bit of the wall's group;
 the callback returns true to go on to the next hit, as the game's PushHandTool:playerRaycastCallback has it; a ray
 without a mask fails, as what the engine hits then is not documented), g_currentMission:getNodeObject (the placeable of a
@@ -166,13 +169,19 @@ function Farm.install(game, folder)
         end
     end
     G.BunkerSilo = { STATE_FILL = 0, STATE_CLOSED = 1, STATE_FERMENTED = 2, STATE_DRAIN = 3 }
+    -- (of the engine: what lies on the ground, by the parallelogram's start corner; a field's mown grass lies all over it)
+    G.DensityMapHeightUtil = { getFillLevelAtArea = function(fill, sx, sz)
+        local f = fieldAt(sx, sz)
+        local lying = f and f.lying and G.FillType[f.lying] == fill
+        return lying and 1000 or 0, lying and 1 or 0, 1
+    end }
     return self
 end
 
 function Farm:field(id, q)
     local G, half = self.G, (q.size or 100) / 2
     local f = { id = id, x = q.x, z = q.z, half = half, fruit = q.fruit, growth = Farm.GROWTH[q.growth or "ripe"] or q.growth,
-                owner = q.owner or 1, contract = q.contract, cutWithin = q.cutWithin, nodes = {} }
+                owner = q.owner or 1, contract = q.contract, cutWithin = q.cutWithin, lying = q.lying, nodes = {} }
     for i, corner in ipairs({ { -1, -1 }, { 1, -1 }, { 1, 1 }, { -1, 1 } }) do
         f.nodes[i] = G.createTransformGroup("corner")
         G.setTranslation(f.nodes[i], q.x + corner[1] * half, 0, q.z + corner[2] * half)
@@ -241,6 +250,8 @@ function Farm:abilities(vehicle, path)
     plain("trailer")
     plain("pipe")
     plain("enterable")
+    plain("mower")
+    plain("windrower")
     if can.combine then
         local combine = each(document, "combine")[1]
         local index = tonumber(combine and combine.attrs.fillUnitIndex or 1)
