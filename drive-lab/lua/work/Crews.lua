@@ -31,6 +31,8 @@ The calls of order.Desk, each a function of its own (crews.start(order) ...):
    why(order, id) -> words: why the rig, or its crew, stands or cannot do what it is to (its own trouble first; the crew's:
                                     work.FieldWork.why, also why it failed); nil: nothing to say
    workOf(order) -> its work.FieldWork (for the tests and the developer's console)
+   wayOf(id, q) -> what is shown of the way of the rig with that id, on the map (work.Way.ahead's pieces; q: metres, step), or
+                                    nil: it is in no order at work or not driven now (features/way_shown.feature)
 ]]
 local FieldWork = require("work.FieldWork")
 local Silos = require("work.Silos")
@@ -198,6 +200,13 @@ function Crews.new(game)
         if not work then return nil end
         local rig = work:rig(id)
         return rig and rig.trouble or work.why
+    end
+
+    function crews.wayOf(id, q)
+        for _, entry in pairs(running) do
+            if not entry.free and entry.work:rig(id) then return entry.work:wayOf(id, q) end
+        end
+        return nil
     end
 
     function crews.isDone(order)

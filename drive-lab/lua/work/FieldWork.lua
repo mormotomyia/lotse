@@ -38,6 +38,8 @@ work:goOn(id, how)      -> true, or false, why. It drives back to where it was o
 work:replace(id)        a paused one: the next one takes its place, the crew goes on without it (team.RowTeam:release); at the pipe
                         once the next one has taken over there. Only with a silo. -> true, or false, why
 work:stop()             nobody drives any more
+work:wayOf(id, q)       -> what is shown of its way on the map (work.Way.ahead's pieces; q: metres, step), or nil: it is
+                        not driven now (features/way_shown.feature)
 work:rig(id) -> the rig; work:does(id) -> what it is about: "prepares", "waits", "toItsPlace", "harvests", "turns", "pipe", "behind",
     "leaving", "toSilo", "unloads", "road", "coming", "waiting", "paused", "back" (to its way), "parked" (at the end), "toEdge" (the chopper, at the end), "rejoins" (looks for its way off the
     field: let go on after it was replaced, or added), "away" (put in off the field: its way by road is worked out), "spare" (waits
@@ -62,6 +64,7 @@ local Thinking = require("team.Thinking")
 local Traffic = require("traffic.Traffic")
 local Trips = require("team.Trips")
 local Unloading = require("work.Unloading")
+local Way = require("work.Way")
 
 local FieldWork = {}
 FieldWork.__index = FieldWork
@@ -119,6 +122,12 @@ end
 
 function FieldWork:rig(id)
     for _, r in ipairs(self.rigs) do if r.id == id then return r end end
+end
+
+function FieldWork:wayOf(id, q)
+    local driver = Way.driverOf(self:rig(id))
+    if driver == nil then return nil end
+    return Way.onMap(Way.ahead(driver, q), self.field and self.field.at)
 end
 
 ---------------------------------------------------------------------------------------------------------------------
