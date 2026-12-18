@@ -1,0 +1,68 @@
+# Every test that needs no game, on every push: the Lua tests (tests/, drive-lab/tests/) split over several Linux
+# machines by tools/test-all.ps1 -Shards (parts of about the same time, from tests/test-times.txt), the Pester tests
+# on Windows. The checks against the game's own code and the user's vehicles skip themselves here (no game installed).
+name: tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  # a newer push to the same branch stops the run of the older one
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lua:
+    name: Lua, part ${{ matrix.shard }} of 8
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install LuaJIT
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq luajit && luajit -v
+      - name: Tests
+        shell: pwsh
+        run: ./tools/test-all.ps1 -Shards 8 -Shard ${{ matrix.shard }} -Skip '^pester/'
+      - name: Logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs-lua-${{ matrix.shard }}
+          path: build/test-run/
+
+  pester:
+    name: Pester (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install LuaJIT (built from source with the runner's MinGW)
+        shell: pwsh
+        run: |
+          git clone --depth 1 --branch v2.1 https://github.com/LuaJIT/LuaJIT.git "$env:RUNNER_TEMP\LuaJIT"
+          mingw32-make -C "$env:RUNNER_TEMP\LuaJIT\src"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          "$env:RUNNER_TEMP\LuaJIT\src" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+      - name: Pester 4 or older for Windows PowerShell
+        shell: powershell
+        run: |
+          # the tests are written for Pester 3.4 (shipped with Windows); Pester 5 no longer reads "Should Be"
+          if (-not (Get-Module -ListAvailable Pester | Where-Object { $_.Version.Major -lt 5 })) {
+            Install-Module Pester -RequiredVersion 4.10.1 -Force -SkipPublisherCheck -Scope CurrentUser
+          }
+          Get-Module -ListAvailable Pester | Format-Table Name, Version, ModuleBase
+      - name: Tests
+        shell: powershell
+        run: luajit -v; .\tools\test-all.ps1 -Only '^pester/'
+      - name: Logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs-pester
+          path: build/test-run/
