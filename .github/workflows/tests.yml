@@ -42,13 +42,14 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - name: Install LuaJIT (built from source with the runner's MinGW)
-        shell: pwsh
+      - name: Visual Studio's compiler
+        uses: ilammy/msvc-dev-cmd@v1
+      - name: Install LuaJIT (built from source, LuaJIT's own msvcbuild.bat)
+        shell: cmd
         run: |
-          git clone --depth 1 --branch v2.1 https://github.com/LuaJIT/LuaJIT.git "$env:RUNNER_TEMP\LuaJIT"
-          mingw32-make -C "$env:RUNNER_TEMP\LuaJIT\src"
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-          "$env:RUNNER_TEMP\LuaJIT\src" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+          git clone --depth 1 --branch v2.1 https://github.com/LuaJIT/LuaJIT.git "%RUNNER_TEMP%\LuaJIT"
+          cd /d "%RUNNER_TEMP%\LuaJIT\src" && call msvcbuild.bat || exit /b 1
+          echo %RUNNER_TEMP%\LuaJIT\src>> "%GITHUB_PATH%"
       - name: Pester 4 or older for Windows PowerShell
         shell: powershell
         run: |

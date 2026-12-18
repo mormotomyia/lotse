@@ -1,0 +1,4 @@
+# AutoDrive's network files: the game writes them with CRLF, and drive-lab writes them back byte for byte the same
+# (tests compare them so). Checked out with CRLF everywhere, on Linux too (the CI), not only on Windows.
+drive-lab/networks/*.xml eol=crlf
+drive-lab/tests/data/*.xml eol=crlf
