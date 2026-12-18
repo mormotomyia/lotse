@@ -109,9 +109,92 @@
   /* the editor alone (?editor, started from its desktop icon): only the road network and editing it */
   body.editorOnly .labOnly, body.editorOnly #player, body.editorOnly #legend .single, body.editorOnly #legend .multi { display: none !important; }
   #gone { display: none; background: #fde8e6; color: var(--bad); padding: 8px; border-radius: 6px; font-size: 12px; margin-bottom: 8px; }
+  /* the editor alone, laid out as decided by the user 2026-12-18: a bar of tools on top, a line saying what the tool
+     does, the map, a column on the right with what is chosen, the problems and the versions. No column on the left. */
+  #tb, #tbHint, #side { display: none; }
+  body.editorOnly { grid-template-columns: 1fr 330px; grid-template-rows: auto auto 1fr; }
+  body.editorOnly > aside, body.editorOnly #legend { display: none !important; }
+  body.editorOnly main { grid-column: 1; grid-row: 3; }
+  body.editorOnly #tb { display: flex; grid-column: 1 / 3; grid-row: 1; }
+  body.editorOnly #tbHint { display: flex; grid-column: 1 / 3; grid-row: 2; }
+  body.editorOnly #side { display: block; grid-column: 2; grid-row: 3; }
+  #tb { align-items: center; gap: 4px; padding: 8px 12px; background: #fff; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  #tb .sep { width: 1px; align-self: stretch; background: var(--line); margin: 2px 8px; }
+  #tb button { display: inline-flex; align-items: center; gap: 6px; padding: 6px 11px; border-radius: 7px; border: 1px solid transparent;
+               background: transparent; font-size: 13px; color: var(--ink); }
+  #tb button:hover:not(:disabled) { background: #f1efe9; }
+  #tb button.on { background: #e5eefb; border-color: #9bbbe6; color: #134a91; outline: none; }
+  #tb button:disabled { color: #b5b2a8; cursor: default; }
+  #tb button svg { width: 17px; height: 17px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  #tb .lbl { font-size: 12px; color: var(--muted); margin-right: 2px; }
+  #tb select { font-size: 13px; padding: 5px 8px; max-width: 230px; }
+  #tb .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; }
+  #tb .seg button { border-radius: 0; border: 0; padding: 5px 10px; }
+  #tb .seg button.on { background: #e5eefb; color: #134a91; }
+  #tb .grow { flex: 1; }
+  #tb #tbStatus { font-size: 12px; color: var(--muted); min-width: 70px; }
+  #tb #tbSave { background: var(--ink); color: #fff; font-weight: 600; }
+  #tb #tbSave:hover:not(:disabled) { background: #3a3a37; }
+  #tb #tbSave.clean, #tb #tbSave.clean:hover { background: transparent; color: var(--ok); font-weight: 600; cursor: default; }
+  #tb #tbSave.game:hover { background: #f6e7c8; }
+  #tb #tbSave.game { background: #fbf3e4; color: #9a4a00; }
+  #tbHint { align-items: center; gap: 10px; padding: 7px 14px; height: 56px; box-sizing: border-box; flex-wrap: nowrap; overflow: hidden; background: #eef4fc; border-bottom: 1px solid #d6e3f5; color: #1c3f6e;
+            font-size: 13px; flex-wrap: wrap; }
+  #tbHint b { font-weight: 600; }
+  #tbHintText { flex: 1; }
+  #tbHintActs { display: flex; gap: 6px; flex-shrink: 0; }
+  #mapHelp { display: none; position: absolute; left: 10px; bottom: 8px; background: rgba(255,255,255,.85); padding: 3px 8px; border-radius: 6px;
+             color: #5b7290; font-size: 12px; }
+  body.editorOnly #mapHelp { display: block; }
+  #tbHint button { padding: 3px 10px; font-size: 12px; background: #fff; border-color: #b9cde8; }
+  #tbHint button.primary { background: #1c3f6e; color: #fff; border-color: #1c3f6e; }
+  #side { background: #fff; border-left: 1px solid var(--line); overflow-y: auto; }
+  #side section { padding: 12px 14px; border-bottom: 1px solid var(--line); }
+  #side h3 { font-size: 13px; font-weight: 600; margin: 0 0 8px; display: flex; align-items: center; gap: 8px; }
+  #side h3 .n { font-weight: 400; color: var(--muted); font-size: 12px; }
+  #side .empty { color: var(--muted); font-size: 12px; }
+  #sideChk .f { display: grid; grid-template-columns: 14px 1fr; gap: 8px; padding: 7px 4px; border-top: 1px solid #f0eee8; cursor: pointer;
+                font-size: 12px; line-height: 1.35; }
+  #sideChk .f:hover { background: #f7f5ef; }
+  #sideChk .f.sel { background: #fff4d6; }
+  #sideChk .f .fx { color: var(--muted); }
+  #sideChk .dot { width: 10px; height: 10px; border-radius: 50%; margin-top: 3px; }
+  #sideChk .edFix { margin-top: 4px; padding: 2px 8px; font-size: 11px; }
+  #sideVer .v { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; padding: 7px 0; border-top: 1px solid #f0eee8; font-size: 12px; }
+  #sideVer .v .t { font-weight: 600; font-size: 12.5px; }
+  #sideVer .v .s { color: var(--muted); }
+  #sideVer .v .acts { grid-row: 1 / 3; grid-column: 2; display: flex; gap: 4px; align-items: center; }
+  #sideVer .v button { padding: 3px 8px; font-size: 11.5px; }
+  #viewBanner { display: none; position: absolute; top: 12px; left: 50%; transform: translateX(-50%); background: #fff8e6; border: 1px solid #e8cf8d;
+                color: #6b4c00; padding: 8px 14px; border-radius: 8px; font-size: 13px; z-index: 5; }
 </style>
 </head>
 <body>
+<div id="tb">
+  <select id="tbGame" title="Spielstand"></select>
+  <span class="sep"></span>
+  <button class="edTool" data-t="select" title="Punkt anklicken und ziehen: verschieben. Klick auf Punkt oder Verbindung: rechts bearbeiten">
+    <svg viewBox="0 0 24 24"><path d="M5 3l14 8-6 2-2 6z"/></svg>Auswählen</button>
+  <button class="edTool" data-t="points" title="Klick ins Leere: neuer Punkt, verbunden mit dem vorigen">
+    <svg viewBox="0 0 24 24"><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="6" r="2.5"/><path d="M8 16l8-8"/><path d="M18 14v6M15 17h6"/></svg>Punkte setzen</button>
+  <button class="edTool" data-t="link" title="Erst Punkt A, dann Punkt B anklicken: verbindet sie">
+    <svg viewBox="0 0 24 24"><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="12" r="2.5"/><path d="M8.5 12h7"/></svg>Verbinden</button>
+  <button class="edTool" data-t="road" title="Eine ganze Straße mit Kurven zeichnen">
+    <svg viewBox="0 0 24 24"><path d="M4 20c2-8 6-4 8-10s5-6 8-6"/></svg>Straße zeichnen</button>
+  <button class="edTool" data-t="delete" title="Klick auf Punkt oder Verbindung: löschen">
+    <svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>Löschen</button>
+  <span class="sep"></span>
+  <span class="lbl">Richtung</span>
+  <span class="seg"><button id="tbDirOne" class="on" title="Neue Verbindungen nur in eine Richtung (vom ersten zum zweiten Punkt)">Einbahn</button><button id="tbDirDual" title="Neue Verbindungen in beide Richtungen">beide</button></span>
+  <span class="sep"></span>
+  <button id="tbUndo" title="Letzte Änderung zurücknehmen"><svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 010 12h-3"/></svg></button>
+  <button id="tbRedo" title="Zurückgenommene Änderung wieder machen"><svg viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M20 9H10a6 6 0 000 12h3"/></svg></button>
+  <span id="tbStatus"></span>
+  <span class="grow"></span>
+  <button id="tbSave" title="Das Netz in den Spielstand speichern (vorher wird die alte Datei als Version gesichert)">
+    <svg viewBox="0 0 24 24"><path d="M5 4h11l3 3v13H5z"/><path d="M8 4v5h7V4M8 20v-6h8v6"/></svg><span id="tbSaveText">Speichern</span></button>
+</div>
+<div id="tbHint"><span id="tbHintText"></span><span id="tbHintActs"></span></div>
 <aside>
   <div id="gone">Der Editor läuft nicht mehr (die Seite war wohl lange zu oder im Hintergrund).
     Doppelklicke das Desktop-Symbol „AutoDrive-Netz-Editor“: Deine Änderungen hier bleiben erhalten.</div>
@@ -251,6 +334,8 @@
 </aside>
 <main>
   <canvas id="view"></canvas>
+  <div id="viewBanner"></div>
+  <div id="mapHelp">Karte verschieben: rechte Maustaste ziehen · Zoomen: Mausrad</div>
   <div id="legend">
     <div class="single"><span class="sw" style="background:var(--fwd)"></span>Kurs vorwärts</div>
     <div class="single"><span class="sw" style="background:var(--rev)"></span>Kurs rückwärts</div>
@@ -284,7 +369,18 @@
     <div id="fleetNow"></div>
   </div>
 </main>
+<div id="side">
+  <section id="sideGone" style="display:none"></section>
+  <section id="sideSave" style="display:none"><div id="sideSaveMsg" class="sgMsg"></div></section>
+  <section><h3>Auswahl</h3><div id="sideSel"><div class="empty">Nichts gewählt.</div></div></section>
+  <section id="sideRoad" style="display:none"><h3>Straße zeichnen</h3><div id="sideRoadBody"></div></section>
+  <section><h3>Versionen <span class="n" id="sideVerN"></span></h3><div id="sideVer"></div></section>
+  <section><h3>Probleme im Netz <span class="n" id="sideChkN"></span></h3>
+    <label style="font-size:12px"><input type="checkbox" id="sideInfos"> auch Hinweise zeigen</label>
+    <div id="sideChk"></div></section>
+</div>
 <script>
+const EDITOR_ONLY = new URLSearchParams(location.search).has('editor');      // the editor alone (from its desktop icon)
 // ---------------------------------------------------------------------------------------------------------------
 // state: the drawn sections (world m: x right, z up), the last run
 const S = { sections: [{ reverse: false, anchors: [] }], mode: false, run: null, idx: 0, playing: false, sel: null,
@@ -1936,6 +2032,7 @@ function chkCounts(c) {
   return ['error', 'warn', 'info'].filter(s => c[s]).map(s => `${c[s]} ${CHK_SEV_NAME[s]}`).join(', ');
 }
 function renderChecks() {
+  if (EDITOR_ONLY) { tbRenderChecks(); return; }
   const d = CHK.data;
   if (!d) { $('chkInfo').textContent = ''; $('chkList').innerHTML = ''; $('chkLegend').style.display = 'none'; return; }
   const all = { error: 0, warn: 0, info: 0 };
@@ -2216,6 +2313,8 @@ function edShow(d, ops) {
     const s = (ED.adj.get(ED.sel.a) || []).find(q => (q.a.id === ED.sel.a && q.b.id === ED.sel.b) || (q.a.id === ED.sel.b && q.b.id === ED.sel.a));
     if (s) Object.assign(ED.sel, { a: s.a.id, b: s.b.id, ekind: s.kind }); else ED.sel = null;
   }
+  ED.prevId = null;
+  for (const r of res) if (r && r.created && r.created.length) ED.prevId = r.created[r.created.length - 1];
   ED.warnings = (last && !failed && ops.length ? last.warnings : []) || [];
   let html = failed ? `<div class="e">Nicht möglich: ${esc(failed)}</div>` : '';
   ED.warnings.forEach((w, i) => { html += `<div class="w" data-i="${i}">⚠ ${esc(w.text || '')}</div>`; });
@@ -2228,6 +2327,7 @@ function edStatus(d) {
   $('edStatus').textContent = `${n} Änderung${n === 1 ? '' : 'en'}` + (unsaved && n ? ' (nicht gespeichert)' : '') +
     (d && d.seconds !== undefined ? ` · gerechnet und geprüft in ${de(d.seconds)} s` : '');
   $('edUndo').disabled = !n; $('edRedo').disabled = !ED.redo.length;
+  if (typeof tbState === 'function') tbState(d);
 }
 $('edWarn').onclick = e => {
   const el = e.target.closest('.w');
@@ -2275,7 +2375,8 @@ window.addEventListener('beforeunload', e => { if (ED.on && ED.ops.length !== ED
 //--- tools
 function edSetTool(t) {
   // (a road being drawn stays for when the road tool comes back)
-  ED.tool = t; ED.hover = null;
+  ED.tool = t; ED.hover = null; ED.chain = null; ED.linkFrom = null; ED.mouse = null;
+  if (typeof tbHint === 'function') tbHint();
   if (t === 'road' && !ED.road) ED.road = { anchors: [] };
   document.querySelectorAll('.edTool').forEach(b => b.classList.toggle('on', b.dataset.t === t));
   $('edRoadOpts').style.display = t === 'road' ? '' : 'none';
@@ -2334,7 +2435,7 @@ function edRenderSel() {
     el.innerHTML = `<b>Punkt ${n.id}</b> · x ${de(n.x)}, z ${de(n.z)} · Flags ${n.flags}` +
       `<div class="row"><label>Ziel</label><input id="edMk" type="text" value="${esc(m ? m.name : '')}" placeholder="Name">` +
       `<button id="edMkSet">${m ? 'Umbenennen' : 'Ziel setzen'}</button>${m ? '<button id="edMkDel">Ziel entfernen</button>' : ''}</div>` +
-      `<button id="edDel">Punkt löschen (Entf)</button><button id="edFixSel">Ecke reparieren</button>`;
+      `<button id="edDel">Punkt löschen</button><button id="edFixSel">Ecke reparieren</button>`;
     $('edMkSet').onclick = () => { const name = $('edMk').value.trim(); if (name) edPush({ op: 'marker', id: n.id, name }); };
     $('edMk').onkeydown = e => { if (e.key === 'Enter') $('edMkSet').click(); };
     if (m) $('edMkDel').onclick = () => edPush({ op: 'unmarker', id: n.id });
@@ -2342,7 +2443,7 @@ function edRenderSel() {
     $('edFixSel').onclick = () => edRepair([n.id]);
   } else if (s.kind === 'nodes') {
     el.innerHTML = `<b>${s.ids.length} Punkte</b> gewählt (Umschalt+Klick: dazu / weg)<br>` +
-      `<button id="edFixSel">Ecke reparieren</button><button id="edDel">Löschen (Entf)</button>` +
+      `<button id="edFixSel">Ecke reparieren</button><button id="edDel">Löschen</button>` +
       (s.ids.length === 2 ? '<button id="edLink">verbinden (Einbahn)</button>' : '');
     $('edFixSel').onclick = () => edRepair(s.ids);
     $('edDel').onclick = edDelete;
@@ -2352,7 +2453,7 @@ function edRenderSel() {
     el.innerHTML = `<b>Verbindung ${a} → ${b}</b> · ${ED_KIND[ekind] || ekind}<br>` +
       `<button data-k="one">Einbahn ${a} → ${b}</button><button data-k="back">Einbahn ${b} → ${a}</button>` +
       `<button data-k="dual">beide Richtungen</button><button data-k="reverse">rückwärts ${a} → ${b}</button><br>` +
-      `<button id="edSplit">Punkt einfügen</button><button id="edDel">Verbindung löschen (Entf)</button>`;
+      `<button id="edSplit">Punkt einfügen</button><button id="edDel">Verbindung löschen</button>`;
     el.querySelectorAll('button[data-k]').forEach(btn => btn.onclick = () => {
       const k = btn.dataset.k;
       edPush(k === 'back' ? { op: 'edgeKind', a: b, b: a, kind: 'one' } : { op: 'edgeKind', a, b, kind: k });
@@ -2398,6 +2499,7 @@ function edDown(e, w, px, py) {
     edRoadInfo(); draw();
     return;
   }
+  if (ED.tool === 'points' || ED.tool === 'link' || ED.tool === 'delete') { tbDown(e, w); return; }
   // select: a node (drag moves it), else a link, else nothing
   const r = 8 / cam.scale;
   const n = edNearestNode(w.x, w.z, Math.max(0.5, r));
@@ -2423,6 +2525,7 @@ window.addEventListener('mousemove', e => {
   const px = e.clientX - r.left, py = e.clientY - r.top, w = toWorld(px, py);
   const d = ED.drag;
   if (!d) {
+    if (ED.tool === 'points' || ED.tool === 'link') { ED.mouse = w; drawSoon(); return; }
     // the road tool shows where a click would join the network
     if (ED.tool === 'road' && px >= 0 && py >= 0 && px <= r.width && py <= r.height) {
       const h = edSnap(w, e.altKey);
@@ -2480,6 +2583,7 @@ function edKey(e) {
   if (k === 'a') { edSetTool('select'); return true; }
   if (k === 'd') { edSetTool('road'); return true; }
   if (e.key === 'Enter') { if (ED.tool === 'road') edCommitRoad(); return true; }
+  if (e.key === 'Escape' && (ED.chain != null || ED.linkFrom != null)) { tbEndChain(); return true; }
   if (e.key === 'Escape') {
     if (ED.tool === 'road' && ED.road && ED.road.anchors.length) { ED.road = { anchors: [] }; ED.roadSel = null; edRoadInfo(); }
     else { ED.sel = null; edRenderSel(); }
@@ -2532,6 +2636,7 @@ function drawEdit() {
     const ids = s.kind === 'node' ? [s.id] : s.kind === 'nodes' ? s.ids : [];
     for (const id of ids) { const n = ED.nodeAt.get(id); if (n) ring(n.x, n.z, 7, '#e0a000'); }
   }
+  tbDraw(P, ring);
   // a node being moved: its links from where it is now
   const d = ED.drag;
   if (d && d.kind === 'node' && d.moved) {
@@ -2749,7 +2854,6 @@ window.addEventListener('resize', () => { resize(); if (!$('camWho').value) aimC
 // saving into the savegame and its backups; the editor alone (?editor, from its desktop icon). Decided by the user
 // 2026-12-18 (features/network_editor_start.feature). The server writes nothing while FS25 runs (423) and asks first
 // when the game saved the savegame since it was opened (409).
-const EDITOR_ONLY = new URLSearchParams(location.search).has('editor');
 const GAME_RUNS = 'FS25 läuft. Schließe FS25 zuerst: AutoDrive würde deine Änderungen sonst beim nächsten Speichern im Spiel ' +
                   'überschreiben. Deine Änderungen bleiben hier, du kannst danach speichern.';
 function isSavegame(id) { return !!(NET.list || []).find(n => n.id === id && n.source === 'savegame'); }
@@ -2761,30 +2865,31 @@ function sgPost(path, body) {
     .catch(e => ({ status: 0, body: { error: String(e) } }));
 }
 function sgShow() { $('sgRow').style.display = ED.on && isSavegame(ED.base) ? '' : 'none'; }
+function sgOut(cls, html) { if (EDITOR_ONLY) tbMsg(cls, html); else sgMsg('sgMsg', cls, html); }
 async function sgSave(force) {
   if (!ED.token) return;
   const label = esc(netLabel(ED.base));
-  sgMsg('sgMsg', '', 'speichert …');
+  sgOut('', 'speichert …');
   const r = await sgPost('/savegame/save', { token: ED.token, ops: ED.ops, force: !!force });
   if (r.status === 200) {
     ED.savedOps = ED.ops.length; edStatus();
-    sgMsg('sgMsg', '', `Gespeichert in <b>${label}</b> (${r.body.nodes} Punkte). Die Datei davor ist gesichert (unter „Sicherungen“).<br>` +
+    sgOut('', `Gespeichert in <b>${label}</b> (${r.body.nodes} Punkte). Der Stand davor ist als Version gesichert.<br>` +
                        'Nach dem nächsten Laden des Spielstands fahren AutoDrive und der Lotse auf dem neuen Netz.');
     bkList();
   } else if (r.status === 423) {
-    sgMsg('sgMsg', 'bad', GAME_RUNS);
+    sgOut('bad', GAME_RUNS);
   } else if (r.status === 409) {
-    sgMsg('sgMsg', 'ask', `<b>${label}</b> hat sich geändert, seit du ihn geöffnet hast: Das Spiel hat gespeichert. ` +
+    sgOut('ask', `<b>${label}</b> hat sich geändert, seit du ihn geöffnet hast: Das Spiel hat gespeichert. ` +
           'Speicherst du jetzt, gehen die Änderungen am AutoDrive-Netz aus dem Spiel verloren (eine Sicherung wird trotzdem angelegt).<br>' +
           '<button id="sgForce">trotzdem speichern</button><button id="sgCancel">abbrechen</button>');
     $('sgForce').onclick = () => sgSave(true);
-    $('sgCancel').onclick = () => sgMsg('sgMsg', '', 'Nicht gespeichert.');
+    $('sgCancel').onclick = () => sgOut('', 'Nicht gespeichert.');
   } else if (r.status === 400 && r.body.notSavegame) {
-    sgMsg('sgMsg', 'bad', 'Nur das Netz eines Spielstands kann in den Spielstand gespeichert werden.');
+    sgOut('bad', 'Nur das Netz eines Spielstands kann in den Spielstand gespeichert werden.');
   } else if (r.status === 410) {
-    sgMsg('sgMsg', 'bad', 'Die Bearbeitung ist abgelaufen (älter als ein Tag): bitte „Bearbeiten beenden“ und neu beginnen.');
+    sgOut('bad', 'Die Bearbeitung ist abgelaufen (älter als ein Tag): bitte „Bearbeiten beenden“ und neu beginnen.');
   } else {
-    sgMsg('sgMsg', 'bad', 'Nicht gespeichert: ' + esc(r.body.error || String(r.status)));
+    sgOut('bad', 'Nicht gespeichert: ' + esc(r.body.error || String(r.status)));
   }
 }
 $('sgSave').onclick = () => sgSave(false);
@@ -2834,17 +2939,260 @@ async function alive() {
 }
 setInterval(alive, 30000);
 
+// ---------------------------------------------------------------------------------------------------------------
+// the editor alone (?editor): a bar of tools on top, a line saying what the tool does, a column on the right with
+// what is chosen, the problems and the versions. Decided by the user 2026-12-18 ("die Entfernen-Taste ist Bruch",
+// "eine Leiste oben, die mir erklärt, was ich alles machen kann", "ein sinnvoller Speichern-Button", versions shown).
+// ?editor&view=<savegame>/<backup>: one version, only to look at.
+const VIEW_ONLY = new URLSearchParams(location.search).get('view');
+const TB = { game: null, versions: [], gameRuns: false };
+ED.dir = 'one'; ED.chain = null; ED.linkFrom = null; ED.mouse = null; ED.prevId = null;
+
+const TB_HINT = {
+  select: '<b>Auswählen:</b> Punkt anklicken und ziehen verschiebt ihn. Ein Klick auf einen Punkt oder eine Verbindung zeigt rechts, was du damit machen kannst (Ziel setzen, Richtung ändern, Punkt einfügen).',
+  points: '<b>Punkte setzen:</b> Klick ins Leere setzt einen Punkt, verbunden mit dem vorigen. Klick auf einen vorhandenen Punkt verbindet dorthin und macht dort weiter.',
+  link: '<b>Verbinden:</b> erst den Punkt anklicken, von dem es losgeht, dann den Punkt, zu dem es geht.',
+  road: '<b>Straße zeichnen:</b> Klicks setzen Stützpunkte, Ziehen formt die Kurve. Anfang und Ende nahe am Netz rasten ein (grüner Ring). Art, Spurabstand und Radius stehen rechts.',
+  delete: '<b>Löschen:</b> Klick auf einen Punkt löscht ihn mit seinen Verbindungen. Klick auf eine Verbindung löscht nur sie.',
+};
+function tbHint() {
+  if (!EDITOR_ONLY) return;
+  let text = TB_HINT[ED.tool] || '', acts = '';
+  if (ED.tool === 'points' && ED.chain != null) { text += ' <b>Die Kette läuft.</b>'; acts = '<button id="tbChainEnd">Kette beenden</button>'; }
+  if (ED.tool === 'points' && ED.chain == null) text += ' <b>Rechtsklick oder Esc</b> beendet eine Kette.';
+  if (ED.tool === 'link' && ED.linkFrom != null) { text = `<b>Verbinden:</b> Punkt ${ED.linkFrom} ist gewählt. Jetzt den Punkt anklicken, zu dem es gehen soll.`; acts = '<button id="tbChainEnd">abbrechen</button>'; }
+  if (ED.tool === 'road') acts = '<button id="tbRoadOk" class="primary">Straße übernehmen</button><button id="tbRoadNo">verwerfen</button>';
+  $('tbHintText').innerHTML = text; $('tbHintActs').innerHTML = acts;
+  if ($('tbChainEnd')) $('tbChainEnd').onclick = tbEndChain;
+  if ($('tbRoadOk')) $('tbRoadOk').onclick = edCommitRoad;
+  if ($('tbRoadNo')) $('tbRoadNo').onclick = () => $('edDiscard').click();
+  $('sideRoad').style.display = ED.tool === 'road' ? '' : 'none';
+}
+function tbEndChain() { ED.chain = null; ED.linkFrom = null; ED.mouse = null; tbHint(); draw(); }
+
+//--- clicks on the map with the new tools
+function tbDown(e, w) {
+  const n = edNearestNode(w.x, w.z, Math.max(0.5, 8 / cam.scale));
+  if (ED.tool === 'delete') {
+    if (n) { edPush({ op: 'delete', nodes: [n.id] }); return; }
+    const q = edNearestSeg(w.x, w.z, Math.max(0.5, 6 / cam.scale));
+    if (q) edPush({ op: 'deleteEdge', a: q.s.a.id, b: q.s.b.id });
+    return;
+  }
+  if (ED.tool === 'link') {
+    if (!n) return;
+    if (ED.linkFrom == null || ED.linkFrom === n.id) { ED.linkFrom = n.id; tbHint(); draw(); return; }
+    edPush({ op: 'link', a: ED.linkFrom, b: n.id, kind: ED.dir });
+    ED.linkFrom = null; tbHint(); return;
+  }
+  // points: on a node it links there (and the chain goes on from it), on empty ground a new node
+  if (n) {
+    const from = ED.chain === 'prev' ? ED.prevId : ED.chain;
+    if (ED.chain != null && from !== n.id) edPush({ op: 'link', a: ED.chain, b: n.id, kind: ED.dir });
+    ED.chain = n.id;
+  } else {
+    const r2 = v => Math.round(v * 100) / 100;
+    const op = { op: 'node', x: r2(w.x), z: r2(w.z) };
+    if (ED.chain != null) { op.from = ED.chain; op.kind = ED.dir; }
+    edPush(op);
+    ED.chain = 'prev';
+  }
+  tbHint(); draw();
+}
+//--- drawn over the network: where the chain goes on from, the line to the mouse
+function tbDraw(P, ring) {
+  const from = ED.tool === 'points' ? (ED.chain === 'prev' ? ED.prevId : ED.chain) : ED.tool === 'link' ? ED.linkFrom : null;
+  const n = from != null && ED.nodeAt.get(from);
+  if (!n) return;
+  ring(n.x, n.z, 8, '#1f6fd1', 3);
+  if (ED.mouse) {
+    const dpr = devicePixelRatio;
+    ctx.save(); ctx.setLineDash([6 * dpr, 5 * dpr]);
+    ctx.beginPath(); ctx.moveTo(...P(n.x, n.z)); ctx.lineTo(...P(ED.mouse.x, ED.mouse.z));
+    ctx.strokeStyle = '#1f6fd1'; ctx.lineWidth = 2 * dpr; ctx.stroke(); ctx.restore();
+  }
+}
+// a right click (not a drag) ends a chain
+let tbRight = null;
+view.addEventListener('mousedown', e => { if (e.button === 2) tbRight = { x: e.clientX, y: e.clientY }; });
+view.addEventListener('mouseup', e => {
+  if (e.button !== 2 || !tbRight) return;
+  const still = Math.hypot(e.clientX - tbRight.x, e.clientY - tbRight.y) < 5;
+  tbRight = null;
+  if (still && ED.on && (ED.chain != null || ED.linkFrom != null)) tbEndChain();
+});
+
+//--- the bar: direction, undo, redo, the save button's state
+$('tbDirOne').onclick = () => { ED.dir = 'one'; $('tbDirOne').classList.add('on'); $('tbDirDual').classList.remove('on'); };
+$('tbDirDual').onclick = () => { ED.dir = 'dual'; $('tbDirDual').classList.add('on'); $('tbDirOne').classList.remove('on'); };
+$('tbUndo').onclick = () => { tbEndChain(); edUndo(); };
+$('tbRedo').onclick = () => { tbEndChain(); edRedo(); };
+function tbUnsaved() { return Math.max(0, ED.ops.length - ED.savedOps) || (ED.ops.length !== ED.savedOps ? 1 : 0); }
+function tbState(d) {
+  if (!EDITOR_ONLY) return;
+  $('tbUndo').disabled = !ED.ops.length; $('tbRedo').disabled = !ED.redo.length;
+  if (d && d.seconds !== undefined) $('tbStatus').textContent = '';
+  else if (ED.busy) $('tbStatus').textContent = 'rechnet …';
+  const n = tbUnsaved(), b = $('tbSave');
+  b.classList.toggle('clean', !n); b.classList.toggle('game', !!n && TB.gameRuns);
+  $('tbSaveText').textContent = !n ? 'Gespeichert' : TB.gameRuns ? `FS25 läuft: erst schließen (${n} offen)` :
+    `Speichern (${n} Änderung${n === 1 ? '' : 'en'})`;
+}
+async function tbGameState() {
+  const g = await fetch('/game').then(r => r.json()).catch(() => null);
+  if (g) { TB.gameRuns = !!g.running; tbState(); }
+}
+$('tbSave').onclick = async () => {
+  if (!ED.on || !tbUnsaved()) return;
+  await sgSave(false);
+  tbGameState(); tbVersions();
+};
+
+//--- the column: what is chosen (the old panel moved in), the road's settings, the messages
+function tbLayout() {
+  $('sideSel').innerHTML = '';
+  $('sideSel').appendChild($('edSel'));
+  $('sideRoadBody').appendChild($('edRoadOpts'));
+  $('edRoadOpts').querySelectorAll('.row').forEach(r => { if (r.querySelector('#edCommit')) r.remove(); });
+  $('sideSave').appendChild($('edWarn'));
+  $('sideGone').appendChild($('gone'));
+  $('sideSel').insertAdjacentHTML('beforeend', '<div class="empty" id="sideSelNone">Nichts gewählt. Mit „Auswählen“ einen Punkt oder eine Verbindung anklicken.</div>');
+  new MutationObserver(() => { $('sideSelNone').style.display = $('edSel').innerHTML ? 'none' : ''; }).observe($('edSel'), { childList: true, subtree: true });
+}
+// sgSave writes its messages here in the editor alone
+function tbMsg(cls, html) { $('sideSaveMsg').className = 'sgMsg ' + (cls || ''); $('sideSaveMsg').innerHTML = html; tbSideSave(); }
+function tbSideSave() { $('sideSave').style.display = $('sideSaveMsg').innerHTML || $('edWarn').innerHTML ? '' : 'none'; }
+new MutationObserver(tbSideSave).observe($('edWarn'), { childList: true, subtree: true });
+
+//--- the problems: one flat list, worst first; a click shows the place
+const TB_SEV_ORDER = { error: 0, warn: 1, info: 2 };
+function tbRenderChecks() {
+  const d = CHK.data, el = $('sideChk');
+  if (!d) { el.innerHTML = '<div class="empty">wird geprüft …</div>'; $('sideChkN').textContent = ''; return; }
+  const infos = $('sideInfos').checked;
+  const idx = d.findings.map((f, i) => i).filter(i => infos || d.findings[i].severity !== 'info')
+    .sort((a, b) => TB_SEV_ORDER[d.findings[a].severity] - TB_SEV_ORDER[d.findings[b].severity]);
+  const c = { error: 0, warn: 0, info: 0 };
+  d.findings.forEach(f => c[f.severity]++);
+  $('sideChkN').textContent = `${c.error} Fehler · ${c.warn} Warnungen` + (infos ? ` · ${c.info} Hinweise` : '');
+  el.innerHTML = idx.length ? idx.map(i => {
+    const f = d.findings[i];
+    return `<div class="f${i === CHK.sel ? ' sel' : ''}" data-i="${i}"><span class="dot" style="background:${CHK_SEV[f.severity]}"></span><div>` +
+      `${esc(f.text)}${f.fix ? `<br><span class="fx">→ ${esc(f.fix)}</span>` : ''}` +
+      (ED.on && ED_FIXABLE[f.kind] ? `<br><button class="edFix" data-i="${i}">Ecke reparieren</button>` : '') + '</div></div>';
+  }).join('') : '<div class="empty">Keine Probleme gefunden.</div>';
+  CHK.infos = infos;
+}
+$('sideChk').onclick = e => {
+  const fix = e.target.closest('.edFix');
+  if (fix) { edRepair(CHK.data.findings[+fix.dataset.i].nodes); return; }
+  const el = e.target.closest('.f');
+  if (!el) return;
+  chkSelect(+el.dataset.i);
+  document.querySelectorAll('#sideChk .f.sel').forEach(x => x.classList.remove('sel'));
+  el.classList.add('sel');
+};
+$('sideInfos').onchange = () => { tbRenderChecks(); draw(); };
+
+//--- the versions of the savegame: what is in it now, then each backup (newest first)
+async function tbVersions() {
+  const id = TB.game;
+  if (!id) return;
+  const l = await fetch('/savegame/backups/' + encodeURIComponent(id)).then(r => (r.ok ? r.json() : [])).catch(() => []);
+  TB.versions = l;
+  $('sideVerN').textContent = l.length ? `${l.length} gesichert` : '';
+  let html = `<div class="v"><div class="t">Jetzt im Spielstand</div><div class="s">${ED.on && tbUnsaved() ? 'deine Änderungen hier sind noch nicht drin' : 'das bearbeitest du gerade'}</div></div>`;
+  l.forEach((b, i) => {
+    html += `<div class="v"><div class="t">${esc(b.label)}</div><div class="s">Stand vor dem Speichern</div>` +
+      `<div class="acts"><button data-look="${i}">ansehen</button><button data-back="${i}">zurückholen</button></div></div>`;
+  });
+  if (!l.length) html += '<div class="empty">Noch keine älteren Versionen. Jedes Speichern sichert vorher den alten Stand als Version.</div>';
+  $('sideVer').innerHTML = html;
+}
+$('sideVer').onclick = e => {
+  const look = e.target.closest('[data-look]'), back = e.target.closest('[data-back]');
+  if (look) { const b = TB.versions[+look.dataset.look]; window.open(`/?editor&view=${encodeURIComponent(TB.game)}/${encodeURIComponent(b.name)}`, '_blank'); }
+  if (back) {
+    const b = TB.versions[+back.dataset.back];
+    const lose = ED.on && tbUnsaved() ? ` Deine ${tbUnsaved()} ungespeicherten Änderungen hier gehen dabei verloren.` : '';
+    tbMsg('ask', `Die Version vom <b>${esc(b.label)}</b> zurückholen? Der jetzige Stand des Spielstands wird vorher auch als Version gesichert.${lose}<br>` +
+      '<button id="tbBackYes">ja, zurückholen</button><button id="tbBackNo">abbrechen</button>');
+    $('tbBackNo').onclick = () => tbMsg('', '');
+    $('tbBackYes').onclick = async () => {
+      const r = await sgPost('/savegame/restore', { base: TB.game, name: b.name });
+      if (r.status === 200) { ED.savedOps = ED.ops.length; await tbOpen(TB.game); tbMsg('', `Zurückgeholt: die Version vom ${esc(b.label)}.`); }
+      else if (r.status === 423) { TB.gameRuns = true; tbState(); tbMsg('bad', 'FS25 läuft. Schließe FS25 zuerst: AutoDrive würde die Datei sonst beim nächsten Speichern im Spiel überschreiben.'); }
+      else tbMsg('bad', 'Nicht zurückgeholt: ' + esc(r.body.error || String(r.status)));
+    };
+  }
+};
+
+//--- a savegame opened for editing (the editor alone always edits; there is no "Netz bearbeiten" to press)
+async function tbOpen(id) {
+  const same = TB.game === id, view0 = { ...cam };
+  TB.game = id;
+  $('tbGame').value = id;
+  $('netSel').value = id;
+  ED.on = false; ED.token = null;
+  NET.id = null;
+  await $('netShow').onclick();
+  if (same) { Object.assign(cam, view0); draw(); }
+  const r = await fetch('/edit/start', { method: 'POST', body: JSON.stringify({ base: id }) }).then(x => x.json()).catch(e => ({ error: String(e) }));
+  if (!r.token) { tbMsg('bad', 'Öffnen ging nicht: ' + esc(r.error || '')); return; }
+  Object.assign(ED, { on: true, base: id, token: r.token, ops: [], redo: [], savedOps: 0, sel: null, road: null, roadSel: null,
+                      info: true, spacingSet: false, warnings: [], chain: null, linkFrom: null, prevId: null });
+  CHK.data = null; tbRenderChecks();
+  edSetTool(ED.tool && ED.tool !== 'select' ? ED.tool : 'select');
+  edRefresh(); tbState(); tbVersions();
+}
+$('tbGame').onchange = () => {
+  const id = $('tbGame').value;
+  if (ED.on && tbUnsaved()) {
+    $('tbGame').value = TB.game;
+    tbMsg('ask', `Du hast ${tbUnsaved()} ungespeicherte Änderungen an ${esc(netLabel(TB.game))}. Trotzdem zu ${esc(netLabel(id))} wechseln?<br>` +
+      '<button id="tbSwYes">wechseln, Änderungen verwerfen</button><button id="tbSwNo">hierbleiben</button>');
+    $('tbSwNo').onclick = () => tbMsg('', '');
+    $('tbSwYes').onclick = () => { tbMsg('', ''); tbOpen(id); };
+    return;
+  }
+  tbOpen(id);
+};
+
+//--- one version, only to look at (opened by "ansehen" in a tab of its own)
+async function tbView(spec) {
+  const [id, name] = spec.split('/');
+  document.querySelectorAll('#tb > *').forEach(x => { if (x.id !== 'tbGame') x.style.display = 'none'; });
+  $('tbGame').innerHTML = `<option>${esc(id)}</option>`; $('tbGame').disabled = true;
+  $('tbHint').style.display = 'none'; $('side').style.display = 'none';
+  document.body.style.gridTemplateColumns = '1fr';
+  const d = await fetch(`/savegame/version/${encodeURIComponent(id)}/${encodeURIComponent(name)}`)
+    .then(r => (r.ok ? r.json() : { error: 'nicht gefunden' })).catch(e => ({ error: String(e) }));
+  const m = name.match(/(\d{4})-(\d\d)-(\d\d) (\d\d)-(\d\d)-(\d\d)/);
+  const when = m ? `${m[3]}.${m[2]}.${m[1]} ${m[4]}:${m[5]}:${m[6]}` : name;
+  $('viewBanner').style.display = 'block';
+  if (d.error || !d.nodes) { $('viewBanner').textContent = 'Diese Version gibt es nicht mehr.'; return; }
+  $('viewBanner').innerHTML = `Du siehst die Version vom <b>${esc(when)}</b> von ${esc(id)}, nur zum Ansehen. Zurückholen geht im Editor unter „Versionen“.`;
+  document.title = `Version ${when} – AutoDrive-Netz-Editor`;
+  setNetwork(d, 'version:' + spec);
+}
+
 if (EDITOR_ONLY) {
   document.body.classList.add('editorOnly');
   document.title = 'AutoDrive-Netz-Editor';
   $('title').textContent = 'AutoDrive-Netz-Editor';
-  $('subtitle').textContent = 'AutoDrive-Wege deiner Spielstände ansehen, prüfen und bearbeiten.';
+  document.querySelectorAll('#tb .edTool').forEach(b => b.onclick = () => edSetTool(b.dataset.t));
+  tbLayout();
 }
 async function startNetworks() {
   await listNetworks();
   if (EDITOR_ONLY) {
-    const first = (NET.list || []).find(n => n.source === 'savegame');
-    if (first) { $('netSel').value = first.id; await $('netShow').onclick(); }
+    if (VIEW_ONLY) { await tbView(VIEW_ONLY); return; }
+    const games = (NET.list || []).filter(n => n.source === 'savegame');
+    $('tbGame').innerHTML = games.map(n => `<option value="${esc(n.id)}">${esc(n.label)}</option>`).join('') ||
+      '<option value="">(kein Spielstand mit AutoDrive gefunden)</option>';
+    if (games.length) await tbOpen(games[0].id);
+    tbGameState(); setInterval(tbGameState, 10000);
+    return;
   }
   bkList();
 }
