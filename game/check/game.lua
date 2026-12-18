@@ -66,6 +66,11 @@ Game.REBUILT = {
     ["AIJobVehicle.aiJobFinished"] = "lets go of the job; event onAIJobFinished",
     ["AIJobVehicle.getAISteeringSpeed"] = "spec_aiJobVehicle.aiSteeringSpeed",
     ["AIJobVehicle.getJob"] = "spec_aiJobVehicle.job",
+    ["VehicleMotor.TRANSMISSION_TYPE"] = "DEFAULT, POWERSHIFT: only named (VehicleMotor.new)",
+    ["AnimCurve.new, addKeyframe, getFromKeyframes, getMaximum"] = "keyframes { value, time = t }; the interpolator of two "
+        .. "keyframes and the weight of the first; the largest value and its time (VehicleMotor.new asks for them)",
+    ["linearInterpolator1"] = "first[1] * alpha + second[1] * (1 - alpha): at alpha 1 the first keyframe (as VehicleMotor.new "
+        .. "works out the peak power between two of them)",
 }
 
 local function strip(line)
@@ -283,6 +288,23 @@ function Game.new(source)
             function MathUtil.vector2Length(x, y) return math.sqrt(x * x + y * y) end
         end,
         Vehicle = function(Vehicle) Vehicle.SPRING_SCALE = 10 end,
+        VehicleMotor = function(VehicleMotor) VehicleMotor.TRANSMISSION_TYPE = { DEFAULT = 1, POWERSHIFT = 2 } end,
+        AnimCurve = function(AnimCurve)
+            local mt = { __index = AnimCurve }
+            function AnimCurve.new(interpolator)
+                return setmetatable({ keyframes = {}, interpolator = interpolator, maxTime = 0 }, mt)
+            end
+            function AnimCurve:addKeyframe(keyframe)
+                self.keyframes[#self.keyframes + 1] = keyframe
+                self.maxTime = math.max(self.maxTime, keyframe.time)
+            end
+            function AnimCurve:getFromKeyframes(first, second, _, _, alpha) return self.interpolator(first, second, alpha) end
+            function AnimCurve:getMaximum()
+                local most, at = -math.huge, 0
+                for _, k in ipairs(self.keyframes) do if k[1] > most then most, at = k[1], k.time end end
+                return most, at
+            end
+        end,
         WheelPhysics = function(WheelPhysics) WheelPhysics.COLLISION_MASK = 255 end,
         Wheels = function(Wheels)
             function Wheels.getAckermannSteeringAngles(node, centre, radius)
@@ -318,11 +340,14 @@ function Game.new(source)
     G.g_messageCenter = { publish = function(_, what) game.events[#game.events + 1] = what end, subscribe = function() end,
                           unsubscribeAll = function() end, subscribeOneshot = function() end }
     G.g_server = { broadcastEvent = function() end }
+    G.g_gameSettings = { getValue = function() return 1 end }
     G.MoneyType, G.g_terrainNode = enum("MoneyType"), G.createTransformGroup("terrain")
     G.g_farmManager = { getFarmById = function() return { getBalance = function() return 100000 end } end }
     G.EconomyManager = { getCostMultiplier = function() return 1 end }
     G.NetworkUtil = { getObjectId = function(object) return object end, getObject = function(id) return id end }
     G.SpecializationUtil = { raiseEvent = function(vehicle, event, ...) vehicle.raised(event, ...) end }
+    -- (an engine function: the torque curve of a motor, AnimCurve above)
+    function G.linearInterpolator1(first, second, alpha) return first[1] * alpha + second[1] * (1 - alpha) end
     function G.addConsoleCommand(name, _, fn, target) game.consoleCommands[name] = { fn = fn, target = target } end
     function G.removeConsoleCommand(name) game.consoleCommands[name] = nil end
     function G.addModEventListener(listener) game.listeners[#game.listeners + 1] = listener end

@@ -224,6 +224,12 @@ function Vehicle.load(game, files)
     }
     vehicle.childVehicles = { vehicle }
     vehicle.rootVehicle = vehicle
+    -- (its components' masses, t: Vehicle:loadComponentFromXML; the game's own getDefaultMass adds them up)
+    for i, component in ipairs(components) do
+        local c = lookup(xml.doc, "vehicle.base.components.component(" .. (i - 1) .. ")")
+        if c and c.attrs.mass then component.defaultMass = tonumber(c.attrs.mass) / 1000 component.mass = component.defaultMass end
+    end
+    vehicle.getDefaultMass = G.Vehicle.getDefaultMass
     -- (listeners of the events that matter here)
     function vehicle.raised(event, ...)
         vehicle.events[#vehicle.events + 1] = event
@@ -256,10 +262,12 @@ function Vehicle.load(game, files)
         vehicle.spec_drivable = { reverserDirection = 1, steeringDirection = 1, cruiseControl = { state = 0, speed = 30 } }
         vehicle.spec_aiJobVehicle = { aiSteeringSpeed = 0.001, supportsAIJobs = true, isAIStartAllowed = true }
         vehicle.spec_aiDrivable = { agentInfo = { isValid = true, maxBrakeAcceleration = 5 } }
-        local motor = assert(lookup(xml.doc, "vehicle.motorized.motorConfigurations.motorConfiguration(0).motor")).attrs
+        local motorNode = assert(lookup(xml.doc, "vehicle.motorized.motorConfigurations.motorConfiguration(0).motor"))
+        local motor = motorNode.attrs
         vehicle.spec_motorized = { motorizedNode = components[1].node, differentials = { {} }, started = false,
                                    motor = Vehicle.motor(G, vehicle, tonumber(motor.maxForwardSpeed) / 3.6,
                                                          tonumber(motor.maxBackwardSpeed) / 3.6) }
+        vehicle.spec_motorized.motor.peakMotorPower = Vehicle.peakPower(G, motorNode)
         vehicle.startMotor = function(self) self.spec_motorized.started = true end
         vehicle.stopMotor = function(self) self.spec_motorized.started = false end
         vehicle.getIsMotorStarted = function(self) return self.spec_motorized.started end
@@ -332,8 +340,11 @@ function Vehicle.load(game, files)
             end
         end
         rawset(vehicle, "spec_fillUnit", rawget(vehicle, "spec_fillUnit") or { fillUnits = {} })
+        -- (empty, as FillUnit:loadFillUnitFromXML leaves it: no fill type, none before)
+        local unknown = known and G.FillType.UNKNOWN or 0
         table.insert(vehicle.spec_fillUnit.fillUnits, { capacity = tonumber(unit.attrs.capacity or math.huge), autoAimTarget = target,
-                                                        supportedFillTypes = takes })
+                                                        supportedFillTypes = takes, fillLevel = 0, fillType = unknown,
+                                                        lastValidFillType = unknown })
     end
     local list = G.g_currentMission.vehicleSystem.vehicles
     list[#list + 1] = vehicle
@@ -341,6 +352,24 @@ function Vehicle.load(game, files)
     rawset(vehicle, "uniqueId", "vehicle" .. #list)
     rawset(vehicle, "getUniqueId", function(self) return rawget(self, "uniqueId") end)
     return vehicle
+end
+
+--- the motor's peak power (kW), as the game's VehicleMotor.new works it out from the torque curve that Motorized:loadMotor
+--- reads (the first motor configuration; its own torque keys, rpm or normRpm * maxRpm, times torqueScale)
+function Vehicle.peakPower(G, node)
+    local a = node.attrs
+    local maxRpm, minRpm, scale = tonumber(a.maxRpm or 1800), tonumber(a.minRpm or 1000), tonumber(a.torqueScale or 1)
+    local curve = G.AnimCurve.new(G.linearInterpolator1)
+    for _, c in ipairs(node.children) do
+        if c.name == "torque" then
+            local rpm = c.attrs.normRpm and tonumber(c.attrs.normRpm) * maxRpm or tonumber(c.attrs.rpm)
+            curve:addKeyframe({ tonumber(c.attrs.torque) * scale, time = rpm })
+        end
+    end
+    local motor = G.VehicleMotor.new({}, minRpm, maxRpm, tonumber(a.maxForwardSpeed or 50) / 3.6,
+                                     tonumber(a.maxBackwardSpeed or 20) / 3.6, curve, tonumber(a.brakeForce or 10), nil, nil,
+                                     0.1, 300, 0.1, 300, tonumber(a.ptoMotorRpmRatio or 4), 0)
+    return motor.peakMotorPower
 end
 
 --- the motor, as far as WheelsUtil asks for it (gears: whichever way the accelerator goes)

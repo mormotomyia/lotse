@@ -37,8 +37,12 @@ end
 
 function LotseRigList:refresh()
     self.sinceRefresh = 0
-    self.rows = Lotse.Office.desk:list().rows
+    local list = Lotse.Office.desk:list()
+    self.rows = list.rows
     self.emptyText:setVisible(#self.rows == 0)
+    -- what all unloaders of the order take together; nothing without an order
+    self.sumText:setVisible(list.sum ~= nil)
+    self.sumText:setText(list.sum ~= nil and Lotse.Office.say(list.sum) or "")
     self.rigList:reloadData()
     self:showSelected()
 end
@@ -64,6 +68,10 @@ function LotseRigList:populateCellForItemInSection(list, section, index, cell)
     cell:getAttribute("machine"):setText(row.machine)
     cell:getAttribute("order"):setText(row.order ~= nil and say(row.order) or "")
     cell:getAttribute("doing"):setText(say(row.doing))
+    cell:getAttribute("load"):setText(row.load ~= nil and say(row.load) or "")
+    cell:getAttribute("power"):setText(row.power ~= nil and say(row.power.text) or "")
+    Lotse.Office.bar(cell:getAttribute("powerBar"), cell:getAttribute("powerBarBack"), row.power ~= nil and row.power.share or nil,
+                     row.power ~= nil and row.power.level or nil)
     cell:getAttribute("enter"):setDisabled(row.here)
 end
 

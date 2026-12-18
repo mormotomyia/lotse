@@ -61,7 +61,10 @@ local function crops(G, folder)
     for _, f in ipairs(each(document, "fillType")) do
         if f.attrs.name then
             local name = f.attrs.name:upper()
-            fills:addFillType({ name = name, title = TITLES[name] or name })
+            -- (FillTypeDesc:loadFromXMLFile: physics#massPerLiter in kg, kept in t; 1 kg without it)
+            local physics = each(f, "physics")[1]
+            local kg = physics and tonumber(physics.attrs.massPerLiter) or 1
+            fills:addFillType({ name = name, title = TITLES[name] or name, massPerLiter = kg * 0.001 })
         end
     end
     for _, c in ipairs(each(document, "fillTypeCategory")) do

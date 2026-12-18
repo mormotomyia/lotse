@@ -507,6 +507,96 @@ function TestGameWindows:testGettingIn()
     lu.assertEquals(#lab.G.g_gui.dialogs, 0)
 end
 
+--- the components' masses (kg) of a vehicle's .xml, as Vehicle:loadComponentFromXML reads them
+local function xmlMass(path)
+    local kg = 0
+    local base = Game.read(path):match("<base>(.-)</base>")
+    for mass in base:match("<components[^>]*>(.-)</components>"):gmatch('<component [^>]-mass="([%d%.]+)"') do kg = kg + tonumber(mass) end
+    return kg / 1000
+end
+
+--- the first Fendt's wagon with chopped maize in it
+local function fill(lab, litres)
+    local G, wagon = lab.G, lab.fendt1.childVehicles[2]
+    local unit = wagon.spec_fillUnit.fillUnits[1]
+    unit.fillLevel, unit.fillType = litres, G.FillType.CHAFF
+    if litres > 0 then unit.lastValidFillType = G.FillType.CHAFF end
+    return unit.capacity
+end
+
+-- Scenario: What it reads of the game
+function TestGameWindows:testLoadAndPowerFromTheGame()
+    needs()
+    local lab = play()
+    local capacity = fill(lab, 32400)
+    local rigs = {}
+    for _, rig in ipairs(lab.env.Lotse.Rigs.all(1)) do rigs[rig.id] = rig end
+    -- (the first motor configuration of each: a Fendt 1038 Vario with 396 hp, the Jaguar 990 with 925 hp, as the shop says)
+    lu.assertAlmostEquals(rigs.fendt1.kw * 1.35962, 396, 1)
+    lu.assertAlmostEquals(rigs.jaguar.kw * 1.35962, 925, 1)
+    lu.assertAlmostEquals(rigs.fendt1.emptyMass, xmlMass(FOLDER .. FENDT .. ".xml") + xmlMass(CARGOS .. ".xml"), 1e-9)
+    lu.assertAlmostEquals(rigs.jaguar.emptyMass, xmlMass(FOLDER .. JAGUAR .. ".xml"), 1e-9)
+    lu.assertEquals({ rigs.fendt1.capacity, rigs.fendt1.filled, rigs.fendt1.fill, rigs.fendt1.lastFill },
+                    { capacity, 32400, "CHAFF", "CHAFF" })
+    lu.assertEquals({ rigs.fendt2.filled, rigs.fendt2.fill, rigs.fendt2.lastFill }, { 0, nil, nil }, "nothing in it, ever")
+    lu.assertAlmostEquals(lab.env.Lotse.Rigs.perLiter().CHAFF, 0.0003, 1e-12)
+    lu.assertAlmostEquals(lab.env.Lotse.Rigs.perLiter().WHEAT, 0.00078, 1e-12)
+    -- a vehicle of some mod with no motor the game knows: no hp per tonne, the window still opens
+    rawset(lab.fendt2.spec_motorized, "motor", nil)
+    for _, rig in ipairs(lab.env.Lotse.Rigs.all(1)) do rigs[rig.id] = rig end
+    lu.assertNil(rigs.fendt2.kw)
+    sit(lab, lab.fendt2)
+    lu.assertEquals(key(lab).rigPower.text, "hp per tonne not known")
+end
+
+-- Scenario: Every rig in the list
+-- Scenario: What the unloaders of the order take together
+function TestGameWindows:testLoadAndPowerInTheWindows()
+    needs()
+    local lab = play()
+    local capacity = fill(lab, 32400)
+    local Desk = lab.env.Lotse.require("order.Desk")
+    local function say(text) return lab.Office.say(text) end
+    sit(lab, lab.fendt1)
+    local w = key(lab)
+    local percent = math.floor(32400 / capacity * 100 + 0.5)
+    lu.assertEquals(w.rigLoad.text, say({ "loadOf", 32400, capacity, percent, 10 }))
+    lu.assertStrContains(w.rigLoad.text, "32,400 of ")
+    lu.assertStrContains(w.rigPower.text, " hp per tonne")
+    lu.assertTrue(visible(w.loadBar) and visible(w.powerBar))
+    lu.assertAlmostEquals(w.loadBar.size[1], w.loadBarBack.size[1] * 32400 / capacity, 1e-9)
+    lu.assertTrue(w.powerBar.size[1] > 0)
+    local good = lab.env.Lotse.require("order.Loads").LIMITS.good
+    lu.assertNotNil(good)
+    -- the chopper: no tank, no bar of a load
+    press(lab, "MENU_BACK")
+    sit(lab, lab.jaguar)
+    w = key(lab)
+    lu.assertEquals(w.rigLoad.text, "no tank")
+    lu.assertFalse(visible(w.loadBar))
+    lu.assertTrue(visible(w.powerBar))
+    -- an order with the chopper and both Fendt; the list
+    press(lab, "MENU_ACCEPT")
+    for _, fendt in ipairs({ lab.fendt1, lab.fendt2 }) do
+        press(lab, "MENU_BACK")
+        sit(lab, fendt)
+        key(lab)
+        press(lab, "MENU_ACCEPT")
+    end
+    local list = press(lab, "MENU_EXTRA_2") and lab.game.gui:top()
+    lu.assertTrue(isA(list, lab.env.LotseRigList))
+    local loads, powers = {}, {}
+    for i, cell in ipairs(list.rigList.elements) do
+        loads[i], powers[i] = cell:getAttribute("load").text, cell:getAttribute("power").text
+        lu.assertTrue(visible(cell:getAttribute("powerBar")))
+    end
+    lu.assertEquals(loads, { "no tank", say({ "loadShort", 32400, capacity }), say({ "loadShort", 0, capacity }) })
+    for _, p in ipairs(powers) do lu.assertStrMatches(p, "%d+ hp/t") end
+    lu.assertEquals(list.sumText.text, say({ "orderSum", "12", 2, 2 * capacity }))
+    lu.assertTrue(visible(list.sumText))
+    lu.assertNotNil(Desk)
+end
+
 -- Scenario: Order and names are kept with the savegame
 function TestGameWindows:testSavedAndLoaded()
     needs()

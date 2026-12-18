@@ -28,6 +28,7 @@ local function play(world, field)
     for name in pairs(env.Lotse.crews) do env.Lotse.crews[name] = function() return true end end
     env.Lotse.crews.reaches = function() return nil end
     env.Lotse.crews.isDone = function() return false end
+    env.Lotse.crews.why = function() return nil end         -- (nobody stands: no note why)
     env.Lotse.crews.stateOf = function(_, id) return world.states and world.states[id] end
     Office.look()
     if field ~= false then Office.desk:chooseField(field or 12) end
@@ -49,20 +50,31 @@ local function example()
     local maize = { name = "MAIZE", title = "Mais", chopped = "CHAFF", threshed = "MAIZE" }
     local wheat = { name = "WHEAT", title = "Weizen", chopped = "CHAFF", threshed = "WHEAT" }
     local cargos = "1050 Vario + CARGOS 750"
+    -- (how much is in each, what it weighs empty (t), its motor's peak power (kW: metric hp / 1.35962); examples)
+    local function kw(hp) return hp / 1.35962 end
     return {
         rigs = {
-            { id = "j1", machine = "JAGUAR 990 TT", kind = "chopper", capacity = 0, x = 20, z = 0 },
-            { id = "f1", machine = cargos, kind = "loaderWagon", capacity = 44500, x = 100, z = 0 },
-            { id = "f2", machine = cargos, kind = "loaderWagon", capacity = 44500, x = 110, z = 0 },
-            { id = "f3", machine = cargos, plain = "1050 Vario", known = "Max", kind = "loaderWagon", capacity = 44500, x = 120, z = 0 },
-            { id = "a1", machine = "AXION 960 + CARGOS 760", kind = "loaderWagon", capacity = 50000, x = 130, z = 0 },
-            { id = "l1", machine = "LEXION 8900 TT", kind = "combine", capacity = 18000, x = 900, z = 0 },
-            { id = "u1", machine = "930 Vario + GTW 330", kind = "augerWagon", capacity = 33000, x = 910, z = 0 },
-            { id = "u2", machine = "1050 Vario + ULW 5000", kind = "augerWagon", capacity = 92000, x = 920, z = 0 },
-            { id = "t1", machine = "TGX 18.500 + SKS 30/1050", kind = "tipper", capacity = 59400, x = 930, z = 0 },
-            { id = "t2", machine = "724 Vario + HW 80 + HW 80", kind = "tipper", capacity = 36000, x = 100, z = 0,
-              trouble = { "troubleTrailers" } },
+            { id = "j1", machine = "JAGUAR 990 TT", kind = "chopper", capacity = 0, x = 20, z = 0, emptyMass = 19.6, kw = kw(925) },
+            { id = "f1", machine = cargos, kind = "loaderWagon", capacity = 44500, x = 100, z = 0, filled = 32400, fill = "CHAFF",
+              emptyMass = 25, kw = kw(517) },
+            { id = "f2", machine = cargos, kind = "loaderWagon", capacity = 44500, x = 110, z = 0, filled = 44500, fill = "CHAFF",
+              emptyMass = 25, kw = kw(517) },
+            { id = "f3", machine = cargos, plain = "1050 Vario", known = "Max", kind = "loaderWagon", capacity = 44500, x = 120, z = 0,
+              filled = 0, lastFill = "CHAFF", emptyMass = 25, kw = kw(517) },
+            { id = "a1", machine = "AXION 960 + CARGOS 760", kind = "loaderWagon", capacity = 50000, x = 130, z = 0, filled = 0,
+              emptyMass = 23, kw = kw(445) },
+            { id = "l1", machine = "LEXION 8900 TT", kind = "combine", capacity = 18000, x = 900, z = 0, filled = 6200, fill = "WHEAT",
+              emptyMass = 24, kw = kw(790) },
+            { id = "u1", machine = "1050 Vario + GTW 330", kind = "augerWagon", capacity = 33000, x = 910, z = 0, filled = 0,
+              emptyMass = 24, kw = kw(517) },
+            { id = "u2", machine = "930 Vario + ULW 5000", kind = "augerWagon", capacity = 92000, x = 920, z = 0, filled = 0,
+              emptyMass = 30, kw = kw(300) },
+            { id = "t1", machine = "TGX 18.500 + SKS 30/1050", kind = "tipper", capacity = 59400, x = 930, z = 0, filled = 0,
+              emptyMass = 18, kw = kw(500) },
+            { id = "t2", machine = "724 Vario + HW 80 + HW 80", kind = "tipper", capacity = 36000, x = 100, z = 0, filled = 0,
+              emptyMass = 14, kw = kw(246), trouble = { "troubleTrailers" } },
         },
+        perLiter = { CHAFF = 0.00030, WHEAT = 0.00078, MAIZE = 0.00072 },
         fields = { field(12, 0, maize), field(27, 900, wheat) },
         silos = { silo("b", "Fahrsilo Hof", 420, "CHAFF"), silo("g", "Biogasanlage Nord", -1460, "CHAFF"), silo("w", "Getreidesilo", 500, "WHEAT", "MAIZE") },
     }

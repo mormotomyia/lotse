@@ -54,6 +54,22 @@
         <absoluteSizeOffset value="80px 0px"/>
     </Profile>
 
+    <!-- the bars of a rig's load and power: the colour of the power's is set by its level (OrderWindow, RigList) -->
+    <Profile name="lotse_barBack" extends="baseReference" with="anchorTopLeft">
+        <size value="330px 8px"/>
+        <imageColor value="$preset_fs25_colorGreyLight"/>
+    </Profile>
+    <Profile name="lotse_bar" extends="lotse_barBack" with="anchorTopLeft">
+        <imageColor value="$preset_fs25_colorMainHighlight"/>
+    </Profile>
+    <Profile name="lotse_listBarBack" extends="baseReference" with="anchorMiddleLeft">
+        <size value="54px 8px"/>
+        <imageColor value="$preset_fs25_colorGreyLight"/>
+    </Profile>
+    <Profile name="lotse_listBar" extends="lotse_listBarBack" with="anchorMiddleLeft">
+        <imageColor value="$preset_fs25_colorMainHighlight"/>
+    </Profile>
+
     <!-- the silo -->
     <Profile name="lotse_option" extends="fs25_multiTextOption" with="anchorTopLeft">
         <size value="420px 32px"/>
@@ -69,7 +85,7 @@
 
     <!-- the list -->
     <Profile name="lotse_listBox" extends="emptyPanel" with="anchorTopLeft">
-        <size value="1080px 360px"/>
+        <size value="1440px 360px"/>
     </Profile>
     <Profile name="lotse_list" extends="emptyPanel" with="anchorStretchingYStretchingX pivotTopLeft">
     </Profile>

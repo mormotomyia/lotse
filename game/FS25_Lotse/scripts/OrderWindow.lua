@@ -43,6 +43,13 @@ function LotseOrderWindow:refresh()
     self.rigName:setText(shown.rig.name or "")
     self.rigMachine:setText(shown.rig.machine or "")
     self.rigDoing:setText(shown.rig.doing ~= nil and say(shown.rig.doing) or "")
+    -- how much it carries, its hp per tonne (features/rig_loads.feature): not for a vehicle of no use
+    local load, power = shown.rig.load, shown.rig.power
+    for _, element in ipairs({ self.loadLabel, self.rigLoad, self.powerLabel, self.rigPower }) do element:setVisible(load ~= nil) end
+    self.rigLoad:setText(load ~= nil and say(load.text) or "")
+    self.rigPower:setText(power ~= nil and say(power.text) or "")
+    Lotse.Office.bar(self.loadBar, self.loadBarBack, load ~= nil and load.share or nil)
+    Lotse.Office.bar(self.powerBar, self.powerBarBack, power ~= nil and power.share or nil, power ~= nil and power.level or nil)
     self.fieldName:setText(shown.field ~= nil and say(shown.field) or "-")
     local field = shown.buttons.field
     self.fieldButton:setVisible(field ~= nil)

@@ -37,7 +37,21 @@ end
 function Office.look()
     local farmId, vehicle = g_localPlayer.farmId, seat()
     Office.desk:look({ rigs = Lotse.Rigs.all(farmId), sitsIn = vehicle ~= nil and vehicle:getUniqueId() or nil,
-                       fields = Lotse.Places.fields(farmId), silos = Lotse.Places.silos(farmId) })
+                       fields = Lotse.Places.fields(farmId), silos = Lotse.Places.silos(farmId),
+                       perLiter = Lotse.Rigs.perLiter() })
+end
+
+--- the colours of a rig's power by its level (the game's presets colorGreen, colorOrange, colorRed)
+local LEVELS = { good = { 0.3763, 0.6038, 0.0782, 1 }, tight = { 0.8, 0.4, 0, 1 }, weak = { 0.8069, 0.0097, 0.0097, 1 } }
+
+--- a bar of the windows: as long as share (0..1) of what is behind it, in the colour of level; share nil: none at all
+function Office.bar(bar, back, share, level)
+    back:setVisible(share ~= nil)
+    bar:setVisible(share ~= nil and share > 0)
+    if share == nil then return end
+    bar:setSize(back.size[1] * math.min(1, math.max(0, share)), nil)
+    local colour = LEVELS[level]
+    if colour ~= nil then bar:setImageColor(GuiOverlay.STATE_NORMAL, unpack(colour)) end
 end
 
 function Office.open()

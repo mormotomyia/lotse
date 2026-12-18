@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8" standalone="no" ?>
 <GUI onOpen="onOpen" onClose="onClose" onCreate="onCreate">
     <GuiElement profile="newLayer"/>
-    <GuiElement profile="fs25_dialogBg" size="1200px 580px" anchors="0.5 0.5 0.5 0.5">
+    <GuiElement profile="fs25_dialogBg" size="1520px 620px" anchors="0.5 0.5 0.5 0.5">
         <ThreePartBitmap profile="fs25_dialogBgMiddleSmall"/>
         <ThreePartBitmap profile="fs25_dialogBgTopSmall"/>
         <ThreePartBitmap profile="fs25_dialogBgBottom"/>
@@ -12,7 +12,9 @@
 
             <Text profile="lotse_label" position="56px -76px" text="$l10n_lotse_columnRig"/>
             <Text profile="lotse_label" position="524px -76px" text="$l10n_lotse_columnOrder"/>
-            <Text profile="lotse_label" position="774px -76px" text="$l10n_lotse_columnDoing"/>
+            <Text profile="lotse_label" position="774px -76px" text="$l10n_lotse_columnLoad"/>
+            <Text profile="lotse_label" position="954px -76px" text="$l10n_lotse_columnPower"/>
+            <Text profile="lotse_label" position="1114px -76px" text="$l10n_lotse_columnDoing"/>
 
             <GuiElement profile="lotse_listBox" position="40px -106px">
                 <SmoothList profile="lotse_list" id="rigList" onDoubleClick="onDoubleClickRig" focusInit="onOpen">
@@ -20,7 +22,11 @@
                         <Text profile="lotse_listName" position="16px 0px" name="name"/>
                         <Text profile="lotse_listText" position="226px 0px" name="machine"/>
                         <Text profile="lotse_listText" position="484px 0px" width="240px" name="order"/>
-                        <Text profile="lotse_listText" position="734px 0px" width="200px" name="doing"/>
+                        <Text profile="lotse_listText" position="734px 0px" width="170px" name="load"/>
+                        <Bitmap profile="lotse_listBarBack" position="914px 0px" name="powerBarBack"/>
+                        <Bitmap profile="lotse_listBar" position="914px 0px" name="powerBar"/>
+                        <Text profile="lotse_listText" position="976px 0px" width="90px" name="power"/>
+                        <Text profile="lotse_listText" position="1074px 0px" width="200px" name="doing"/>
                         <Button profile="lotse_listButton" position="-12px 0px" text="$l10n_lotse_enter" name="enter" onClick="onClickEnterRow"/>
                     </ListItem>
                 </SmoothList>
@@ -29,6 +35,7 @@
                 </ThreePartBitmap>
             </GuiElement>
             <Text profile="lotse_textGrey" position="56px -120px" size="900px 22px" text="$l10n_lotse_listEmpty" id="emptyText"/>
+            <Text profile="lotse_text" position="56px -480px" size="1300px 22px" id="sumText"/>
         </GuiElement>
 
         <BoxLayout profile="fs25_dialogButtonBox" id="buttonBox">

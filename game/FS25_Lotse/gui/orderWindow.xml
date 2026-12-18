@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8" standalone="no" ?>
 <GUI onOpen="onOpen" onClose="onClose" onCreate="onCreate">
     <GuiElement profile="newLayer"/>
-    <GuiElement profile="fs25_dialogBg" size="1120px 506px" anchors="0.5 0.5 0.5 0.5">
+    <GuiElement profile="fs25_dialogBg" size="1120px 600px" anchors="0.5 0.5 0.5 0.5">
         <ThreePartBitmap profile="fs25_dialogBgMiddleSmall"/>
         <ThreePartBitmap profile="fs25_dialogBgTopSmall"/>
         <ThreePartBitmap profile="fs25_dialogBgBottom"/>
@@ -15,19 +15,28 @@
             <Text profile="lotse_textGrey" position="200px -114px" id="rigMachine"/>
             <Text profile="lotse_doing" position="200px -138px" id="rigDoing"/>
 
-            <ThreePartBitmap profile="lotse_lineSoft" position="0px -174px"/>
+            <Text profile="lotse_label" position="40px -174px" text="$l10n_lotse_loadLabel" id="loadLabel"/>
+            <Text profile="lotse_text" position="200px -176px" id="rigLoad"/>
+            <Bitmap profile="lotse_barBack" position="200px -202px" id="loadBarBack"/>
+            <Bitmap profile="lotse_bar" position="200px -202px" id="loadBar"/>
+            <Text profile="lotse_label" position="40px -220px" text="$l10n_lotse_powerLabel" id="powerLabel"/>
+            <Text profile="lotse_text" position="200px -222px" id="rigPower"/>
+            <Bitmap profile="lotse_barBack" position="200px -248px" id="powerBarBack"/>
+            <Bitmap profile="lotse_bar" position="200px -248px" id="powerBar"/>
 
-            <Text profile="lotse_label" position="40px -190px" text="$l10n_lotse_fieldLabel"/>
-            <Text profile="lotse_head" position="200px -190px" width="580px" id="fieldName"/>
-            <Button profile="lotse_fieldButton" position="800px -188px" text="$l10n_lotse_chooseField" id="fieldButton" onClick="onClickField"/>
-            <Text profile="lotse_label" position="40px -228px" text="$l10n_lotse_workLabel" id="workLabel"/>
-            <MultiTextOption profile="lotse_option" position="200px -225px" id="workOption" onClick="onClickWork"/>
-            <Text profile="lotse_label" position="40px -266px" text="$l10n_lotse_withLabel" id="withLabel"/>
-            <Text profile="lotse_text" position="200px -268px" id="orderWith"/>
-            <Text profile="lotse_label" position="40px -303px" text="$l10n_lotse_siloLabel" id="siloLabel"/>
-            <MultiTextOption profile="lotse_option" position="200px -300px" id="siloOption" onClick="onClickSilo" focusInit="onOpen"/>
+            <ThreePartBitmap profile="lotse_lineSoft" position="0px -268px"/>
 
-            <Text profile="lotse_notes" position="40px -348px" id="notes"/>
+            <Text profile="lotse_label" position="40px -284px" text="$l10n_lotse_fieldLabel"/>
+            <Text profile="lotse_head" position="200px -284px" width="580px" id="fieldName"/>
+            <Button profile="lotse_fieldButton" position="800px -282px" text="$l10n_lotse_chooseField" id="fieldButton" onClick="onClickField"/>
+            <Text profile="lotse_label" position="40px -322px" text="$l10n_lotse_workLabel" id="workLabel"/>
+            <MultiTextOption profile="lotse_option" position="200px -319px" id="workOption" onClick="onClickWork"/>
+            <Text profile="lotse_label" position="40px -360px" text="$l10n_lotse_withLabel" id="withLabel"/>
+            <Text profile="lotse_text" position="200px -362px" id="orderWith"/>
+            <Text profile="lotse_label" position="40px -397px" text="$l10n_lotse_siloLabel" id="siloLabel"/>
+            <MultiTextOption profile="lotse_option" position="200px -394px" id="siloOption" onClick="onClickSilo" focusInit="onOpen"/>
+
+            <Text profile="lotse_notes" position="40px -442px" id="notes"/>
         </GuiElement>
 
         <BoxLayout profile="fs25_dialogButtonBox" id="buttonBox">
