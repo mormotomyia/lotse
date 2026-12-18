@@ -13,16 +13,18 @@ length m of grass, `width` m wide.
           of the next one: the next side begins at the edge and cuts that corner
   corner  on to where it has cut, back if need be, forwards in a bend of `radius` m into the line of the next side, back
           along it until its tools are behind where the grass begins there, forwards
-  lanes   inside the headland, along z, from the side it began at to the other one, the last one against the far edge
-          (it overlaps the one before more: the mower mows it with part of its width)
+  lanes   inside the headland, along z, the last one against the far edge (it overlaps the one before more: the mower
+          mows it with part of its width). It leaves out every other lane, or as many as it needs to turn round forwards
+          (the user, 2026-12-18): 1, 3, 5 ... to the other side, then ... 6, 4, 2 back
   turn    out of a lane onto the headland and into the next one: a bend, straight on, a bend; are the lanes closer than
-          twice the radius, the straight piece backwards
+          twice the radius (only from one series to the next), the straight piece backwards
 The tools are down along a pass only, from where the mower stands before the grass to where all of them are past its end.
 
 Mow.shape(vehicle) -> M: of the mower (sim.Vehicles.mower: tools, outline, minTurningRadius)
   M = { width (m its tools mow together), endOver (m beyond the end of the grass its reference point goes until every tool
   is there), startBefore (m before the grass begins it stands at most, so that no tool is past it; < 0: so far on it),
-  reach (m from the reference point to the furthest corner of its outline), radius (m, of its bends) }
+  reach (m from the reference point to the furthest corner of its outline), radius (m, of its bends), tightest (m, the
+  tightest bend it is given: between two lanes closer than twice its radius) }
 Mow.plan(block, vehicle, q) -> plan, or nil, why ("tooSmall")
   q = { overlap (m; DEFAULTS), from = { x, z } (where it stands: it begins at the nearer of two corners) }
   plan = { width, step (m from one lane to the next), rounds, headland (m), inner (the block inside the headland),
@@ -35,7 +37,7 @@ local Mow = {}
 Mow.DEFAULTS = {
     overlap = 0.2,          -- m two strips overlap (the user: at most 0.3)
     radius = 6.5,           -- m of its bends at least (work.Approach's)
-    wider = 0.5,            -- m wider than its tightest bend
+    wider = 1.5,            -- m wider than its tightest bend (0.5: out of a turn it swung past the lane and left grass)
     margin = 0.5,           -- m more headland than its turn needs
     step = 0.5,             -- m between the points of a bend
     past = 0.5,             -- m its tools go on past the end of the grass, and begin before it (it drives that exactly)
@@ -72,7 +74,7 @@ function Mow.shape(v)
         end
     end
     return { width = left - right, endOver = endOver + D.past, startBefore = startBefore + D.past, front = front, reach = reach,
-             radius = max(D.radius, v.minTurningRadius + D.wider) }
+             radius = max(D.radius, v.minTurningRadius + D.wider), tightest = max(D.radius, v.minTurningRadius + 0.5) }
 end
 
 ---------------------------------------------------------------------------------------------------------------------
@@ -159,10 +161,12 @@ local function turn(P, M, a, b, level)
     local here = along(a.x, a.z, a.yaw, P.x, P.z)
     local _, aside = along(a.x, a.z, a.yaw, b.x, b.z)
     local side = aside < 0 and -1 or 1
+    -- (a bend as wide as it can be; closer lanes than that in a tighter one, as long as it gets round it: forwards only)
+    local r = math.abs(aside) >= 2 * M.tightest and min(M.radius, math.abs(aside) / 2) or M.radius
     P:line(a.length + level - here, false)
-    P:bend(M.radius, side)
-    P:line(math.abs(aside) - 2 * M.radius, false)
-    P:bend(M.radius, side)
+    P:bend(r, side)
+    P:line(math.abs(aside) - 2 * r, false)
+    P:bend(r, side)
     P.yaw = b.yaw
 end
 
@@ -208,15 +212,25 @@ function Mow.plan(block, vehicle, q)
             passes[#passes + 1] = { x = side.x, z = side.z, yaw = side.yaw, length = side.extent - step, width = w, round = round }
         end
     end
-    -- the lanes, from the side it began at to the other one
+    -- the lanes, from the side it began at to the other one. It leaves out as many as it needs to turn round forwards only
+    -- (the user, 2026-12-18: no backing up at the end of each lane), and mows them on its way back: lanes 1, 3, 5 ... there,
+    -- then ... 6, 4, 2 (skip 2); from one series to the next it turns once into the lane beside it
     local across = inner.x1 - inner.x0
     local n = max(1, ceil((across - w) / step - 1e-6) + 1)
-    for i = 1, n do
+    local skip = max(1, min(n, ceil(2 * M.tightest / step - 1e-6)))
+    local order = {}
+    for r = 1, skip do
+        local series = {}
+        for i = r, n, skip do series[#series + 1] = i end
+        if r % 2 == 0 then for k = #series, 1, -1 do order[#order + 1] = series[k] end
+        else for _, i in ipairs(series) do order[#order + 1] = i end end
+    end
+    for k, i in ipairs(order) do
         local offset = min(w / 2 + (i - 1) * step, across - w / 2)
-        local up = (i % 2 == 1) == (first == 1)
+        local up = (k % 2 == 1) == (first == 1)
         local x = first == 1 and inner.x1 - offset or inner.x0 + offset
         passes[#passes + 1] = { x = x, z = up and inner.z0 or inner.z1, yaw = up and 0 or pi, length = inner.z1 - inner.z0,
-                                width = w, round = 0 }
+                                width = w, round = 0, lane = i }
     end
     -- the way over all of them
     local p1 = passes[1]

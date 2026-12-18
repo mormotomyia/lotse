@@ -92,12 +92,37 @@ function TestMow:testTheHeadlandFirstThenLanesAlongTheLongSide()
             local before = plan.passes[i - 1]
             if before.round == 0 then
                 lu.assertAlmostEquals(math.cos(p.yaw - before.yaw), -1, 1e-9, "back and forth")
-                lu.assertTrue(math.abs(p.x - before.x) <= plan.step + 1e-9)
+                lu.assertTrue(math.abs(p.x - before.x) <= 2 * plan.step + 1e-9)
             end
         end
     end
     lu.assertEquals(rounds, 4 * plan.rounds)
     lu.assertTrue(lanes >= 20)
+end
+
+-- Scenario: Lanes: one left out, no backing up at their ends
+function TestMow:testItLeavesOutEveryOtherLaneAndTurnsForwards()
+    local plan = assert(Mow.plan(BLOCK, mower(), { from = { x = 120, z = -20 } }))
+    local order, seen = {}, {}
+    for _, p in ipairs(plan.passes) do
+        if p.round == 0 then
+            order[#order + 1] = p.lane
+            lu.assertNil(seen[p.lane], "each lane once")
+            seen[p.lane] = true
+        end
+    end
+    local n = #order
+    lu.assertEquals({ order[1], order[2], order[3] }, { 1, 3, 5 })
+    lu.assertEquals(order[n], 2, "the lanes left out on the way back")
+    -- backing up between two lanes: only once, from the one series to the other
+    local backs, lanes = 0, false
+    for _, sec in ipairs(plan.sections) do
+        local p = plan.passes[sec.pass]
+        if p and p.round == 0 and sec.pass > 1 and plan.passes[sec.pass - 1].round == 0 and sec.reverse then backs = backs + 1 end
+        lanes = lanes or (p and p.round == 0)
+    end
+    lu.assertTrue(lanes)
+    lu.assertEquals(backs, 1)
     -- it begins at the corner nearer to where it stands
     lu.assertTrue(plan.start.x > 0 and plan.start.z < 50, plan.start.x .. " " .. plan.start.z)
     local other = assert(Mow.plan(BLOCK, mower(), { from = { x = -120, z = 650 } }))
