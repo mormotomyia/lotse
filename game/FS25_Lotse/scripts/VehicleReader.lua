@@ -30,6 +30,7 @@ Where the numbers come from (names as in the game's scripts):
   load                 spec_fillUnit: where the game aims a chopper's pipe
   drop                 its discharge (Lotse.BunkerSilos.discharge): l/s and how wide, where it tips (a bunker silo)
   header               the attached cutter: its working width (getAIMarkers), its size
+  tools                a mower's (one that hangs on it, or itself): each by its AI markers (getAIMarkers), else its size
   roadSpeed            AutoDrive's speed limit for the vehicle, without AutoDrive its top speed
 Steering: the game turns every steered wheel in proportion to rotatedTime, so between straight ahead and full lock they
 do not agree on one centre. Its own getSteeringRotTimeByCurvature takes the wheel that gets there first; the others lag
@@ -280,6 +281,52 @@ local function rigOf(vehicle, centre, params, hung)
     return params
 end
 
+--- a mower as a box of what it cuts (features/mowing.feature): by its AI markers, as the game's own helper has its working
+--- width (AIImplement:getAIMarkers: left and right at its front edge, back behind); without them by its size
+local function toolOf(object, centre)
+    local left, right, back
+    if object.getAIMarkers ~= nil then left, right, back = object:getAIMarkers() end
+    if left ~= nil and right ~= nil then
+        local lx, lz = at(left, centre)
+        local rx, rz = at(right, centre)
+        local ahead = max(lz, rz)
+        local bz = ahead - 1.5
+        if back ~= nil then
+            local _, z = at(back, centre)
+            bz = z
+        end
+        return { ahead = ahead, depth = max(0.5, ahead - bz), width = abs(lx - rx), aside = (lx + rx) / 2 }
+    end
+    local f, r, w = reach(object, centre)
+    return { ahead = f, depth = f - r, width = w, aside = 0 }
+end
+
+--- a tractor with mowers front and rear, or a self-propelled mower: its tools apart from its body
+local function mowerOf(vehicle, centre, params, hung)
+    local front, rear, width = reach(vehicle, centre)
+    local tools = {}
+    if vehicle.spec_mower ~= nil then tools[#tools + 1] = toolOf(vehicle, centre) end
+    for _, h in ipairs(hung) do
+        if h.swings then return nil, "a mower with a trailer" end
+        if h.object.spec_mower ~= nil then
+            tools[#tools + 1] = toolOf(h.object, centre)
+        else
+            local f, r, w = reach(h.object, centre)
+            front, rear, width = max(front, f), min(rear, r), max(width, w)
+        end
+    end
+    params.tractorFront, params.tractorRear, params.tractorWidth = front, -rear, width
+    params.tools = tools
+    return params
+end
+
+--- does it mow: is it a mower, or does one hang on it
+local function mows(vehicle, hung)
+    if vehicle.spec_mower ~= nil then return true end
+    for _, h in ipairs(hung) do if h.object.spec_mower ~= nil then return true end end
+    return false
+end
+
 local function chopperOf(vehicle, centre, params, hung)
     local front, rear, width = reach(vehicle, centre)
     for _, h in ipairs(hung) do
@@ -325,7 +372,8 @@ function Reader.new(vehicle)
 
     local chops = vehicle.spec_combine ~= nil
     local params = common(vehicle, centre, base, chops and Vehicles.CHOPPER or Vehicles.RIG)
-    params, why = (chops and chopperOf or rigOf)(vehicle, centre, params, hung)
+    local mower = not chops and mows(vehicle, hung)
+    params, why = (chops and chopperOf or mower and mowerOf or rigOf)(vehicle, centre, params, hung)
     if not params then return nil, why end
 
     local self = setmetatable({}, Reader)
@@ -346,7 +394,7 @@ function Reader.new(vehicle)
         end
     end
     params.roadSpeed = roadSpeedOf(vehicle, params.maxSpeed)
-    self.params, self.chops = params, chops
+    self.params, self.chops, self.mows = params, chops, mower
     self.model = self:make({ x = 0, z = 0, yaw = 0 })
     self.steers = steeringOf(vehicle, centre)
     self.state = { pose = {}, trailer = self.hasTrailer and {} or nil }
@@ -358,6 +406,11 @@ end
 function Reader:make(pose)
     local Vehicles = Lotse.require("sim.Vehicles")
     if self.chops then return Vehicles.chopper(pose, self.params) end
+    if self.mows then
+        local m = Vehicles.mower(pose, self.params)
+        m.roadSpeed = self.params.roadSpeed
+        return m
+    end
     local rig = Vehicles.rig(pose, self.params)
     rig.hasTrailer, rig.roadSpeed = self.hasTrailer, self.params.roadSpeed
     return rig

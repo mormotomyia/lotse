@@ -278,6 +278,55 @@ function TestGameVehicle:testAChopper()
     lu.assertNotNil(m.pipe)
 end
 
+--- a mower on the tractor's joint: its root `z` m ahead of the tractor's root, its AI markers `front` m ahead of that and `depth`
+--- deep, `width` m apart (as the game's AIImplement has them); markers = false: it has none
+local function mowerOn(env, v, joint, z, front, depth, width, markers)
+    local root = node(env, v.rootNode, 0, z)
+    local m = { rootNode = root, components = { { node = root } }, spec_mower = {}, size = { width = width + 0.4, length = depth + 1, lengthOffset = front - depth / 2 } }
+    if markers ~= false then
+        local left, right, back = node(env, root, width / 2, front), node(env, root, -width / 2, front), node(env, root, 0, front - depth)
+        function m:getAIMarkers() return left, right, back end
+    end
+    attach(v, m, joint)
+    return m
+end
+
+-- Scenario: A mower and a rake get their roles by what they are
+function TestGameVehicle:testATractorWithMowersFrontAndRear()
+    local env = mod()
+    local alone = assert(env.Lotse.VehicleReader.new(tractor(env))).model
+    local v = tractor(env)
+    -- (the reference point is the rear axle, 1 m behind the root node)
+    mowerOn(env, v, 2, 3, 0.9, 1.8, 3.1)
+    mowerOn(env, v, 1, -2.3, 0, 1.8, 8.3)
+    local reader = assert(env.Lotse.VehicleReader.new(v))
+    local m = reader.model
+    lu.assertEquals(m.kind, "mower")
+    lu.assertFalse(reader.hasTrailer)
+    lu.assertEquals(#m.tools, 2)
+    lu.assertAlmostEquals(m.tools[1].ahead, 4.9, 1e-9)
+    lu.assertAlmostEquals(m.tools[1].depth, 1.8, 1e-9)
+    lu.assertAlmostEquals(m.tools[1].width, 3.1, 1e-9)
+    lu.assertAlmostEquals(m.tools[2].ahead, -1.3, 1e-9)
+    lu.assertAlmostEquals(m.tools[2].width, 8.3, 1e-9)
+    lu.assertAlmostEquals(m.workingWidth, 8.3, 1e-9)
+    -- the tractor is as long as it is alone: the tools are boxes of their own
+    lu.assertAlmostEquals(m.tractorFront, alone.tractorFront, 1e-9)
+    lu.assertAlmostEquals(m.tractorRear, alone.tractorRear, 1e-9)
+    -- one more like it
+    local other = reader:make({ x = 5, z = 5, yaw = 1 })
+    lu.assertEquals({ other.kind, #other.tools, other.x }, { "mower", 2, 5 })
+end
+
+function TestGameVehicle:testAMowerWithoutMarkersBySize()
+    local env = mod()
+    local v = tractor(env)
+    mowerOn(env, v, 1, -2.3, 0, 1.8, 8.3, false)
+    local m = assert(env.Lotse.VehicleReader.new(v)).model
+    lu.assertEquals(m.kind, "mower")
+    lu.assertAlmostEquals(m.tools[1].width, 8.7, 1e-9, "as wide as it is")
+end
+
 -- Scenario: A vehicle it cannot drive is left alone, and it says why
 function TestGameVehicle:testWhatItCannotDrive()
     local env = mod()
