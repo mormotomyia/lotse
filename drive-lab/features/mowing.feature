@@ -9,7 +9,7 @@ Feature: Mowing: the mowers cut the grass, then the rakes lay it into swaths
   - Rakes in the same order: they wait until the whole field is mown, then lay the grass into swaths. The user has wide rakes.
   - Picking the grass up and taking it to the silo is later, a work of its own. Tedding (for hay) is not part of it.
   In the game a mower is what has the game's Mower specialization, a rake what has its Windrower one (not the Tedder).
-  Scenarios marked @wanted are asked for and not built yet. Lines marked "(proposal)" are mine and not confirmed by the user.
+  Scenarios marked @wanted are asked for and not built yet. My proposals in it were all confirmed by the user (2026-12-18).
 
   Background:
     Given the player has a field of 600 m by 200 m with grass ready to mow
@@ -41,7 +41,7 @@ Feature: Mowing: the mowers cut the grass, then the rakes lay it into swaths
     Given an order "mow" with only a rake in it, and grass standing on the field
     Then it cannot be started, and the window says that a mower is missing
 
-  # (proposal) the player has mown by hand, or the mowers have finished an earlier order
+  # (the player has mown by hand, or the mowers have finished an earlier order)
   @wanted
   Scenario: Grass already lying: the rakes alone  [wanted]
     Given the whole field is mown and nothing stands any more
@@ -54,7 +54,7 @@ Feature: Mowing: the mowers cut the grass, then the rakes lay it into swaths
     When it is started
     Then the mower drives to the field and mows round its edge, as many rounds as it needs to turn in
     And then it mows straight lanes back and forth along the long side, turning on the headland
-    And every square metre of grass is mown, the lanes overlap by at most 0.3 m (proposal)
+    And every square metre of grass is mown, the lanes overlap by at most 0.3 m
     And no wheel of it is on grass that still stands, except where its own mower cuts in front of it
 
   @wanted
@@ -84,7 +84,7 @@ Feature: Mowing: the mowers cut the grass, then the rakes lay it into swaths
     Then only as many mowers as are needed mow it
     And the others drive to the edge of the field, out of the way, and wait there
 
-  # (proposal) as rigs can be put into a running order when chopping
+  # (as rigs can be put into a running order when chopping)
   @wanted
   Scenario: A mower comes later  [wanted]
     Given the team is mowing
@@ -105,9 +105,9 @@ Feature: Mowing: the mowers cut the grass, then the rakes lay it into swaths
     Then it rakes the headland round first and then lanes back and forth, in the same direction as the mowers' lanes
     And each lane of the rake lays all the grass of its working width into one swath
     And the swaths are straight and lie side by side, as far apart as the rake is wide
-    And at least 95 percent of the grass lies in swaths at the end (proposal)
+    And at least 95 percent of the grass lies in swaths at the end
 
-  # (proposal) the same as for the mowers, decided by the user
+  # (the same as for the mowers)
   @wanted
   Scenario: Several rakes: one staggered team as well  [wanted]
     Given an order "mow" with two rakes
