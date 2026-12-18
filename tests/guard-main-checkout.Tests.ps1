@@ -79,6 +79,15 @@ Describe 'guard-main-checkout.ps1: git in the main checkout' {
             (Test-Shell $c).ExitCode | Should Be 2
         }
     }
+    It 'lets the stash be looked at, but not changed' {
+        foreach ($c in @('git stash list', "git stash list --format='%H %gs'", 'git stash show', 'git stash show -p stash@{0}')) {
+            "$c -> $((Test-Shell $c).ExitCode)" | Should Be "$c -> 0"
+        }
+        foreach ($c in @('git stash', 'git stash push -m x', 'git stash -u', 'git stash pop', 'git stash apply stash@{0}',
+                         'git stash drop', 'git stash clear', 'git stash save x')) {
+            "$c -> $((Test-Shell $c).ExitCode)" | Should Be "$c -> 2"
+        }
+    }
     It 'refuses a merge that is not a fast-forward, and a pull that may merge' {
         (Test-Shell 'git merge work').ExitCode | Should Be 2
         (Test-Shell 'git pull').ExitCode | Should Be 2

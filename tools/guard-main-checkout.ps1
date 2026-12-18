@@ -6,7 +6,7 @@
 #   - Edit, Write, NotebookEdit of a file of the main checkout, from any session
 #   - a git command run in the main checkout (or pointed at it with git -C) that commits, changes its files or switches its
 #     branch. Let through there: git switch/checkout main, git merge --ff-only, git pull --ff-only (how work gets onto
-#     main, AGENTS.md), git worktree, and everything that only reads.
+#     main, AGENTS.md), git worktree, and everything that only reads (git stash list and show too).
 # Not seen: files changed by other shell commands (sed -i, >, Set-Content). The rule in AGENTS.md still holds for them.
 # Tests: tests/guard-main-checkout.Tests.ps1.
 
@@ -45,7 +45,12 @@ function Deny([string]$what, [string]$where) {
 function Get-Forbidden([string]$sub, [string]$rest) {
     $words = @($rest.Trim() -split '\s+' | Where-Object { $_ -ne '' })
     switch -Regex ($sub) {
-        '^(commit|reset|rebase|cherry-pick|revert|am|apply|stash|restore|rm|mv|add)$' { return "git $sub" }
+        '^(commit|reset|rebase|cherry-pick|revert|am|apply|restore|rm|mv|add)$' { return "git $sub" }
+        '^stash$' {
+            # looking at the stash only reads; everything else (also a bare "git stash") puts away or brings back files
+            if ($words.Count -gt 0 -and $words[0] -in 'list', 'show') { return $null }
+            return "git stash $($rest.Trim())".Trim()
+        }
         '^(switch|checkout)$' {
             if ($words.Count -eq 1 -and $words[0] -eq 'main') { return $null }
             return "git $sub $($rest.Trim())"
