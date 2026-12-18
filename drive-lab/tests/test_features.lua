@@ -130,8 +130,37 @@ local function isTest(name)
     return type(name) == "string" and lu.LuaUnit.isMethodTestName(name)
 end
 
---- does the test (TestClass.testMethod) or the class (TestClass, with at least one test) exist
+--- the Pester tests of tools/*.Tests.ps1: { ["<Describe>"] = { ["<It>"] = true } } (names in single quotes)
+local pesterCache
+local function pesterTests()
+    if pesterCache then return pesterCache end
+    pesterCache = {}
+    for _, name in ipairs(list(LAB .. "/tools", "%.Tests%.ps1$")) do
+        local current
+        for line in (read(LAB .. "/tools/" .. name) .. "\n"):gmatch("([^\n]*)\n") do
+            local d = line:match("^%s*Describe%s+'([^']*)'")
+            local it = line:match("^%s*It%s+'([^']*)'")
+            if d then
+                current = d
+                pesterCache[d] = pesterCache[d] or {}
+            elseif it and current then
+                pesterCache[current][it] = true
+            end
+        end
+    end
+    return pesterCache
+end
+
+--- does the test (TestClass.testMethod) or the class (TestClass, with at least one test) exist; or a Pester test:
+--- "Pester: <Describe>" (with at least one It) or "Pester: <Describe> / <It>"
 local function testExists(name)
+    local pester = name:match("^Pester:%s*(.-)%s*$")
+    if pester then
+        local d, it = pester:match("^(.-)%s+/%s+(.+)$")
+        local all = pesterTests()
+        if d then return all[d] ~= nil and all[d][it] == true end
+        return all[pester] ~= nil and next(all[pester]) ~= nil
+    end
     local cls, method = name:match("^(Test[%w_]*)%.([%w_]+)$")
     if cls then
         return type(_G[cls]) == "table" and isTest(method) and type(_G[cls][method]) == "function"
@@ -254,4 +283,13 @@ function TestFeatures:testEachTestClassIsDefinedInOneFileOnly()
         end
     end
     lu.assertEquals(#twice, 0, "\n  " .. table.concat(twice, "\n  "))
+end
+
+--- a scenario may name the Pester tests of the web server's tools (tools/*.Tests.ps1, run by run.lua with the
+--- suite): "Pester: <Describe>" (a Describe block with at least one It) or "Pester: <Describe> / <It>"
+function TestFeatures:testPesterTestsCanBeNamed()
+    lu.assertTrue(testExists("Pester: Save-IntoSavegame"))
+    lu.assertTrue(testExists("Pester: Save-IntoSavegame / writes nothing while FS25 runs"))
+    lu.assertFalse(testExists("Pester: Save-IntoSavegame / does something nobody tests"))
+    lu.assertFalse(testExists("Pester: No-SuchDescribe"))
 end

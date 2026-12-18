@@ -50,3 +50,16 @@ Describe 'Start-NetworkEditor.ps1' {
     }
     Get-ServerProcesses $port | ForEach-Object { Stop-Process -Id $_.ProcessId -ErrorAction SilentlyContinue }
 }
+
+Describe 'Start-NetworkEditor.ps1 without LuaJIT' {
+    $port = 8890 + (Get-Random -Maximum 50)
+    $out = & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $here 'Start-NetworkEditor.ps1') -Port $port -NoBrowser `
+             -LuaJit (Join-Path $TestDrive 'nope\luajit.exe')
+    $code = $LASTEXITCODE
+    It 'says in German what is missing and how to install it' {
+        ($out -join "`n") | Should Match 'LuaJIT fehlt'
+        ($out -join "`n") | Should Match 'winget install DEVCOM\.LuaJIT'
+        $code | Should Be 1
+    }
+    It 'starts no server' { @(Get-ServerProcesses $port).Count | Should Be 0 }
+}

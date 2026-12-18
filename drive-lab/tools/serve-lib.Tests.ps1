@@ -366,7 +366,7 @@ Describe 'Save-IntoSavegame' {
         [System.IO.File]::ReadAllText($g.orig) | Should Be $old
         Test-Path $g.backups | Should Be $false
     }
-    It 'asks first when the game saved the savegame meanwhile, and saves when told to' {
+    It 'asks first when the game saved the savegame meanwhile and saves when told to' {
         $g = New-TestGames (Join-Path $TestDrive 'c')
         $t = New-EditSnapshot $g.list 'savegame3' $g.edits
         [System.IO.File]::WriteAllText($g.orig, ([System.IO.File]::ReadAllText($g.orig) -replace '<setting>1', '<setting>2'))
