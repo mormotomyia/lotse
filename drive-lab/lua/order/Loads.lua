@@ -22,8 +22,11 @@ local Loads = {}
 Loads.HP_PER_KW = 1.35962
 
 --- hp per tonne of the full rig: from "good" on it has enough, below "weak" it is too weak; tight between.
---- (a full rig on a 10 % slope on the road: "good" holds 20 km/h there, "weak" falls below 10 km/h; features/rig_loads.feature)
-Loads.LIMITS = { good = 14, weak = 7 }
+--- (a full rig on a 10 % slope on the road: "good" holds 20 km/h there, "weak" falls below 10 km/h; features/rig_loads.feature.
+--- Measured 2026-12-18 with the game's own VehicleMotor and automatic (fs25-powershift sim, rolling resistance 0.02,
+--- grip 0.8): CVT tractors 20 km/h at 9.3 hp/t, 10 km/h at 4.9 to 5.1 hp/t, the same for a Fendt 942, 1050, Magnum 380
+--- CVX, Valtra T235. Power-shift ones that hunt between gears on the slope lose 25 to 40 % of that; not counted here.)
+Loads.LIMITS = { good = 10, weak = 5 }
 
 --- the bar of the power is full at this many times "good"
 local BAR = 1.5

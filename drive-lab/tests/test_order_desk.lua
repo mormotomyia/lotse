@@ -769,7 +769,7 @@ function TestDeskLoads:testTheWindowShowsLoadAndPower()
     lu.assertAlmostEquals(w.rig.load.share, 0.648, 1e-9)
     -- (in no order, full of what is in it: chaff, 25 t + 15 t)
     lu.assertEquals(say(w.rig.power.text), "13 PS pro Tonne")
-    lu.assertEquals(w.rig.power.level, "tight")
+    lu.assertEquals(w.rig.power.level, "good")
     lu.assertTrue(w.rig.power.share > 0 and w.rig.power.share < 1)
     -- empty
     w = sit(d, "f2")
@@ -810,8 +810,8 @@ function TestDeskLoads:testTheListShowsLoadAndPower()
         out[#out + 1] = table.concat({ r.name, say(r.load), say(r.power.text), tostring(r.power.level) }, " | ")
     end
     lu.assertEquals(out, {
-        "Abfahrer 1 | 32.400 / 50.000 l | 13 PS/t | tight",
-        "Abfahrer 2 | 0 / 50.000 l | 13 PS/t | tight",
+        "Abfahrer 1 | 32.400 / 50.000 l | 13 PS/t | good",
+        "Abfahrer 2 | 0 / 50.000 l | 13 PS/t | good",
         "Drescher 1 | 0 / 18.000 l | 23 PS/t | good",
         "Häcksler 1 | kein Bunker | 35 PS/t | good",
     })

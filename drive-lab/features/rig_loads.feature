@@ -5,7 +5,8 @@ Feature: How much a rig carries and whether its power is enough for it
   shows what is in it as well as how much goes in; only in the Lotse's windows (Left Alt + L), nothing on the screen
   while driving; under the list, what all unloaders of the order take together.
   The limits of the colours are mine to set (the user, 2026-12-18): from the game's own motor code, a full rig on a
-  10 % slope on the road: green if it holds 20 km/h there, red if it falls below 10 km/h.
+  10 % slope on the road: green if it holds 20 km/h there, red if it falls below 10 km/h. Measured 2026-12-18
+  with the game's own motor and automatic: green from 10 hp per tonne, red below 5 (order.Loads).
 
   Background:
     Given the player has a Fendt 1050 Vario with a Cargos 750 and a Jaguar 990
