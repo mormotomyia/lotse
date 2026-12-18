@@ -14,32 +14,36 @@ Feature: Mowing: the mowers cut the grass, then the rakes lay it into swaths
   Background:
     Given the player has a field of 600 m by 200 m with grass ready to mow
 
-  @wanted
-  Scenario: A mower and a rake get their roles by what they are  [wanted]
+  Scenario: A mower and a rake get their roles by what they are  [TestKinds.testMowersAndRakes, TestOrder.testMowingRoles, TestDesk.testAMowingOrder, TestGameWindows.testMowersRakesAndGrass]
     Given an order "mow" for the field
     When the player puts a tractor with a front and a rear mower into it, and a tractor with a rake
-    Then the mower rig mows, as wide as its mowers together
+    Then the mower rig mows
     And the rake rig lays the grass into swaths
     And the player did not have to say so
 
-  @wanted
-  Scenario: What does not fit has no role  [wanted]
+  Scenario: What does not fit has no role  [TestOrder.testWhatDoesNotFitMowingHasNoRole, TestDesk.testAMowerInAHarvestOrderAndAChopperInAMowingOrder]
     Given an order "mow" for the field
     When the player puts a forage harvester or a tractor with a loader wagon into it
     Then it has no role there, and its window says that it is of no use for this work
     And a mower put into an order "harvest" has no role there either
 
-  @wanted
-  Scenario: The work follows from the rig  [wanted]
+  Scenario: The work follows from the rig  [TestPlaces.testMowing, TestDesk.testAMowingOrder, TestGameWindows.testMowersRakesAndGrass]
     Given there is no order yet
     When the player opens the window in a mower rig
     Then the Lotse suggests an order "mow" for the field it stands on, if there is grass ready to mow, otherwise for the
       nearest field that has
+    And nothing is hauled, so the order needs no silo
 
-  @wanted
-  Scenario: No mower, no start  [wanted]
+  Scenario: No mower, no start  [TestOrder.testMowingStartsWithAMowerOrARake, TestDesk.testWhyMowingCannotStart]
     Given an order "mow" with only a rake in it, and grass standing on the field
     Then it cannot be started, and the window says that a mower is missing
+    And where the whole field lies mown already the rake alone may start it, and a mower alone may not: a rake is missing
+
+  # (2026-12-18: until the way over the field is built)
+  Scenario: The Lotse does not drive mowers yet  [TestCrewsCalls.testWhatItDoesNotStart]
+    Given an order "mow" that could start
+    When the player starts it
+    Then it does not start, and the window says that the Lotse cannot drive mowers and rakes yet
 
   # (the player has mown by hand, or the mowers have finished an earlier order)
   @wanted
@@ -53,6 +57,7 @@ Feature: Mowing: the mowers cut the grass, then the rakes lay it into swaths
     Given an order "mow" with one mower 9 m wide
     When it is started
     Then the mower drives to the field and mows round its edge, as many rounds as it needs to turn in
+    And a front and a rear mower on one tractor mow as wide as both together
     And then it mows straight lanes back and forth along the long side, turning on the headland
     And every square metre of grass is mown, the lanes overlap by at most 0.3 m
     And no wheel of it is on grass that still stands, except where its own mower cuts in front of it

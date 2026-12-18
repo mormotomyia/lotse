@@ -6,13 +6,15 @@ License: GNU General Public License v3.0 or later, see LICENSE.
 What is to be done on a field, and which silo takes the crop (features/orders.feature).
 The game part reads fields, crops and silos (game/FS25_Lotse/scripts/Places.lua).
 
-field = { id, name, x, z (its middle), points = { {x, z} ... } (its border), crop (or nil: nothing to harvest there) }
-crop = { name, chopped, threshed }     what becomes of it: the fill type a chopper, a combine makes of it, or nil
+field = { id, name, x, z (its middle), points = { {x, z} ... } (its border), crop (or nil: nothing to harvest there),
+          lying (the fill type of mown grass that lies there, or nil) }
+crop = { name, chopped, threshed, mown }   what becomes of it: the fill type a chopper, a combine, a mower makes of it, or nil
 silo = { id, name, x, z, takes = function(fill type) }
 
-Places.work(kind, crop) -> "chop" or "thresh": what a rig of this kind would do there; nil: neither
-Places.fits(work, crop) -> does this work suit what stands there
-Places.yield(work, crop) -> the fill type to be hauled, or nil
+Places.work(kind, crop) -> "chop", "thresh" or "mow": what a rig of this kind would do there; nil: none
+Places.fits(work, crop, lying) -> does this work suit what stands there (or, for mowing, the mown grass that lies there:
+     field.lying, its fill type)
+Places.yield(work, crop) -> the fill type to be hauled, or nil (mowing hauls nothing)
 Places.distance(field, x, z) -> 0 on it, otherwise m to its border
 Places.silos(silos, field, fill, reaches) -> those that take it, the nearest one first. reaches(silo) -> false, why leaves it
      out (the crew knows no way there); none left: also why, for the nearest one that takes it
@@ -20,17 +22,21 @@ Places.silos(silos, field, fill, reaches) -> those that take it, the nearest one
 local Places = {}
 
 --- what a kind is for; a tipper is for both
-local WORK = { chopper = "chop", loaderWagon = "chop", combine = "thresh", augerWagon = "thresh", hopper = "thresh" }
+local WORK = { chopper = "chop", loaderWagon = "chop", combine = "thresh", augerWagon = "thresh", hopper = "thresh",
+               mower = "mow", rake = "mow" }
 --- both a chopper and a combine take it, and a tipper says nothing: this one is usually chopped
 local USUALLY_CHOPPED = { MAIZE = true }
 
 function Places.yield(work, crop)
-    if not crop then return nil end
+    if not crop or work == "mow" then return nil end
     if work == "chop" then return crop.chopped end
     return crop.threshed
 end
 
-function Places.fits(work, crop) return Places.yield(work, crop) ~= nil end
+function Places.fits(work, crop, lying)
+    if work == "mow" then return (crop ~= nil and crop.mown ~= nil) or lying ~= nil end
+    return Places.yield(work, crop) ~= nil
+end
 
 function Places.work(kind, crop)
     if WORK[kind] then return WORK[kind] end

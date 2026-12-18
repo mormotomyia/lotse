@@ -25,7 +25,7 @@ function Office.say(text) return Lotse.require("order.Desk").say(words, text) en
 local function kinds()
     local unloader = words("kindUnloader")
     return { chopper = words("kindChopper"), combine = words("kindCombine"), loaderWagon = unloader, tipper = unloader,
-             hopper = unloader, augerWagon = words("kindAugerWagon") }
+             hopper = unloader, augerWagon = words("kindAugerWagon"), mower = words("kindMower"), rake = words("kindRake") }
 end
 
 --- the vehicle the player drives; nil on foot

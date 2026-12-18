@@ -75,17 +75,19 @@ Desk.STATES = { "toField", "waits", "works", "toSilo", "unloads", "comesBack" }
 --- every text the windows can show (game/FS25_Lotse/modDesc.xml has them in all languages, with "lotse_" before the key)
 Desk.TEXTS = {
     -- the order: {1} the field, {2} what stands there
-    "orderChop", "orderThresh", "orderChopBare", "orderThreshBare", "noOrder", "noField",
+    "orderChop", "orderThresh", "orderMow", "orderChopBare", "orderThreshBare", "orderMowBare", "noOrder", "noField",
     -- the field chosen on the map: {1} its name, {2} what stands there, {3},{4} its size in ha
     "fieldIs", "standsRipe", "standsGrowing", "standsNothing", "chooseFieldOnMap", "noFieldThere",
     -- the work, as it can be chosen
-    "workChop", "workThresh",
+    "workChop", "workThresh", "workMow",
     -- what a rig would do, what it does
     "would", "inOrder", "free", "pausedFor", "replaced", "paused",
     "doChop", "doThresh", "doHaul", "doTransfer", "doEdge", "doesChop", "doesThresh", "doesHaul", "doesTransfer", "doesEdge",
+    "doMow", "doRake", "doesMow", "doesRake",
     "toField", "waits", "works", "toSilo", "unloads", "comesBack",
     -- why not
     "noHarvesterChop", "noHarvesterThresh", "noUnloader", "noSilo", "nothingRipe", "notYours", "rigTrouble", "rigNoUse",
+    "noMower", "noRake", "nothingToMow",
     "noRoleHere", "noUse", "notLinked", "sitsInNone", "noPauseHarvester",
     -- a silo: {1} its name, {2} how far it is (m)
     "siloAt",
@@ -150,7 +152,7 @@ local function unpacked(saved, world)
     end
     -- (what stood there when it was made: its middle may be cut by now)
     order.crop = saved.crop and { name = saved.crop.name, title = saved.crop.title, chopped = saved.crop.chopped,
-                                  threshed = saved.crop.threshed }
+                                  threshed = saved.crop.threshed, mown = saved.crop.mown }
     return order
 end
 
@@ -214,7 +216,7 @@ function Desk:saved()
         local crop = order.crop
         out.order = { field = order.field.id, work = order.work, silo = order.siloId, running = order.state == "running",
                       rigs = {}, paused = {}, crop = crop and { name = crop.name, title = crop.title, chopped = crop.chopped,
-                                                                threshed = crop.threshed } }
+                                                                threshed = crop.threshed, mown = crop.mown } }
         for _, rig in ipairs(order.rigs) do
             out.order.rigs[#out.order.rigs + 1] = rig.id
             if order:isPaused(rig.id) then out.order.paused[#out.order.paused + 1] = rig.id end
@@ -227,15 +229,17 @@ end
 -- the texts
 ---------------------------------------------------------------------------------------------------------------------
 
-local ROLE = { haul = "Haul", transfer = "Transfer", edge = "Edge" }
+local ROLE = { haul = "Haul", transfer = "Transfer", edge = "Edge", mow = "Mow", rake = "Rake" }
+local ORDER = { chop = "orderChop", thresh = "orderThresh", mow = "orderMow" }
 
 local function word(work, role)
     if role == "harvest" then return work == "chop" and "Chop" or "Thresh" end
     return ROLE[role]
 end
 
+--- the order's title: with what stands there, if it suits the work (mown grass that lies there has no name of its own)
 local function titleOf(work, field, crop)
-    local key = work == "chop" and "orderChop" or "orderThresh"
+    local key = ORDER[work]
     if not Places.fits(work, crop) then return { key .. "Bare", field.name } end
     return { key, field.name, crop.title or crop.name }
 end
@@ -269,25 +273,29 @@ function Desk:chosenField()
     return self.chosen ~= nil and byId(self.world.fields, self.chosen.id) or nil
 end
 
---- what a harvester does
-local HARVESTS = { chopper = "chop", combine = "thresh" }
+--- what a harvester does; a mower and a rake mow (features/mowing.feature)
+local HARVESTS = { chopper = "chop", combine = "thresh", mower = "mow", rake = "mow" }
 
 --- the works that can be chosen, and the one chosen: a harvester in the order decides it, otherwise the one he sits in
 --- while there is no order; otherwise whatever the crop gives (features/orders.feature: He can change the work)
 function Desk:works(rig)
-    local order, crop, current, decided = self.order, nil, nil, nil
+    local order, crop, lying, current, decided = self.order, nil, nil, nil, nil
     if order then
-        crop, current = order.crop, order.work
-        for _, r in ipairs(order.rigs) do if order:roleOf(r.id) == "harvest" then decided = order.work end end
+        crop, lying, current = order.crop, order.field.lying, order.work
+        for _, r in ipairs(order.rigs) do
+            local role = order:roleOf(r.id)
+            if role == "harvest" or role == "mow" then decided = order.work end
+        end
     else
         local field = self:chosenField()
-        crop, current = field and field.crop, self.chosen and self.chosen.work
+        crop, lying, current = field and field.crop, field and field.lying, self.chosen and self.chosen.work
         if rig and HARVESTS[rig.kind] then decided = Places.work(rig.kind, crop) end
     end
     if decided then return { decided }, 1 end
     local list = {}
     if crop and crop.chopped then list[#list + 1] = "chop" end
     if crop and crop.threshed then list[#list + 1] = "thresh" end
+    if Places.fits("mow", crop, lying) then list[#list + 1] = "mow" end
     local work = current or Places.work(rig and rig.kind, crop) or "chop"
     if #list == 0 then list = { work } end
     for n, w in ipairs(list) do if w == work then return list, n end end
@@ -314,7 +322,7 @@ function Desk:chooseField(id)
     if order then
         order.field, order.crop = field, field.crop
         local list, n = self:works(nil)
-        if not Places.fits(order.work, field.crop) then order:setWork(list[n]) end
+        if not Places.fits(order.work, field.crop, field.lying) then order:setWork(list[n]) end
         self:refresh()
     end
     return true
@@ -334,11 +342,20 @@ function Desk:chooseWork(n)
     end
 end
 
---- a harvester decides what is done, if there is none in the order that does it: the work it would have then
+--- the kinds that decide what is done
+local DECIDES = { chopper = true, combine = true, mower = true }
+
+--- a harvester or a mower decides what is done, if there is none in the order that does it: the work it would have then.
+--- A rake decides only in an order where nobody has a role (features/mowing.feature)
 local function workWith(order, rig)
-    for _, r in ipairs(order.rigs) do if order:roleOf(r.id) == "harvest" then return order.work end end
-    if rig.kind ~= "chopper" and rig.kind ~= "combine" then return order.work end
-    return Places.work(rig.kind, order.crop)
+    local anyRole = false
+    for _, r in ipairs(order.rigs) do
+        local role = order:roleOf(r.id)
+        if role == "harvest" or role == "mow" then return order.work end
+        anyRole = anyRole or role ~= nil
+    end
+    if DECIDES[rig.kind] or (rig.kind == "rake" and not anyRole) then return Places.work(rig.kind, order.crop) end
+    return order.work
 end
 
 --- what the rig would do in the order, and the work the order would have with it
@@ -360,17 +377,33 @@ end
 --- why the order cannot start: texts, none: it can
 function Desk:obstacles()
     local order, out = self.order, {}
-    local harvesters, unloaders = 0, 0
+    local harvesters, unloaders, mowers, rakes = 0, 0, 0, 0
     if not order.mine then out[#out + 1] = { "notYours", order.field.name } end
     for _, r in ipairs(order.rigs) do
         local role, rig = order:roleOf(r.id), self.rigs[r.id]
         if role == "harvest" then harvesters = harvesters + 1 end
         if role == "haul" then unloaders = unloaders + 1 end
+        if role == "mow" then mowers = mowers + 1 end
+        if role == "rake" then rakes = rakes + 1 end
         if rig.trouble then
             out[#out + 1] = { "rigTrouble", self:nameOf(r.id), rig.trouble }
         elseif not role then
             out[#out + 1] = { "rigNoUse", self:nameOf(r.id) }
         end
+    end
+    -- mowing (features/mowing.feature): grass that stands needs a mower; grass that lies mown already, a rake; nothing is
+    -- hauled, so no silo
+    if order.work == "mow" then
+        local standing, lying = Places.fits("mow", order.crop), order.field.lying ~= nil
+        if standing and mowers == 0 then
+            table.insert(out, 1, { "noMower" })
+        elseif not standing and lying and rakes == 0 then
+            table.insert(out, 1, { "noRake" })
+        elseif not standing and not lying then
+            if mowers + rakes == 0 then table.insert(out, 1, { "noMower" }) end
+            if order.mine then out[#out + 1] = { "nothingToMow", order.field.name } end
+        end
+        return out
     end
     if harvesters == 0 then table.insert(out, 1, { order.work == "chop" and "noHarvesterChop" or "noHarvesterThresh" }) end
     -- (a chopper has no tank: without anybody to take the crop away it cannot work)
@@ -601,7 +634,8 @@ end
 function Desk:workChoice(rig)
     local list, n = self:works(rig)
     local out = { names = {}, chosen = n, fixed = #list < 2 or (self.order ~= nil and self.order.state ~= "ready") }
-    for i, work in ipairs(list) do out.names[i] = { work == "chop" and "workChop" or "workThresh" } end
+    local names = { chop = "workChop", thresh = "workThresh", mow = "workMow" }
+    for i, work in ipairs(list) do out.names[i] = { names[work] } end
     return out
 end
 

@@ -32,11 +32,22 @@ function TestKinds:testHowMuchItCarries()
                                           { chaff = true, grain = true, capacity = 30000 } } }).capacity, 50000)
 end
 
+-- Scenario: A mower and a rake get their roles by what they are
+function TestKinds:testMowersAndRakes()
+    lu.assertEquals(kind({ mows = true }), "mower")
+    lu.assertEquals(kind({ rakes = true }), "rake")
+    lu.assertEquals(Kinds.of({ mows = true }).capacity, 0)
+    -- (what it harvests decides first, then what it mows: a front mower on a tractor with a rake behind mows)
+    lu.assertEquals(kind({ harvests = "chop", mows = true }), "chopper")
+    lu.assertEquals(kind({ mows = true, rakes = true }), "mower")
+    lu.assertEquals(kind({ rakes = true, wagons = { { chaff = true, capacity = 40000 } } }), "rake")
+end
+
 TestPlaces = {}
 
 local MAIZE = { name = "MAIZE", chopped = "CHAFF", threshed = "MAIZE" }
 local WHEAT = { name = "WHEAT", chopped = "CHAFF", threshed = "WHEAT" }
-local GRASS = { name = "GRASS", chopped = "GRASS_WINDROW" }
+local GRASS = { name = "GRASS", chopped = "GRASS_WINDROW", mown = "GRASS_WINDROW" }
 local SOY = { name = "SOYBEAN", threshed = "SOYBEAN" }
 
 local function square(id, x, z, crop)
@@ -62,6 +73,18 @@ function TestPlaces:testWhatThereIsToHaul()
     lu.assertNil(Places.yield("chop", SOY))
     lu.assertNil(Places.yield("chop", nil))
     lu.assertFalse(Places.fits("thresh", GRASS))
+end
+
+-- Scenario: The work follows from the rig
+function TestPlaces:testMowing()
+    lu.assertEquals(Places.work("mower", MAIZE), "mow")
+    lu.assertEquals(Places.work("rake", nil), "mow")
+    lu.assertTrue(Places.fits("mow", GRASS))
+    lu.assertFalse(Places.fits("mow", MAIZE), "maize is not mown")
+    lu.assertFalse(Places.fits("mow", nil))
+    lu.assertTrue(Places.fits("mow", nil, "GRASS_WINDROW"), "mown grass lies there: the rakes have work")
+    lu.assertFalse(Places.fits("chop", nil, "GRASS_WINDROW"))
+    lu.assertNil(Places.yield("mow", GRASS), "nothing is hauled")
 end
 
 function TestPlaces:testHowFarAFieldIs()

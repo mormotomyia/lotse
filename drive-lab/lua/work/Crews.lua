@@ -59,6 +59,8 @@ function Crews.new(game)
 
     function crews.start(order)
         if running[order] and not running[order].free then return true end
+        -- (features/mowing.feature: which way the mowers and rakes go is not built yet)
+        if order.work == "mow" then return false, "mowing is not driven yet" end
         local chopperId, unloaderIds = nil, {}
         for _, rig in ipairs(order.rigs) do
             local role = order:roleOf(rig.id)

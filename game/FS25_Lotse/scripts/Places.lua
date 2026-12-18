@@ -23,6 +23,11 @@ Lotse.Places = Places
 
 local CHOPPING = "FORAGEHARVESTER"          -- what the game calls the list of what a chopper makes of each fruit
 local THRESHED = "COMBINE"                  -- and the category of what a combine has in its tank
+local MOWING = "MOWER"                      -- the list of what the game's mowers make of each fruit
+--- what counts as mowing (features/mowing.feature): grass. The game's mowers cut grain to straw as well
+local GRASS = { GRASS_WINDROW = true }
+--- mown grass on the ground: fresh, or tedded and dried
+local LYING = { "GRASS_WINDROW", "DRYGRASS_WINDROW" }
 
 local function nameOfFill(index)
     return index ~= nil and g_fillTypeManager:getFillTypeNameByIndex(index) or nil
@@ -44,8 +49,34 @@ local function cropAt(state, x, z)
     local chops = g_fruitTypeManager:getConverterDataByName(CHOPPING)
     local chopped = chops ~= nil and chops[fruit.index] or nil
     local threshes = ripe and g_fillTypeManager:getIsFillTypeInCategory(fruit.fillType.index, THRESHED)
+    -- (the game's mowers take it where it is ripe, Mower.lua:224-228)
+    local mows = ripe and g_fruitTypeManager:getConverterDataByName(MOWING) or nil
+    local mown = mows ~= nil and mows[fruit.index] ~= nil and nameOfFill(mows[fruit.index].fillTypeIndex) or nil
     return { name = fruit.name, title = fruit.fillType.title, chopped = chopped ~= nil and nameOfFill(chopped.fillTypeIndex) or nil,
-             threshed = threshes and fruit.name or nil }
+             threshed = threshes and fruit.name or nil, mown = GRASS[mown] and mown or nil }
+end
+
+--- the mown grass that lies at a place, or nil: what is on the ground in a square of 15 m
+local function lyingAt(x, z)
+    local h = 7.5
+    for _, name in ipairs(LYING) do
+        local fill = g_fillTypeManager:getFillTypeIndexByName(name)
+        if fill ~= nil and DensityMapHeightUtil.getFillLevelAtArea(fill, x - h, z - h, x + h, z - h, x - h, z + h) > 0 then
+            return name
+        end
+    end
+    return nil
+end
+
+--- what lies mown on a field: in its middle, otherwise halfway to its corners
+local function lyingOf(x, z, points)
+    local lying = lyingAt(x, z)
+    local step = math.max(1, math.floor(#points / 8))
+    for i = 1, #points, step do
+        if lying ~= nil then return lying end
+        lying = lyingAt((x + points[i].x) / 2, (z + points[i].z) / 2)
+    end
+    return lying
 end
 
 --- what there is to harvest on a field: in its middle, otherwise halfway to its corners (its middle may be cut already);
@@ -75,7 +106,8 @@ function Places.fields(farmId)
             end
             local crop, growing = cropOf(state, x, z, points)
             out[#out + 1] = { id = field:getId(), name = tostring(field:getId()), x = x, z = z, points = points,
-                              crop = crop, growing = growing, area = field:getAreaHa() }
+                              crop = crop, growing = growing, area = field:getAreaHa(),
+                              lying = lyingOf(x, z, points) }
         end
     end
     return out

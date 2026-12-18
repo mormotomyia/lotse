@@ -18,6 +18,9 @@ local SOURCE, FOLDER = Game.source(), Game.folder()
 local CARGOS = ROOT .. "/build/vehicles/cargos750"
 local FENDT = "/data/vehicles/fendt/vario1000/vario1000"
 local JAGUAR = "/data/vehicles/claas/jaguar990TT/jaguar990TT"
+local GMD = "/data/vehicles/kuhn/gmd8730/gmd8730"                   -- a mower, 8.3 m
+local FRONT = "/data/vehicles/kuhn/gmd3123F/gmd3123F"               -- a front mower, 3.1 m
+local TOP = "/data/vehicles/poettinger/top1403/top1403"             -- a rake, 14 m
 
 local function readable(path)
     local f = io.open(path, "rb")
@@ -107,6 +110,7 @@ local function play(q)
         lab.Office.look()
         assert(lab.Office.desk:chooseField(12))
     end
+    lab.load = load
     return lab
 end
 
@@ -225,6 +229,37 @@ function TestGameWindows:testWhatItReadsOfTheGame()
     lu.assertFalse(hof.bunker.hitsItself(lab.env.Lotse.require("team.SiloEnds").rays(hof.bunker.area)[1]))
     lu.assertEquals({ hof.x, hof.z }, { 400, 29 }, "its middle")
     lu.assertNil(silos["Biogasanlage"].bunker)
+end
+
+-- Scenario: A mower and a rake get their roles by what they are
+function TestGameWindows:testMowersRakesAndGrass()
+    needs()
+    local lab = play()
+    --- a Fendt with these tools of the game, by their own files
+    local function rig(id, x, ...)
+        local tractor = lab.load(FOLDER .. FENDT)
+        for _, tool in ipairs({ ... }) do Vehicle.attach(lab.game, tractor, lab.load(FOLDER .. tool), "implement") end
+        lab.farm:vehicle(id, tractor)
+        lab.farm:place(tractor, x, 30)
+    end
+    rig("mower", 40, GMD)
+    rig("both", 60, FRONT, GMD)
+    rig("rake", 80, TOP)
+    local rigs = {}
+    for _, r in ipairs(lab.env.Lotse.Rigs.all(1)) do rigs[r.id] = r end
+    lu.assertEquals({ rigs.mower.kind, rigs.both.kind, rigs.rake.kind }, { "mower", "mower", "rake" })
+    lu.assertEquals(rigs.jaguar.kind, "chopper", "what it harvests decides first")
+
+    -- grass to mow; grass that lies mown; wheat, which the game's mowers would cut to straw: not mowing
+    lab.farm:field(14, { x = 600, z = 0, size = 200, fruit = "GRASS" })
+    lab.farm:field(15, { x = 900, z = 0, size = 200, lying = "GRASS_WINDROW" })
+    lab.farm:field(16, { x = 1200, z = 0, size = 200, fruit = "WHEAT" })
+    local fields = {}
+    for _, f in ipairs(lab.env.Lotse.Places.fields(1)) do fields[f.id] = f end
+    lu.assertEquals({ fields[14].crop.name, fields[14].crop.mown, fields[14].lying }, { "GRASS", "GRASS_WINDROW", nil })
+    lu.assertEquals({ fields[15].crop, fields[15].lying }, { nil, "GRASS_WINDROW" })
+    lu.assertNil(fields[16].crop.mown)
+    lu.assertNil(fields[12].crop.mown)
 end
 
 --- whoever drives in the mod (Lotse.crews, work.Crews) is the one the window talks to: without AutoDrive nobody gets to a

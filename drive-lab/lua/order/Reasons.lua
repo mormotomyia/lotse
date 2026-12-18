@@ -22,6 +22,7 @@ local Reasons = {}
 local WORDS = {
     -- work.Crews
     ["only forage harvesters are driven so far"] = "whyOnlyChoppers",
+    ["mowing is not driven yet"] = "whyNoMowingYet",
     ["only unloaders can join a crew at work so far"] = "whyOnlyUnloadersJoin",
     notRunning = "whyNotRunning",
     -- work.FieldWork, work.Unloading

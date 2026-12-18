@@ -6,15 +6,18 @@ License: GNU General Public License v3.0 or later, see LICENSE.
 An order: a field, what is to be done there, and the rigs for it (features/orders.feature). The player puts rigs in; each
 one's role comes from what it is. It knows who is in, who does what, who is paused; how they drive is up to team.Crews.
 
-rig = { id, kind ("chopper", "combine", "loaderWagon", "tipper", "hopper", "augerWagon"; order.Kinds), capacity (l) }
+rig = { id, kind ("chopper", "combine", "loaderWagon", "tipper", "hopper", "augerWagon", "mower", "rake"; order.Kinds),
+        capacity (l) }
 Roles: "harvest"; "haul" (the crop away, to the silo); "transfer" (from the combine to whoever hauls it); "edge" (it stands
-at the edge of the field and takes over from the others); nil: it is of no use for this work.
+at the edge of the field and takes over from the others); mowing (features/mowing.feature): "mow", "rake" (the mown grass
+into swaths); nil: it is of no use for this work.
 
-Order.new({ field, work ("chop", "thresh") })
+Order.new({ field, work ("chop", "thresh", "mow") })
 order:add(rig) -> is it new in it; order:remove(id) -> was it in it
 order:roleOf(id); order:wouldDo(rig) -> the role it would have if it was put in
 order:setWork(work)                  only before it has started
-order:start() -> true, or false, why ("noHarvester"); order.state: "ready", "running"
+order:start() -> true, or false, why ("noHarvester"; mowing: "noMower", with neither a mower nor a rake. Whether a rake
+                alone will do depends on the field: order.Desk says so); order.state: "ready", "running"
 order:stop()                         as it was before it started: nobody is paused any more
 order:pause(id) -> true, or false, why ("notInOrder", "notRunning", "notThisRole": only those that haul, so far)
 order:replaceNow(id) -> true, or false: it is not paused, or replaced already
@@ -34,6 +37,7 @@ Order.DEFAULTS = {
 local ROLES = {
     chop = { chopper = "harvest", loaderWagon = "haul", tipper = "haul" },
     thresh = { combine = "harvest", augerWagon = "transfer", tipper = "haul", hopper = "haul" },
+    mow = { mower = "mow", rake = "rake" },
 }
 
 function Order.new(q)
@@ -95,14 +99,17 @@ function Order:stop()
     self.state, self.pauses = "ready", {}
 end
 
+--- the roles without which the work cannot begin
+local STARTS = { chop = { harvest = true }, thresh = { harvest = true }, mow = { mow = true, rake = true } }
+
 function Order:start()
     for _, rig in ipairs(self.rigs) do
-        if self:roleOf(rig.id) == "harvest" then
+        if STARTS[self.work][self:roleOf(rig.id)] then
             self.state = "running"
             return true
         end
     end
-    return false, "noHarvester"
+    return false, self.work == "mow" and "noMower" or "noHarvester"
 end
 
 function Order:pause(id)

@@ -7,6 +7,7 @@ local combine = { id = 2, kind = "combine" }
 local wagon1, wagon2 = { id = 3, kind = "loaderWagon", capacity = 44500 }, { id = 4, kind = "loaderWagon", capacity = 50000 }
 local auger1, auger2 = { id = 5, kind = "augerWagon", capacity = 34000 }, { id = 6, kind = "augerWagon", capacity = 92000 }
 local truck = { id = 7, kind = "tipper", capacity = 60000 }
+local mower, rake = { id = 8, kind = "mower" }, { id = 9, kind = "rake" }
 
 local function order(work, ...)
     local o = Order.new({ field = 12, work = work })
@@ -30,6 +31,30 @@ function TestOrder:testWhatDoesNotFitHasNoRole()
     lu.assertNil(order("thresh", chopper):roleOf(1))
     -- (a wagon for chopped maize does not take grain)
     lu.assertNil(order("thresh", wagon1):roleOf(3))
+end
+
+-- Scenario: A mower and a rake get their roles by what they are
+function TestOrder:testMowingRoles()
+    local o = order("mow", mower, rake)
+    lu.assertEquals({ o:roleOf(8), o:roleOf(9) }, { "mow", "rake" })
+end
+
+-- Scenario: What does not fit has no role
+function TestOrder:testWhatDoesNotFitMowingHasNoRole()
+    local o = order("mow", chopper, wagon1, truck)
+    lu.assertNil(o:roleOf(1))
+    lu.assertNil(o:roleOf(3))
+    lu.assertNil(o:roleOf(7))
+    lu.assertNil(order("chop", mower):roleOf(8))
+    lu.assertNil(order("thresh", rake):roleOf(9))
+end
+
+-- Scenario: No mower, no start
+function TestOrder:testMowingStartsWithAMowerOrARake()
+    lu.assertEquals({ order("mow", chopper):start() }, { false, "noMower" })
+    -- (whether a rake alone is enough depends on the field: order.Desk knows it)
+    lu.assertTrue(order("mow", rake):start())
+    lu.assertTrue(order("mow", mower):start())
 end
 
 function TestOrder:testTheBiggerAugerWagonStandsAtTheEdge()

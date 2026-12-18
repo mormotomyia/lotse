@@ -34,7 +34,7 @@ function Savegame.save(folder, saved)
         set(".order#silo", order.silo)
         set(".order#running", order.running)
         if order.crop ~= nil then
-            for _, name in ipairs({ "name", "title", "chopped", "threshed" }) do set(".order.crop#" .. name, order.crop[name]) end
+            for _, name in ipairs({ "name", "title", "chopped", "threshed", "mown" }) do set(".order.crop#" .. name, order.crop[name]) end
         end
         local paused = {}
         for _, id in ipairs(order.paused) do paused[id] = true end
@@ -73,7 +73,7 @@ function Savegame.load(folder)
         local order = { field = field, work = work, silo = get(".order#silo"), running = get(".order#running") == "true", rigs = {}, paused = {} }
         if get(".order.crop#name") ~= nil then
             order.crop = {}
-            for _, name in ipairs({ "name", "title", "chopped", "threshed" }) do order.crop[name] = get(".order.crop#" .. name) end
+            for _, name in ipairs({ "name", "title", "chopped", "threshed", "mown" }) do order.crop[name] = get(".order.crop#" .. name) end
         end
         each(".order.rig", function(key, id)
             order.rigs[#order.rigs + 1] = id

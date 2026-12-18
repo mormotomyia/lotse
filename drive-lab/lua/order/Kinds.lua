@@ -6,12 +6,16 @@ License: GNU General Public License v3.0 or later, see LICENSE.
 What kind of rig a vehicle is, by what it and what hangs on it can do, never by its make or its file
 (features/orders.feature). The game part reads the facts (game/FS25_Lotse/scripts/Rigs.lua).
 
-Kinds.of(facts) -> { kind, capacity (l) }, or nil and why: "noUse" (it harvests nothing and carries no crop)
+Kinds.of(facts) -> { kind, capacity (l) }, or nil and why: "noUse" (it harvests nothing, mows nothing, rakes nothing and
+carries no crop)
 facts = { harvests = "chop" (what it cuts leaves it at once), "thresh" (it has a tank) or nil, capacity (of that tank),
+          mows (a mower hangs on it, or it is one), rakes (a rake),
           wagons = { { chaff (takes chopped crop), grain (takes threshed crop), pipe (hands over by a pipe), capacity } } }
   chopper      harvests, no tank          loaderWagon  carries chopped crop, no grain
   combine      harvests into its tank     tipper       carries both
   augerWagon   hands over by a pipe       hopper       carries grain only
+  mower        mows (features/mowing.feature)          rake   rakes the mown grass into swaths
+What it harvests decides first, then what it mows, then what it rakes, then what it carries.
 ]]
 local Kinds = {}
 
@@ -26,6 +30,8 @@ function Kinds.of(facts)
     if facts.harvests then
         return { kind = facts.harvests == "chop" and "chopper" or "combine", capacity = facts.capacity or 0 }
     end
+    if facts.mows then return { kind = "mower", capacity = 0 } end
+    if facts.rakes then return { kind = "rake", capacity = 0 } end
     local found
     for _, w in ipairs(facts.wagons or {}) do
         local kind = ofWagon(w)

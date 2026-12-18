@@ -9,7 +9,7 @@ The player's vehicles as order.Desk takes them: what each can do (the facts for 
   Rigs.all(farmId) -> { rig ... }          the vehicles of this farm that drive themselves; not trains, not horses
   Rigs.vehicle(id) -> the game's vehicle   id: its uniqueId, the same after the game has been saved and loaded
   Rigs.enter(id)                           takes the player into it, as the game and AutoDrive do
-  Rigs.facts(vehicle) -> facts, names      names: what those things are called that carry the crop
+  Rigs.facts(vehicle) -> facts, names      names: what those things are called that carry the crop, mow or rake
   Rigs.perLiter() -> { [fill type] = t }   how heavy a litre of each fill type is (order.Loads)
 ]]
 
@@ -66,6 +66,12 @@ function Rigs.facts(vehicle)
             wagon.pipe = object.spec_pipe ~= nil
             facts.wagons[#facts.wagons + 1] = wagon
             if object ~= vehicle and (wagon.chaff or wagon.grain) then names[#names + 1] = object:getName() end
+        end
+        -- (a mower or a rake hung on it, or it is one: a self-propelled mower; features/mowing.feature)
+        if object.spec_mower ~= nil or object.spec_windrower ~= nil then
+            facts.mows = facts.mows or object.spec_mower ~= nil
+            facts.rakes = facts.rakes or object.spec_windrower ~= nil
+            if object ~= vehicle then names[#names + 1] = object:getName() end
         end
     end
     return facts, names

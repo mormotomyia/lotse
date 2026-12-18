@@ -31,8 +31,9 @@ local function say(text, language)
 end
 
 local KINDS = { chopper = "Häcksler", combine = "Drescher", loaderWagon = "Abfahrer", tipper = "Abfahrer", hopper = "Abfahrer",
-                augerWagon = "Überladewagen" }
+                augerWagon = "Überladewagen", mower = "Mähwerk", rake = "Schwader" }
 local MAIZE = { name = "MAIZE", title = "Mais", chopped = "CHAFF", threshed = "MAIZE" }
+local GRASS = { name = "GRASS", title = "Gras", chopped = "GRASS_WINDROW", mown = "GRASS_WINDROW" }
 local WHEAT = { name = "WHEAT", title = "Weizen", chopped = "CHAFF", threshed = "WHEAT" }
 
 local function field(id, x, crop)
@@ -689,6 +690,82 @@ function TestDesk:testOfASavegameOnlyWhatIsStillThere()
     local unseen = Desk.new({ words = KINDS, crews = crews(), saved = saved })
     lu.assertEquals(unseen:saved().order, saved.order)
     lu.assertEquals(Desk.new({ words = KINDS, crews = crews() }):saved(), { names = {} })
+end
+
+--- the world with a mower and a rake by field 14, where grass stands (features/mowing.feature)
+local function meadow()
+    local there = world()
+    there.rigs[#there.rigs + 1] = { id = "m", machine = "1000 Vario + GMD 8730", kind = "mower", capacity = 0, x = 600, z = 0 }
+    there.rigs[#there.rigs + 1] = { id = "r", machine = "1000 Vario + TOP 1403", kind = "rake", capacity = 0, x = 610, z = 0 }
+    there.fields[#there.fields + 1] = field(14, 600, GRASS)
+    return desk({ world = there })
+end
+
+-- Scenario: The work follows from the rig
+function TestDesk:testAMowingOrder()
+    local d = meadow()
+    local w = sit(d, "m")
+    lu.assertEquals(say(w.order), "Vorschlag: Feld 14 · Gras mähen")
+    lu.assertEquals(say(w.rig.doing), "Dieses Gespann würde mähen")
+    d:press("first")
+    lu.assertEquals(say(sit(d, "r").rig.doing), "Dieses Gespann würde das Gras zu Schwaden legen")
+    d:press("first")
+    w = d:window()
+    lu.assertEquals(say(w.order), "Feld 14 · Gras mähen")
+    lu.assertEquals(say(w.rig.doing), "Im Auftrag: schwadet")
+    lu.assertEquals(w.with, { "Mähwerk 1", "Schwader 1" })
+    -- nothing is hauled: no silo, nobody missing
+    lu.assertNil(w.silo)
+    lu.assertEquals(notes(w), {})
+    lu.assertTrue(w.buttons.start.on)
+    d:press("start")
+    lu.assertEquals(d.crews.said, { "start" })
+end
+
+-- Scenario: What does not fit has no role
+function TestDesk:testAMowerInAHarvestOrderAndAChopperInAMowingOrder()
+    local d = meadow()
+    sit(d, "j")
+    d:press("first")
+    local w = sit(d, "m")
+    lu.assertEquals(notes(w)[1], "Dieses Gespann ist für diese Arbeit nicht zu gebrauchen.")
+    lu.assertNil(pressable(w).first)
+    lu.assertEquals(notes(sit(d, "r"))[1], "Dieses Gespann ist für diese Arbeit nicht zu gebrauchen.")
+    d = meadow()
+    sit(d, "m")
+    d:press("first")
+    for _, id in ipairs({ "j", "f1", "l" }) do
+        w = sit(d, id)
+        lu.assertEquals(notes(w)[1], "Dieses Gespann ist für diese Arbeit nicht zu gebrauchen.", id)
+        lu.assertNil(pressable(w).first, id)
+    end
+end
+
+-- Scenario: No mower, no start
+function TestDesk:testWhyMowingCannotStart()
+    local d = meadow()
+    sit(d, "r")
+    d:press("first")
+    lu.assertEquals(say(d:window().order), "Feld 14 · Gras mähen", "a rake makes an order to mow, too")
+    lu.assertEquals(notes(d:window()), { "Es fehlt ein Mähwerk." })
+    lu.assertFalse(d:window().buttons.start.on)
+    -- the grass lies mown already: the rake alone will do
+    local meadow14 = d.world.fields[#d.world.fields]
+    meadow14.crop, meadow14.lying = nil, "GRASS_WINDROW"
+    d:look(d.world)
+    lu.assertEquals(say(d:window().order), "Feld 14 · mähen")
+    lu.assertEquals(notes(d:window()), {})
+    lu.assertTrue(d:window().buttons.start.on)
+    -- a mower alone has nothing to do there
+    sit(d, "r")
+    d:press("first")
+    sit(d, "m")
+    d:press("first")
+    lu.assertEquals(notes(d:window()), { "Es fehlt ein Schwader." })
+    -- neither standing nor lying
+    meadow14.lying = nil
+    d:look(d.world)
+    lu.assertEquals(notes(d:window()), { "Auf Feld 14 steht kein Gras zum Mähen, und gemähtes liegt auch keins." })
 end
 
 TestDeskTexts = {}

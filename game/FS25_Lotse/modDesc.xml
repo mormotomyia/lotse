@@ -57,6 +57,8 @@
         <text name="lotse_orderThresh"><en>Field {1} · harvest {2}</en><de>Feld {1} · {2} dreschen</de></text>
         <text name="lotse_orderChopBare"><en>Field {1} · chop</en><de>Feld {1} · häckseln</de></text>
         <text name="lotse_orderThreshBare"><en>Field {1} · harvest</en><de>Feld {1} · dreschen</de></text>
+        <text name="lotse_orderMow"><en>Field {1} · mow {2}</en><de>Feld {1} · {2} mähen</de></text>
+        <text name="lotse_orderMowBare"><en>Field {1} · mow</en><de>Feld {1} · mähen</de></text>
         <text name="lotse_noOrder"><en>No order yet</en><de>Noch kein Auftrag</de></text>
         <text name="lotse_fieldIs"><en>Field {1} · {2} · {3}.{4} ha</en><de>Feld {1} · {2} · {3},{4} ha</de></text>
         <text name="lotse_standsRipe"><en>{1}, ripe</en><de>{1}, reif</de></text>
@@ -66,6 +68,7 @@
         <text name="lotse_noFieldThere"><en>There is no field here.</en><de>Hier ist kein Feld.</de></text>
         <text name="lotse_workChop"><en>Chop</en><de>Häckseln</de></text>
         <text name="lotse_workThresh"><en>Harvest</en><de>Dreschen</de></text>
+        <text name="lotse_workMow"><en>Mow</en><de>Mähen</de></text>
         <text name="lotse_noField"><en>No field where you may work.</en><de>Kein Feld, auf dem du arbeiten darfst.</de></text>
         <text name="lotse_would"><en>This rig would {1}</en><de>Dieses Gespann würde {1}</de></text>
         <text name="lotse_inOrder"><en>In the order: {1}</en><de>Im Auftrag: {1}</de></text>
@@ -78,11 +81,15 @@
         <text name="lotse_doHaul"><en>haul the crop away</en><de>abfahren</de></text>
         <text name="lotse_doTransfer"><en>take over from the combine</en><de>überladen</de></text>
         <text name="lotse_doEdge"><en>take over at the edge of the field</en><de>am Feldrand übernehmen</de></text>
+        <text name="lotse_doMow"><en>mow</en><de>mähen</de></text>
+        <text name="lotse_doRake"><en>rake the grass into swaths</en><de>das Gras zu Schwaden legen</de></text>
         <text name="lotse_doesChop"><en>chops</en><de>häckselt</de></text>
         <text name="lotse_doesThresh"><en>harvests</en><de>drischt</de></text>
         <text name="lotse_doesHaul"><en>hauls the crop away</en><de>fährt ab</de></text>
         <text name="lotse_doesTransfer"><en>takes over from the combine</en><de>überlädt</de></text>
         <text name="lotse_doesEdge"><en>takes over at the edge of the field</en><de>übernimmt am Feldrand</de></text>
+        <text name="lotse_doesMow"><en>mows</en><de>mäht</de></text>
+        <text name="lotse_doesRake"><en>rakes</en><de>schwadet</de></text>
         <text name="lotse_toField"><en>drives to the field</en><de>fährt zum Feld</de></text>
         <text name="lotse_waits"><en>waits</en><de>wartet</de></text>
         <text name="lotse_works"><en>at work</en><de>arbeitet</de></text>
@@ -91,9 +98,12 @@
         <text name="lotse_comesBack"><en>comes back</en><de>kommt zurück</de></text>
         <text name="lotse_noHarvesterChop"><en>A forage harvester is missing.</en><de>Es fehlt ein Häcksler.</de></text>
         <text name="lotse_noHarvesterThresh"><en>A combine is missing.</en><de>Es fehlt ein Drescher.</de></text>
+        <text name="lotse_noMower"><en>A mower is missing.</en><de>Es fehlt ein Mähwerk.</de></text>
+        <text name="lotse_noRake"><en>A rake is missing.</en><de>Es fehlt ein Schwader.</de></text>
         <text name="lotse_noUnloader"><en>Somebody to haul the crop away is missing.</en><de>Es fehlt ein Abfahrer.</de></text>
         <text name="lotse_noSilo"><en>No silo takes this crop.</en><de>Kein Silo nimmt das an.</de></text>
         <text name="lotse_nothingRipe"><en>Nothing is ripe on field {1}.</en><de>Auf Feld {1} steht nichts Reifes.</de></text>
+        <text name="lotse_nothingToMow"><en>There is no grass to mow on field {1}, and none lies mown there.</en><de>Auf Feld {1} steht kein Gras zum Mähen, und gemähtes liegt auch keins.</de></text>
         <text name="lotse_notYours"><en>You may not work on field {1}.</en><de>Auf Feld {1} darfst du nicht arbeiten.</de></text>
         <text name="lotse_rigTrouble"><en>{1}: {2}</en><de>{1}: {2}</de></text>
         <text name="lotse_rigNoUse"><en>{1} is of no use for this work.</en><de>{1} ist für diese Arbeit nicht zu gebrauchen.</de></text>
@@ -146,6 +156,7 @@
         <text name="lotse_troubleHarvesterTrailer"><en>A trailer hangs on the harvester: unhitch it.</en><de>Am Erntefahrzeug hängt ein Anhänger: Häng ihn ab.</de></text>
         <text name="lotse_troubleOther"><en>The Lotse cannot drive it.</en><de>Damit kann der Lotse nicht fahren.</de></text>
         <text name="lotse_whyOnlyChoppers"><en>Only forage harvesters are driven so far.</en><de>Bisher fährt der Lotse nur Häcksler.</de></text>
+        <text name="lotse_whyNoMowingYet"><en>The Lotse cannot drive mowers and rakes yet.</en><de>Mähwerke und Schwader fährt der Lotse noch nicht.</de></text>
         <text name="lotse_whyOnlyUnloadersJoin"><en>Only unloaders can join an order at work so far.</en><de>In einen laufenden Auftrag kommen bisher nur Abfahrer.</de></text>
         <text name="lotse_whyNotRunning"><en>The order is not at work.</en><de>Der Auftrag läuft nicht.</de></text>
         <text name="lotse_whyNeedsUnloader"><en>A chopper needs an unloader.</en><de>Ein Häcksler braucht einen Abfahrer.</de></text>
@@ -264,6 +275,8 @@
         <text name="lotse_kindCombine"><en>Combine</en><de>Drescher</de></text>
         <text name="lotse_kindUnloader"><en>Unloader</en><de>Abfahrer</de></text>
         <text name="lotse_kindAugerWagon"><en>Auger wagon</en><de>Überladewagen</de></text>
+        <text name="lotse_kindMower"><en>Mower</en><de>Mähwerk</de></text>
+        <text name="lotse_kindRake"><en>Rake</en><de>Schwader</de></text>
         <text name="input_LOTSE_OPEN"><en>Lotse: order</en><de>Lotse: Auftrag</de></text>
     </l10n>
 </modDesc>
