@@ -1,6 +1,6 @@
 --[[
 drive-lab - world.Grass (simulation: the field only)
-Copyright (C) 2026 fs25-ai-perf contributors
+Copyright (C) 2026 Lotse contributors
 License: GNU General Public License v3.0 or later, see LICENSE.
 
 Standing grass in squares of `cell` m (features/mowing.feature): the rectangle { x0, x1, z0, z1 }. A mower's tools cut what

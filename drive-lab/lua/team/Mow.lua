@@ -1,6 +1,6 @@
 --[[
 drive-lab - team.Mow (the mod side: the decisions)
-Copyright (C) 2026 fs25-ai-perf contributors
+Copyright (C) 2026 Lotse contributors
 License: GNU General Public License v3.0 or later, see LICENSE.
 
 How one mower goes over a field (features/mowing.feature, decided by the user 2026-12-18): round its edge first, as many

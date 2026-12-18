@@ -8,7 +8,7 @@ The user decided these. They are not suggestions; breaking them has cost real ti
 - Each session works on a branch of its own, made from the current `main` (`git log -1 main` first), in a worktree of its own.
 - Never commit to `main` directly and never merge into it with a merge commit.
 - Back to `main` only by rebase, and only when the user says so: rebase the branch onto the current `main`, run the whole
-  suite on the branch (`luajit drive-lab/tests/run.lua`, Pester included: all green), then `git merge --ff-only <branch>` on
+  suite on the branch (`tools/test-all.ps1`: every Lua and Pester test on all cores, all green), then `git merge --ff-only <branch>` on
   `main`. If that cannot fast-forward, stop and tell the user; do not make a merge commit.
 - Ask about bringing work back to `main` only after the suite is green on the branch.
 
