@@ -318,6 +318,30 @@ function TestGameVehicle:testATractorWithMowersFrontAndRear()
     lu.assertEquals({ other.kind, #other.tools, other.x }, { "mower", 2, 5 })
 end
 
+-- (folded for the road its markers are close together: the width the shop gives is the one it mows)
+function TestGameVehicle:testAFoldedMowerByTheWidthTheShopGives()
+    local env = mod()
+    local items = {
+        ["data/vehicles/kuhn/gmd8730/gmd8730.xml"] = { xmlFilename = "gmd8730", specs = nil },
+        ["data/vehicles/other/mower.xml"] = { specs = { workingWidth = { width = 9.4, minWidth = 9.4 },
+                                                        workingWidthConfig = { folding = { { width = 9.4 }, { width = 10.2 } } } } },
+    }
+    env.g_storeManager = { getItemByXMLFilename = function(_, name) return items[name] end }
+    env.StoreItemUtil = { loadSpecsFromXML = function(item)
+        item.specs = item.specs or { workingWidth = { width = 8.3, minWidth = 8.3 } }
+    end }
+    local v = tractor(env)
+    local m = mowerOn(env, v, 1, -2.3, 0, 1.8, 2.9)
+    m.configFileName = "data/vehicles/kuhn/gmd8730/gmd8730.xml"
+    lu.assertAlmostEquals(assert(env.Lotse.VehicleReader.new(v)).model.tools[1].width, 8.3, 1e-9)
+    -- a width of its own for the configuration it was bought with
+    m.configFileName, m.configurations = "data/vehicles/other/mower.xml", { folding = 2 }
+    lu.assertAlmostEquals(assert(env.Lotse.VehicleReader.new(v)).model.tools[1].width, 10.2, 1e-9)
+    -- not in the shop: as its markers have it
+    m.configFileName = "mods/unknown.xml"
+    lu.assertAlmostEquals(assert(env.Lotse.VehicleReader.new(v)).model.tools[1].width, 2.9, 1e-9)
+end
+
 function TestGameVehicle:testAMowerWithoutMarkersBySize()
     local env = mod()
     local v = tractor(env)

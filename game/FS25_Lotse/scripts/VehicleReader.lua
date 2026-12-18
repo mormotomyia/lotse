@@ -30,7 +30,8 @@ Where the numbers come from (names as in the game's scripts):
   load                 spec_fillUnit: where the game aims a chopper's pipe
   drop                 its discharge (Lotse.BunkerSilos.discharge): l/s and how wide, where it tips (a bunker silo)
   header               the attached cutter: its working width (getAIMarkers), its size
-  tools                a mower's (one that hangs on it, or itself): each by its AI markers (getAIMarkers), else its size
+  tools                a mower's (one that hangs on it, or itself): as wide as the shop says (storeData specs workingWidth),
+                       where it is by its AI markers (getAIMarkers), else its size
   roadSpeed            AutoDrive's speed limit for the vehicle, without AutoDrive its top speed
 Steering: the game turns every steered wheel in proportion to rotatedTime, so between straight ahead and full lock they
 do not agree on one centre. Its own getSteeringRotTimeByCurvature takes the wheel that gets there first; the others lag
@@ -281,10 +282,28 @@ local function rigOf(vehicle, centre, params, hung)
     return params
 end
 
---- a mower as a box of what it cuts (features/mowing.feature): by its AI markers, as the game's own helper has its working
---- width (AIImplement:getAIMarkers: left and right at its front edge, back behind); without them by its size
+--- the working width the shop gives for it (its storeData, Vehicle.loadSpecValueWorkingWidth; a configuration with a width of its
+--- own, loadSpecValueWorkingWidthConfig, the one it was bought with): the same folded or not. nil: not in the shop
+local function shopWidth(object)
+    if g_storeManager == nil or object.configFileName == nil then return nil end
+    local item = g_storeManager:getItemByXMLFilename(object.configFileName)
+    if item == nil then return nil end
+    StoreItemUtil.loadSpecsFromXML(item)
+    local specs = item.specs
+    if specs == nil then return nil end
+    for name, widths in pairs(specs.workingWidthConfig or {}) do
+        local chosen = object.configurations ~= nil and object.configurations[name] or nil
+        if chosen ~= nil and widths[chosen] ~= nil and widths[chosen].width ~= nil then return widths[chosen].width end
+    end
+    return specs.workingWidth ~= nil and specs.workingWidth.width or nil
+end
+
+--- a mower as a box of what it cuts (features/mowing.feature): as wide as the shop says (folded for the road, its markers are
+--- close together); where it is by its AI markers, as the game's own helper has it (AIImplement:getAIMarkers: left and right at
+--- its front edge, back behind); without them by its size
 local function toolOf(object, centre)
     local left, right, back
+    local wide = shopWidth(object)
     if object.getAIMarkers ~= nil then left, right, back = object:getAIMarkers() end
     if left ~= nil and right ~= nil then
         local lx, lz = at(left, centre)
@@ -295,10 +314,13 @@ local function toolOf(object, centre)
             local _, z = at(back, centre)
             bz = z
         end
-        return { ahead = ahead, depth = max(0.5, ahead - bz), width = abs(lx - rx), aside = (lx + rx) / 2 }
+        -- (to one side only where its markers say so unfolded: folded they may be anywhere)
+        local width = abs(lx - rx)
+        local aside = (wide == nil or abs(width - wide) < 0.3) and (lx + rx) / 2 or 0
+        return { ahead = ahead, depth = max(0.5, ahead - bz), width = wide or width, aside = aside }
     end
     local f, r, w = reach(object, centre)
-    return { ahead = f, depth = f - r, width = w, aside = 0 }
+    return { ahead = f, depth = f - r, width = wide or w, aside = 0 }
 end
 
 --- a tractor with mowers front and rear, or a self-propelled mower: its tools apart from its body

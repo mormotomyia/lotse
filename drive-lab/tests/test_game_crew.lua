@@ -146,6 +146,8 @@ function TestGameCrew:testAnOrderToMowDrivesARealMower()
     Vehicle.attach(game, tractor, base("kuhn/gmd8730/gmd8730", { "spec_mower" }), "implement")
     local reader = assert(env.Lotse.VehicleReader.new(tractor))
     lu.assertEquals(reader.model.kind, "mower")
+    -- (as wide as the shop says: 8.3 m, not the 3.15 m it is folded for the road)
+    lu.assertAlmostEquals(reader.model.tools[1].width, 8.3, 1e-9)
     local pose = { x = 75, z = -20, yaw = 0 }
     local motion = Vehicle.Motion.new(game, tractor, Vehicles.mower(pose, { tractor = "fendt1050", tools = reader.model.tools }), pose)
     local down = {}

@@ -18,7 +18,7 @@ fields with a crop, silos, and the player's vehicles with the abilities their ty
 
 Rebuilt, as the zip leaves it out: Field, FieldState:update, how far a fruit has grown (the foliage files are not read:
 ripe is state 7, ready for chopping 6, cut 9), UnloadingStation, AccessHandler (a farm gets to its own things and to
-those of nobody). Of the engine: a flat terrain (getTerrainHeightAtWorldPos: 0), what lies on the ground
+those of nobody), the shop (g_storeManager:getItemByXMLFilename, StoreItemUtil.loadSpecsFromXML: the working width only). Of the engine: a flat terrain (getTerrainHeightAtWorldPos: 0), what lies on the ground
 (DensityMapHeightUtil.getFillLevelAtArea, by the area's start corner: a field's lying), raycastAll (synchronous, level rays: it
 hits the end walls of bunker silos only, the nearest first, where the ray's collision mask has a bit of the wall's group;
 the callback returns true to go on to the next hit, as the game's PushHandTool:playerRaycastCallback has it; a ray
@@ -138,6 +138,18 @@ function Farm.install(game, folder)
         end
     end
     G.g_localPlayer.requestToEnterVehicle = function(_, vehicle) self.entered = vehicle end
+    -- (the shop: an item for each vehicle's file; its specs as Vehicle.loadSpecValueWorkingWidth reads them from it)
+    local items = {}
+    G.g_storeManager = { getItemByXMLFilename = function(_, name)
+        if name == nil then return nil end
+        items[name:lower()] = items[name:lower()] or { xmlFilename = name }
+        return items[name:lower()]
+    end }
+    G.StoreItemUtil = { loadSpecsFromXML = function(item)
+        if item.specs ~= nil then return end
+        local width = each(parse(item.xmlFilename), "workingWidth")[1]
+        item.specs = { workingWidth = width and { width = tonumber(width.text), minWidth = tonumber(width.attrs.minWidth or width.text) } or nil }
+    end }
 
     local function fieldAt(x, z)
         for _, f in ipairs(self.fields) do
