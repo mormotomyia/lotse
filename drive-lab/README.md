@@ -55,6 +55,8 @@ Tests:
 luajit drive-lab/tests/run.lua
 ```
 Red means broken: the suite asserts no timings, so a busy machine cannot turn it red.
+On all cores at once, together with the tests of the repository: `powershell -ExecutionPolicy Bypass -File
+tools/test-all.ps1` (README of the repository); `-Only headland` runs only the files whose name matches.
 
 Benchmarks (the time budgets, run on their own; plain `run.lua` does not run them):
 ```powershell

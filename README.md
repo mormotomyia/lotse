@@ -21,15 +21,24 @@ AutoDrive (MIT) keeps its copyright notice. `tests/lib/luaunit.lua` is under the
 | `docs/findings.md` | What stands out in the code of AutoDrive 3.0.1.4 / Courseplay 8.1.0.3. |
 | `docs/architecture.md` | Blueprint for the new mod. |
 | `tests/` | Lua and PowerShell tests, replicas of the game functions, test data. |
-| `tools/test.ps1` | Runs all tests. |
+| `tools/test-all.ps1` | Runs all tests (here and in drive-lab) on all cores at once. |
+| `tools/test.ps1` | Runs the tests here (not drive-lab's) one after the other. |
 
 ## Tests
 
 Work here is test-driven: no code without tests.
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\tools\test.ps1
+powershell -ExecutionPolicy Bypass -File .\tools\test-all.ps1
 ```
+
+`tools/test-all.ps1` runs every test of `tests/`, `features/`, `drive-lab/tests/` and the Pester tests, each file in a
+process of its own, as many at once as there are cores (`-Jobs 8` for fewer, e.g. while playing). A file that took long
+before is split by its test methods; the times are kept in `build/test-times.txt` of the main checkout, shared by all
+worktrees. A piece that fails runs once more without the others: green then is reported as "green only without the
+others" (some older tests measure wall-clock time), red again is red. A piece that takes longer than `-Timeout`
+(900 s) is stopped and counts as failed. `-Only <regex>` / `-Skip <regex>` pick pieces by file name. Logs:
+`build/test-run/`.
 
 - **Lua tests** (`tests/test_*.lua`) run with LuaJIT, which behaves like the Lua 5.1 in FS25 (`winget install DEVCOM.LuaJIT`).
   `tests/mocks/engine.lua` replicates the game functions (timers, console, text output, etc.).
