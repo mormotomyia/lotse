@@ -37,9 +37,9 @@ if (-not $lua) { throw 'luajit not found. Install with: winget install DEVCOM.Lu
 $shellExe = if ($onWindows) { 'powershell' } else { 'pwsh' }
 
 # --- the game's own Lua, for the checks against the game's code (as tools/test.ps1; skipped where there is no game)
-$gameSourceZip = Join-Path ${env:ProgramFiles(x86)} 'Steam\steamapps\common\Farming Simulator 25\sdk\debugger\gameSource.zip'
+$gameSourceZip = if (${env:ProgramFiles(x86)}) { Join-Path ${env:ProgramFiles(x86)} 'Steam\steamapps\common\Farming Simulator 25\sdk\debugger\gameSource.zip' } else { '' }
 $gameSource = "$root/build/gamesource"
-if (${env:ProgramFiles(x86)} -and (Test-Path $gameSourceZip)) {
+if ($gameSourceZip -and (Test-Path $gameSourceZip)) {
     $stamp = "$gameSource/stamp.txt"
     $zipStamp = (Get-Item $gameSourceZip).LastWriteTimeUtc.Ticks.ToString()
     if (-not (Test-Path $stamp) -or (Get-Content $stamp -Raw).Trim() -ne $zipStamp) {
