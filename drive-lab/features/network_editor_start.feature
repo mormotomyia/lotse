@@ -1,4 +1,3 @@
-@proposed
 Feature: The player starts the network editor alone and saves into the savegame
   The AutoDrive network editor is the drive-lab web page ("Netz bearbeiten", 2026-12-10). Decided by the user (2026-12-18): it
   stays a web page, there is no in-game mod. Up to now it needs Claude to start its server, and it saves only into
@@ -54,7 +53,7 @@ Feature: The player starts the network editor alone and saves into the savegame
       And the page says to close FS25 first, because AutoDrive would overwrite the edits on its next save
       And the edits stay in the page, so they can be saved after closing FS25
 
-  Rule: Proposed, for the user to decide
+  Rule: When the savegame changed meanwhile, and backups (decided 2026-12-18)
 
     Scenario: The game saved the savegame while the player was editing
       Given the player opened savegame3 in the editor
