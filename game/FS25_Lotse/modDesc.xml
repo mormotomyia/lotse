@@ -57,7 +57,14 @@
         <text name="lotse_orderChopBare"><en>Field {1} · chop</en><de>Feld {1} · häckseln</de></text>
         <text name="lotse_orderThreshBare"><en>Field {1} · harvest</en><de>Feld {1} · dreschen</de></text>
         <text name="lotse_noOrder"><en>No order yet</en><de>Noch kein Auftrag</de></text>
-        <text name="lotse_here"><en>Suggested: {1}</en><de>Vorschlag: {1}</de></text>
+        <text name="lotse_fieldIs"><en>Field {1} · {2} · {3}.{4} ha</en><de>Feld {1} · {2} · {3},{4} ha</de></text>
+        <text name="lotse_standsRipe"><en>{1}, ripe</en><de>{1}, reif</de></text>
+        <text name="lotse_standsGrowing"><en>{1}, not ripe yet</en><de>{1}, noch nicht reif</de></text>
+        <text name="lotse_standsNothing"><en>nothing to harvest</en><de>nichts zu ernten</de></text>
+        <text name="lotse_chooseFieldOnMap"><en>Choose the field on the map.</en><de>Wähle das Feld auf der Karte.</de></text>
+        <text name="lotse_noFieldThere"><en>There is no field here.</en><de>Hier ist kein Feld.</de></text>
+        <text name="lotse_workChop"><en>Chop</en><de>Häckseln</de></text>
+        <text name="lotse_workThresh"><en>Harvest</en><de>Dreschen</de></text>
         <text name="lotse_noField"><en>No field where you may work.</en><de>Kein Feld, auf dem du arbeiten darfst.</de></text>
         <text name="lotse_would"><en>This rig would {1}</en><de>Dieses Gespann würde {1}</de></text>
         <text name="lotse_inOrder"><en>In the order: {1}</en><de>Im Auftrag: {1}</de></text>
@@ -96,6 +103,7 @@
         <text name="lotse_noUse"><en>Nothing for the Lotse: it neither harvests nor carries a crop.</en><de>Damit kann der Lotse nichts anfangen: Es erntet nicht und fährt keine Ernte.</de></text>
         <text name="lotse_notLinked"><en>The Lotse cannot set off yet.</en><de>Losfahren kann der Lotse noch nicht.</de></text>
         <text name="lotse_sitsInNone"><en>You sit in no vehicle.</en><de>Du sitzt in keinem Fahrzeug.</de></text>
+        <text name="lotse_chooseField"><en>Choose field</en><de>Feld wählen</de></text>
         <text name="lotse_makeOrder"><en>Make order</en><de>Auftrag anlegen</de></text>
         <text name="lotse_putIn"><en>Put it in</en><de>In den Auftrag</de></text>
         <text name="lotse_takeOut"><en>Take it out</en><de>Herausnehmen</de></text>

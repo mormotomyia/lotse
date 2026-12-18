@@ -64,21 +64,6 @@ function TestPlaces:testWhatThereIsToHaul()
     lu.assertFalse(Places.fits("thresh", GRASS))
 end
 
-function TestPlaces:testTheFieldTheRigStandsOn()
-    local fields = { square(1, 0, 0, MAIZE), square(2, 200, 0, nil), square(3, 600, 0, SOY) }
-    lu.assertEquals(Places.field(fields, 10, 40, "chopper").id, 1)
-    lu.assertEquals(Places.field(fields, 170, 0, "chopper").id, 2, "also with nothing on it")
-end
-
-function TestPlaces:testOtherwiseTheNearestOne()
-    local fields = { square(1, 0, 0, MAIZE), square(2, 200, 0, nil), square(3, 600, 0, SOY) }
-    -- 30 m beside field 2, but there is nothing to harvest; a combine has nearer field 3 and maize on field 1
-    lu.assertEquals(Places.field(fields, 280, 0, "chopper").id, 1)
-    lu.assertEquals(Places.field(fields, 500, 0, "combine").id, 3)
-    lu.assertEquals(Places.field({ fields[2] }, 500, 0, "combine").id, 2)
-    lu.assertNil(Places.field({}, 0, 0, "combine"))
-end
-
 function TestPlaces:testHowFarAFieldIs()
     local field = square(1, 0, 0)
     lu.assertEquals(Places.distance(field, 0, 0), 0)

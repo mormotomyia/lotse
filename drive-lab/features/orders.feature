@@ -24,14 +24,35 @@ Feature: An order: a field, what is to be done there, and the vehicles for it
     Then the Lotse shows which rig it is and what it would do in that order
     And with one press it belongs to the order
 
-  Scenario: A new order  [TestDesk.testANewOrderForTheFieldAtTheRig, TestDesk.testTheWorkFollowsFromTheHarvester, TestDesk.testNoFieldWhereHeMayWork, TestPlaces.testTheFieldTheRigStandsOn, TestPlaces.testOtherwiseTheNearestOne]
+  # (the user, 2026-12-18, after the first version in the game: no suggested field. "Vorschlag: Feld 1" tells him nothing,
+  #  he cannot see where field 1 is. He chooses the field himself, on the big map, as he sets a helper's target there)
+  Scenario: The player chooses the field on the map  [TestDesk.testNoFieldUntilHeChoosesOne, TestDesk.testANewOrderForTheFieldHeChose, TestDesk.testWhatStandsOnTheField, TestGameWindows.testChoosingTheField]
     Given there is no order yet
     When the player opens the window in a rig
-    Then the Lotse suggests one for the field the rig stands on, otherwise for the nearest one with something for it to
-      harvest, only where the player may work
-    And what is done there follows from the harvester and the crop
+    Then no field is chosen, and none is suggested
+    And a button opens the big map of the game, with all fields and their numbers, and where his rig stands
+    When he clicks a field on it
+    Then he is back in the window, and it shows that field: its number, what stands on it, whether it is ripe, its size
+    And the work that follows from the harvester and the crop
     And with one press the order is there and the rig in it
-    And when the last rig is taken out, there is no order any more
+    And when the last rig is taken out, there is no order any more; the field stays chosen
+
+  Scenario: A place on the map that is no field for him  [TestDesk.testNoFieldThere, TestDesk.testAFieldHeMayNotWorkOn, TestDesk.testWhatTheMapSaysOfAField]
+    When he clicks where there is no field, or a field he may not work on
+    Then the map says so, in plain words, and he can click another one
+
+  # (the user, 2026-12-18: "dann kann ich das trotzdem nochmal einstellen")
+  Scenario: He can change the work  [TestDesk.testTheWorkFollowsFromTheHarvester, TestDesk.testHeChangesTheWork]
+    Given a field with wheat, which can be threshed or chopped
+    When no harvester decides it yet (he sits in a tipper, and no harvester is in the order)
+    Then he can switch between threshing and chopping
+    And as soon as a harvester decides it (it is in the order, or he sits in it), only its work is offered
+    And a crop that can only be chopped (or only threshed) offers only that
+
+  Scenario: Another field before the order is at work  [TestDesk.testAnotherFieldForTheOrder]
+    Given an order that is not at work yet
+    Then he can choose another field on the map; the rigs stay in the order
+    And while it is at work the field cannot be changed
 
   Scenario: All rigs in a list, each with a name  [TestDesk.testTheList, TestDesk.testANameFromAutoDrive]
     Given several rigs of the same kind

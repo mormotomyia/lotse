@@ -36,7 +36,7 @@ local MAIZE = { name = "MAIZE", title = "Mais", chopped = "CHAFF", threshed = "M
 local WHEAT = { name = "WHEAT", title = "Weizen", chopped = "CHAFF", threshed = "WHEAT" }
 
 local function field(id, x, crop)
-    return { id = id, name = tostring(id), x = x, z = 0, crop = crop, points = { { x = x - 50, z = -50 }, { x = x + 50, z = -50 },
+    return { id = id, name = tostring(id), x = x, z = 0, crop = crop, area = 1, points = { { x = x - 50, z = -50 }, { x = x + 50, z = -50 },
              { x = x + 50, z = 50 }, { x = x - 50, z = 50 } } }
 end
 
@@ -78,10 +78,12 @@ local function world()
     }
 end
 
+--- field 12 (maize) chosen on the map, unless q.field says another one, or false: none
 local function desk(q)
     q = q or {}
     local d = Desk.new({ words = KINDS, crews = q.crews or crews(), saved = q.saved })
     d:look(q.world or world())
+    if q.field ~= false then d:chooseField(q.field or 12) end
     return d
 end
 
@@ -136,37 +138,78 @@ function TestDesk:testTheRigHeSitsIn()
     lu.assertEquals(d:window().with, { "Häcksler 1" })
 end
 
--- Scenario: A new order
-function TestDesk:testANewOrderForTheFieldAtTheRig()
-    local d = desk()
+-- Scenario: The player chooses the field on the map
+function TestDesk:testNoFieldUntilHeChoosesOne()
+    local d = desk({ field = false })
     local w = sit(d, "j")
-    lu.assertEquals(say(w.order), "Vorschlag: Feld 12 · Mais häckseln")
-    lu.assertEquals(say(w.rig.doing), "Dieses Gespann würde häckseln")
-    lu.assertEquals(pressable(w), { first = "Auftrag anlegen", rename = "Umbenennen", rigs = "Gespanne" })
-    d:press("first")
-    w = d:window()
-    lu.assertEquals(say(w.order), "Feld 12 · Mais häckseln")
-    lu.assertEquals(w.with, { "Häcksler 1" }, "the rig is in it at once")
-    -- the last one out: no order any more
-    d:press("first")
-    lu.assertEquals(say(d:window().order), "Vorschlag: Feld 12 · Mais häckseln")
+    lu.assertNil(w.field, "none is suggested, not even the one the chopper stands on")
+    lu.assertNil(w.work)
+    lu.assertEquals(say(w.order), "Noch kein Auftrag")
+    lu.assertEquals(notes(w), { "Wähle das Feld auf der Karte." })
+    lu.assertEquals(pressable(w), { field = "Feld wählen", rename = "Umbenennen", rigs = "Gespanne" })
+    lu.assertEquals({ d:press("field") }, { "chooseField", "j" }, "the game part opens the map")
+    lu.assertNil(sit(d, "l").field, "nor the one the combine stands on")
 end
 
-function TestDesk:testTheWorkFollowsFromTheHarvester()
+function TestDesk:testANewOrderForTheFieldHeChose()
+    local d = desk({ field = false })
+    sit(d, "j")
+    lu.assertTrue(d:chooseField(13))
+    local w = d:window()
+    lu.assertEquals(say(w.field), "Feld 13 · Weizen, reif · 1,0 ha")
+    lu.assertEquals(say(w.order), "Feld 13 · Weizen häckseln", "the chopper decides the work")
+    lu.assertEquals(say(w.rig.doing), "Dieses Gespann würde häckseln")
+    lu.assertEquals(notes(w), {})
+    lu.assertEquals(pressable(w), { first = "Auftrag anlegen", field = "Feld wählen", rename = "Umbenennen", rigs = "Gespanne" })
+    d:press("first")
+    w = d:window()
+    lu.assertEquals(w.with, { "Häcksler 1" }, "the rig is in it at once")
+    lu.assertEquals(say(w.order), "Feld 13 · Weizen häckseln")
+    -- the last one out: no order any more, the field stays chosen
+    d:press("first")
+    lu.assertNil(d.order)
+    w = d:window()
+    lu.assertEquals(say(w.field), "Feld 13 · Weizen, reif · 1,0 ha")
+    lu.assertEquals(pressable(w).first, "Auftrag anlegen")
+end
+
+function TestDesk:testWhatStandsOnTheField()
     local d = desk()
-    lu.assertEquals(say(sit(d, "l").order), "Vorschlag: Feld 13 · Weizen dreschen")
-    -- an order made with a tipper, for maize: to be chopped, until a combine comes into it
-    d.world.rigs[#d.world.rigs + 1] = { id = "t", machine = "Tipper", kind = "tipper", capacity = 30000, x = 10, z = 0 }
-    sit(d, "t")
-    d:press("first")
-    lu.assertEquals(say(d:window().order), "Feld 12 · Mais häckseln")
-    lu.assertEquals(say(sit(d, "l").rig.doing), "Dieses Gespann würde dreschen")
-    d:press("first")
-    lu.assertEquals(say(d:window().order), "Feld 12 · Mais dreschen")
-    -- now it has one: a chopper is of no use there
-    local w = sit(d, "j")
-    lu.assertEquals(notes(w)[1], "Dieses Gespann ist für diese Arbeit nicht zu gebrauchen.")
-    lu.assertNil(pressable(w).first)
+    lu.assertEquals(say(sit(d, "j").field), "Feld 12 · Mais, reif · 1,0 ha")
+    lu.assertEquals(say(d:window().field, "en"), "Field 12 · Mais, ripe · 1.0 ha")
+    d.world.fields[1].crop, d.world.fields[1].growing, d.world.fields[1].area = nil, "Mais", 8.46
+    d:look(d.world)
+    lu.assertEquals(say(d:window().field), "Feld 12 · Mais, noch nicht reif · 8,5 ha")
+    d.world.fields[1].growing = nil
+    d:look(d.world)
+    lu.assertEquals(say(d:window().field), "Feld 12 · nichts zu ernten · 8,5 ha")
+end
+
+-- Scenario: A place on the map that is no field for him
+function TestDesk:testNoFieldThere()
+    local d = desk({ field = false })
+    sit(d, "j")
+    local ok, why = d:chooseField(nil)
+    lu.assertFalse(ok)
+    lu.assertEquals(say(why), "Hier ist kein Feld.")
+    lu.assertNil(d:window().field)
+end
+
+function TestDesk:testAFieldHeMayNotWorkOn()
+    local d = desk()
+    sit(d, "j")
+    local ok, why = d:chooseField(99)
+    lu.assertFalse(ok)
+    lu.assertEquals(say(why), "Auf Feld 99 darfst du nicht arbeiten.")
+    lu.assertEquals(say(d:window().field), "Feld 12 · Mais, reif · 1,0 ha", "the one chosen before stays")
+end
+
+-- what the map says of the place under the mouse, before he clicks
+function TestDesk:testWhatTheMapSaysOfAField()
+    local d = desk({ field = false })
+    lu.assertEquals(say(d:fieldText(13)), "Feld 13 · Weizen, reif · 1,0 ha")
+    lu.assertEquals(say(d:fieldText(99)), "Auf Feld 99 darfst du nicht arbeiten.")
+    lu.assertEquals(say(d:fieldText(nil)), "Hier ist kein Feld.")
 end
 
 function TestDesk:testNoFieldWhereHeMayWork()
@@ -178,6 +221,77 @@ function TestDesk:testNoFieldWhereHeMayWork()
     lu.assertNil(pressable(w).first)
 end
 
+-- Scenario: He can change the work
+--- the works of the window, as the player reads them
+local function works(w)
+    local out = { chosen = w.work.chosen, fixed = w.work.fixed, names = {} }
+    for n, text in ipairs(w.work.names) do out.names[n] = say(text) end
+    return out
+end
+
+local function tipper(d)
+    d.world.rigs[#d.world.rigs + 1] = { id = "t", machine = "Tipper", kind = "tipper", capacity = 30000, x = 10, z = 0 }
+    d:look(d.world)
+end
+
+function TestDesk:testTheWorkFollowsFromTheHarvester()
+    local d = desk({ field = 13 })
+    lu.assertEquals(say(sit(d, "l").order), "Feld 13 · Weizen dreschen")
+    lu.assertEquals(works(d:window()), { names = { "Dreschen" }, chosen = 1, fixed = true })
+    -- an order made with a tipper, for maize: to be chopped, until a combine comes into it
+    d:chooseField(12)
+    tipper(d)
+    sit(d, "t")
+    d:press("first")
+    lu.assertEquals(say(d:window().order), "Feld 12 · Mais häckseln")
+    lu.assertEquals(say(sit(d, "l").rig.doing), "Dieses Gespann würde dreschen")
+    d:press("first")
+    lu.assertEquals(say(d:window().order), "Feld 12 · Mais dreschen")
+    lu.assertEquals(works(d:window()), { names = { "Dreschen" }, chosen = 1, fixed = true })
+    -- now it has one: a chopper is of no use there
+    local w = sit(d, "j")
+    lu.assertEquals(notes(w)[1], "Dieses Gespann ist für diese Arbeit nicht zu gebrauchen.")
+    lu.assertNil(pressable(w).first)
+end
+
+function TestDesk:testHeChangesTheWork()
+    local d = desk({ field = 13 })
+    tipper(d)
+    local w = sit(d, "t")
+    lu.assertEquals(works(w), { names = { "Häckseln", "Dreschen" }, chosen = 2, fixed = false })
+    d:chooseWork(1)
+    lu.assertEquals(say(d:window().order), "Feld 13 · Weizen häckseln")
+    d:press("first")
+    lu.assertEquals(say(d:window().order), "Feld 13 · Weizen häckseln", "the order is made with his choice")
+    d:chooseWork(2)
+    lu.assertEquals(say(d:window().order), "Feld 13 · Weizen dreschen", "no harvester in it decides yet")
+    -- a chopper comes into it: it decides
+    sit(d, "j")
+    d:press("first")
+    lu.assertEquals(works(sit(d, "t")), { names = { "Häckseln" }, chosen = 1, fixed = true })
+    lu.assertEquals(say(d:window().order), "Feld 13 · Weizen häckseln")
+    -- a crop that can only be chopped offers only that
+    d = desk()
+    tipper(d)
+    d.world.fields[1].crop = { name = "GRASS", title = "Gras", chopped = "GRASS_WINDROW" }
+    d:look(d.world)
+    lu.assertEquals(works(sit(d, "t")), { names = { "Häckseln" }, chosen = 1, fixed = true })
+end
+
+-- Scenario: Another field before the order is at work
+function TestDesk:testAnotherFieldForTheOrder()
+    local d = made()
+    lu.assertTrue(d:chooseField(13))
+    local w = d:window()
+    lu.assertEquals(say(w.order), "Feld 13 · Weizen häckseln")
+    lu.assertEquals(w.with, { "Häcksler 1", "Abfahrer 1" }, "the rigs stay in it")
+    d:press("start")
+    lu.assertEquals(d.order.state, "running")
+    lu.assertNil(pressable(d:window()).field)
+    lu.assertFalse((d:chooseField(12)))
+    lu.assertEquals(d.order.field.id, 13)
+end
+
 -- Scenario: A rig that cannot be used says why
 function TestDesk:testARigThatCannotBeUsed()
     local d = made()
@@ -187,7 +301,7 @@ function TestDesk:testARigThatCannotBeUsed()
     w = sit(d, "loader")
     lu.assertEquals({ w.rig.name, w.rig.machine }, { "TORION 1914", "" }, "no name for what is no rig")
     lu.assertEquals(notes(w), { "Damit kann der Lotse nichts anfangen: Es erntet nicht und fährt keine Ernte." })
-    lu.assertEquals(pressable(w), { start = "Start", rigs = "Gespanne" })
+    lu.assertEquals(pressable(w), { field = "Feld wählen", start = "Start", rigs = "Gespanne" })
     w = sit(d, nil)
     lu.assertEquals(notes(w), { "Du sitzt in keinem Fahrzeug." })
     lu.assertNil(w.rig.name)
@@ -236,7 +350,7 @@ function TestDesk:testNothingToHarvestNoSiloNotHisField()
     d:look(d.world)
     lu.assertEquals(notes(d:window()), { "Auf Feld 12 darfst du nicht arbeiten." })
     -- (and for a combine)
-    d = desk()
+    d = desk({ field = 13 })
     d.world.rigs[4].kind = "augerWagon"
     sit(d, "l")
     d:press("first")

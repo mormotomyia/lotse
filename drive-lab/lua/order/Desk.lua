@@ -15,10 +15,14 @@ desk:look(world)           what there is now; before anything else, and again wh
              sitsIn = id or nil
              fields = { ... }, silos = { ... }          as order.Places takes them; fields: where the player may work }
 desk:window() -> the window, desk:list() -> the list (both below)
-desk:press(button) -> "enter", id / "rename", id / "rigs" / "askStop" for what only the game part can do, or nil
+desk:press(button) -> "enter", id / "rename", id / "rigs" / "askStop" / "chooseField" for what only the game part can do, or nil
 desk:stop()                ends the running order: after "askStop", once the player has said yes
 desk:rename(id, name) -> true, or false: that is no name
 desk:chooseSilo(n)         the n-th of window().silo.names
+desk:chooseField(id) -> true, or false and why (a text)     the field clicked on the map (its id; nil: no field there),
+                           while no order is at work. There is no suggested field (the user, 2026-12-18)
+desk:fieldText(id) -> text what the map says of the field under the mouse
+desk:chooseWork(n)         the n-th of window().work.names
 desk:update(dt) -> messages for the player: { text ... }
 desk:saved() -> what is kept with the savegame: plain data; desk:resume() once after loading, after the first look()
 
@@ -26,9 +30,12 @@ A text is { key, argument ... }: a key of Desk.TEXTS and strings, numbers or tex
 puts it together, get(key) gives the words in the player's language.
 
 window() = { rig = { name (nil: he sits in none), machine, doing = text }, order = text, with = the names of those in it,
+             field = text (its name, what stands there, its size) or nil: none chosen,
+             work = { names (texts), chosen, fixed (only one, or it cannot be changed now) } or nil,
              silo = { names (texts: name and how far), chosen, fixed (it cannot be changed now) } or nil,
              notes = { text ... } (why something is not possible),
              buttons = { [button] = { text, on (can be pressed) } } }        one that is not there has no entry
+   field   choose the field on the map (press -> "chooseField": the game part opens it), while no order is at work
    first   what one does with the rig one sits in: make an order with it, put it in (also while it runs, not a
            harvester), take it out (not while it runs), pause it, let it go on
    start   start, stop          replace   the next one takes the place of this paused one at once
@@ -67,7 +74,11 @@ Desk.STATES = { "toField", "waits", "works", "toSilo", "unloads", "comesBack" }
 --- every text the windows can show (game/FS25_Lotse/modDesc.xml has them in all languages, with "lotse_" before the key)
 Desk.TEXTS = {
     -- the order: {1} the field, {2} what stands there
-    "orderChop", "orderThresh", "orderChopBare", "orderThreshBare", "noOrder", "noField", "here",
+    "orderChop", "orderThresh", "orderChopBare", "orderThreshBare", "noOrder", "noField",
+    -- the field chosen on the map: {1} its name, {2} what stands there, {3},{4} its size in ha
+    "fieldIs", "standsRipe", "standsGrowing", "standsNothing", "chooseFieldOnMap", "noFieldThere",
+    -- the work, as it can be chosen
+    "workChop", "workThresh",
     -- what a rig would do, what it does
     "would", "inOrder", "free", "pausedFor", "replaced", "paused",
     "doChop", "doThresh", "doHaul", "doTransfer", "doEdge", "doesChop", "doesThresh", "doesHaul", "doesTransfer", "doesEdge",
@@ -78,7 +89,7 @@ Desk.TEXTS = {
     -- a silo: {1} its name, {2} how far it is (m)
     "siloAt",
     -- the buttons
-    "makeOrder", "putIn", "takeOut", "pause", "goOn", "replaceNow", "start", "stop", "rename", "rigs",
+    "chooseField", "makeOrder", "putIn", "takeOut", "pause", "goOn", "replaceNow", "start", "stop", "rename", "rigs",
     -- messages, the question before a running order is ended
     "done", "askStop",
 }
@@ -234,12 +245,74 @@ end
 -- what can be pressed
 ---------------------------------------------------------------------------------------------------------------------
 
+--- the field the player chose on the map, while he may work on it
+function Desk:chosenField()
+    return self.chosen ~= nil and byId(self.world.fields, self.chosen.id) or nil
+end
+
+--- what a harvester does
+local HARVESTS = { chopper = "chop", combine = "thresh" }
+
+--- the works that can be chosen, and the one chosen: a harvester in the order decides it, otherwise the one he sits in
+--- while there is no order; otherwise whatever the crop gives (features/orders.feature: He can change the work)
+function Desk:works(rig)
+    local order, crop, current, decided = self.order, nil, nil, nil
+    if order then
+        crop, current = order.crop, order.work
+        for _, r in ipairs(order.rigs) do if order:roleOf(r.id) == "harvest" then decided = order.work end end
+    else
+        local field = self:chosenField()
+        crop, current = field and field.crop, self.chosen and self.chosen.work
+        if rig and HARVESTS[rig.kind] then decided = Places.work(rig.kind, crop) end
+    end
+    if decided then return { decided }, 1 end
+    local list = {}
+    if crop and crop.chopped then list[#list + 1] = "chop" end
+    if crop and crop.threshed then list[#list + 1] = "thresh" end
+    local work = current or Places.work(rig and rig.kind, crop) or "chop"
+    if #list == 0 then list = { work } end
+    for n, w in ipairs(list) do if w == work then return list, n end end
+    return list, 1
+end
+
 --- the order that would be made with this rig: { field, work, role }, or nil and why
 function Desk:offer(rig)
-    local field = Places.field(self.world.fields, rig.x, rig.z, rig.kind)
-    if not field then return nil, { "noField" } end
-    local work = Places.work(rig.kind, field.crop)
+    local field = self:chosenField()
+    if not field then return nil, #self.world.fields == 0 and { "noField" } or { "chooseFieldOnMap" } end
+    local list, n = self:works(rig)
+    local work = list[n]
     return { field = field, work = work, role = Order.new({ field = field, work = work }):wouldDo(rig) }
+end
+
+--- the field clicked on the map (its id, nil: no field there) -> true, or false and why
+function Desk:chooseField(id)
+    local order = self.order
+    if order and order.state ~= "ready" then return false end
+    if id == nil then return false, { "noFieldThere" } end
+    local field = byId(self.world.fields, id)
+    if not field then return false, { "notYours", tostring(id) } end
+    self.chosen = { id = id }
+    if order then
+        order.field, order.crop = field, field.crop
+        local list, n = self:works(nil)
+        if not Places.fits(order.work, field.crop) then order:setWork(list[n]) end
+        self:refresh()
+    end
+    return true
+end
+
+--- the n-th of window().work.names
+function Desk:chooseWork(n)
+    local order = self.order
+    if order and order.state ~= "ready" then return end
+    local list = self:works(self.rigs[self.world.sitsIn])
+    if #list < 2 or not list[n] then return end
+    if order then
+        order:setWork(list[n])
+        self:refresh()
+    elseif self.chosen then
+        self.chosen.work = list[n]
+    end
 end
 
 --- a harvester decides what is done, if there is none in the order that does it: the work it would have then
@@ -296,6 +369,7 @@ end
 function Desk:make(rig)
     local offer = self:offer(rig)
     if not offer or not offer.role then return end
+    self.chosen.work = offer.work
     self.order = Order.new({ field = offer.field, work = offer.work })
     self.order:add({ id = rig.id, kind = rig.kind, capacity = rig.capacity })
     self:refresh()
@@ -326,10 +400,13 @@ function Desk:putIn(rig)
     self:refresh()
 end
 
---- the last one out: there is no order any more
+--- the last one out: there is no order any more; its field stays chosen
 function Desk:takeOut(id)
-    self.order:remove(id)
-    if #self.order.rigs == 0 then self.order = nil end
+    local order = self.order
+    order:remove(id)
+    if #order.rigs == 0 then
+        self.order, self.chosen = nil, { id = order.field.id, work = order.work }
+    end
 end
 
 function Desk:start()
@@ -406,6 +483,7 @@ function Desk:buttons()
         return out
     end
     if rig and rig.kind then out.rename = { { "rename" }, true, "rename" } end
+    out.field = { { "chooseField" }, true, "chooseField" }
     local usable = rig ~= nil and rig.kind ~= nil and rig.trouble == nil
     if order then
         out.start = { { "start" }, #self:obstacles() == 0, self.start }
@@ -451,6 +529,30 @@ local function metres(field, silo)
     return math.floor(math.sqrt((silo.x - field.x) ^ 2 + (silo.z - field.z) ^ 2) / 10 + 0.5) * 10
 end
 
+--- the field as the window shows it: its name, what stands there, its size
+local function fieldLine(field)
+    local stands = field.crop and { "standsRipe", field.crop.title or field.crop.name }
+        or field.growing and { "standsGrowing", field.growing } or { "standsNothing" }
+    local tenths = math.floor((field.area or 0) * 10 + 0.5)
+    return { "fieldIs", field.name, stands, math.floor(tenths / 10), tenths % 10 }
+end
+
+--- the works to choose from, as the window shows them
+function Desk:workChoice(rig)
+    local list, n = self:works(rig)
+    local out = { names = {}, chosen = n, fixed = #list < 2 or (self.order ~= nil and self.order.state ~= "ready") }
+    for i, work in ipairs(list) do out.names[i] = { work == "chop" and "workChop" or "workThresh" } end
+    return out
+end
+
+--- what the map says of the field there (its id, nil: none), before he clicks
+function Desk:fieldText(id)
+    if id == nil then return { "noFieldThere" } end
+    local field = byId(self.world.fields, id)
+    if not field then return { "notYours", tostring(id) } end
+    return fieldLine(field)
+end
+
 function Desk:window()
     local order, rig = self.order, self.rigs[self.world.sitsIn]
     local out = { rig = {}, notes = {}, buttons = {}, with = {} }
@@ -475,6 +577,7 @@ function Desk:window()
     end
     if order then
         out.order = titleOf(order.work, order.field, order.crop)
+        out.field, out.work = fieldLine(order.field), self:workChoice(rig)
         for _, r in ipairs(order.rigs) do out.with[#out.with + 1] = self:nameOf(r.id) end
         if rig and rig.kind and not isIn and not rig.trouble and order.state == "ready" then
             local role, work = self:wouldDo(rig)
@@ -493,10 +596,12 @@ function Desk:window()
         if order.state == "ready" then for _, text in ipairs(self:obstacles()) do note(text) end end
     else
         out.order = { "noOrder" }
+        local field = self:chosenField()
+        if field then out.field, out.work = fieldLine(field), self:workChoice(rig) end
         if rig and rig.kind and not rig.trouble then
             local offer, why = self:offer(rig)
             if offer then
-                out.order = { "here", titleOf(offer.work, offer.field, offer.field.crop) }
+                out.order = titleOf(offer.work, offer.field, offer.field.crop)
                 if offer.role then out.rig.doing = { "would", { "do" .. word(offer.work, offer.role) } } else note({ "noRoleHere" }) end
             else
                 note(why)
