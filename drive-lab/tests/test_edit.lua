@@ -874,3 +874,47 @@ function TestEditCli:testABrokenRequestIsAnError()
     local r = runEdit(net():xml(), nil)
     lu.assertNotNil(r.error)
 end
+
+---------------------------------------------------------------------------------------------------------------------
+-- "Punkte setzen" (asked for by the user 2026-12-18): a click on empty ground puts a node there, linked from the one
+-- before it (a chain); features/network_editor_toolbar.feature
+---------------------------------------------------------------------------------------------------------------------
+
+TestEditPlacing = {}
+
+function TestEditPlacing:testANodeOnItsOwn()
+    local n = net()
+    n:lane({ { 0, 0 }, { 0, 10 } })
+    local g = n:graph()
+    local r = ADEdit.replay(g, { { op = "node", x = 50, z = 60 } })
+    lu.assertNil(r[1].error)
+    local id = r[1].created[1]
+    lu.assertEquals(id, 3)
+    lu.assertEquals(g.byId[id].x, 50)
+    lu.assertEquals(g.byId[id].z, 60)
+    lu.assertEquals(#g.byId[id].out + #g.byId[id].incoming, 0)
+end
+
+function TestEditPlacing:testAChainLinkedFromTheOneBefore()
+    local n = net()
+    local a = n:node(0, 0)
+    local g = n:graph()
+    local r = ADEdit.replay(g, {
+        { op = "node", x = 0, z = 10, from = a, kind = "one" },
+        { op = "node", x = 0, z = 20, from = 2, kind = "dual" },
+    })
+    lu.assertEquals(r[1].created, { 2 })
+    lu.assertEquals(r[2].created, { 3 })
+    lu.assertEquals(AD.edgeKind(g, a, 2), "one")
+    lu.assertNil(AD.edgeKind(g, 2, a))
+    lu.assertEquals(AD.edgeKind(g, 2, 3), "dual")
+end
+
+function TestEditPlacing:testFromANodeThatIsNotThereChangesNothing()
+    local n = net()
+    n:node(0, 0)
+    local g = n:graph()
+    local r = ADEdit.replay(g, { { op = "node", x = 5, z = 5, from = 99 } })
+    lu.assertNotNil(r[1].error)
+    lu.assertNil(g.byId[2])
+end

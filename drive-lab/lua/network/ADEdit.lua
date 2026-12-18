@@ -1632,6 +1632,13 @@ end
 
 local OPS = {
     road = function(g, op) return ADEdit.road(g, op) end,
+    node = function(g, op)
+        -- a node of its own at x, z; with `from`, linked from that one (kind: "one" default, "dual", "reverse")
+        if op.from ~= nil and not g.byId[op.from] then error("keinen Punkt " .. tostring(op.from), 0) end
+        local id = ADEdit.addNode(g, op.x, op.z, op.flags or 0)
+        if op.from ~= nil then ADEdit.link(g, op.from, id, op.kind or "one") end
+        return { created = { id } }
+    end,
     move = function(g, op) ADEdit.moveNode(g, op.id, op.x, op.z); return {} end,
     delete = function(g, op) ADEdit.deleteNodes(g, op.nodes or { op.id }); return {} end,
     deleteEdge = function(g, op) ADEdit.unlink(g, op.a, op.b); return {} end,
@@ -1647,7 +1654,7 @@ local OPS = {
     end,
 }
 
---- one operation { op = "road" | "move" | "delete" | "deleteEdge" | "link" | "edgeKind" | "marker" | "unmarker" |
+--- one operation { op = "road" | "node" | "move" | "delete" | "deleteEdge" | "link" | "edgeKind" | "marker" | "unmarker" |
 --- "split" | "repair" | "flags", ... }: its result ({ created, warnings, ... })
 function ADEdit.apply(g, op)
     local f = OPS[op.op]
