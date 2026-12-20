@@ -28,6 +28,7 @@ Alone.send(crew, k), once that is done -> true, or "later" (nothing will do now)
 Alone.update(crew, i, cut, intoRow, dt): has it come up, does it look for another place
 Alone.speed(crew, i, along) -> the most it may drive (m/s); along: the chopper's place along its row
 Alone.isTooEarly(crew, k): it may not go into its row before the crew is in it
+Alone.roundIn(crew, i, cut) -> s until the crew, in row i of the headland's first round, comes back to the gate's side of the field
 Alone.from(crew, k) -> where it stands as the beginning of another way: on the field, or in its lane before the gate; else nil
 Alone.isWaiting(crew, i): does the one called stand where it waits for them beside row i -> it, or nil
 ]]
@@ -48,6 +49,7 @@ Alone.DEFAULTS = {
     roomBehind = 45,                -- m that are cut of the headland's first row behind the crew where it comes onto the lane
     lastPlace = 45,                 -- m before the end of a row: later than that the turn is not worked out again
     comesIn = 14,                   -- m behind its place at the pipe it comes onto the lane, if nobody is there
+    nearer = { 5, 9 },              -- ... or so much nearer to its place, where that is no way
     behindFrom = 20,                -- m into the row it comes onto the lane behind them
     upTo = 12,                      -- m behind its place behind the one at the pipe: it has come up
     clearBehind = 15,               -- m more than rule A's gap it comes onto the lane behind the one at the pipe, several crews
@@ -58,6 +60,9 @@ Alone.DEFAULTS = {
     again = 5, tries = 4,           -- s until it looks again; so often, then home
     further = { 0, 1 / 3, 2 / 3, 1 },   -- where beside the next rows it may wait: as near to their beginning as it can, ...
     aligned = math.cos(math.rad(6)),
+    clearOfGate = 30,               -- m from the gate on the field it may stand
+    waitsBefore = 18,               -- ... and in its lane of the track before the gate, by a road of the network (that track is
+                                    -- 19 to 30 m long: network.FieldAccess, there one waits)
 }
 
 local huge, max, min, abs = math.huge, math.max, math.min, math.abs
@@ -81,9 +86,24 @@ function Alone.turnTakes(r, v)
     return D.turnTakes + max(0, abs(r.uNext or 0) - D.turnsWithin) / v
 end
 
+--- s until the crew, in row i of the headland's first round, cut to `cut`, has gone round and comes to the row by the gate
+--- again (the round's last one); huge: it is in that one already. Whoever is sent round behind it has to be gone from there by then: else
+--- they come up behind him in the one lane there is
+function Alone.roundIn(crew, i, cut)
+    local rows, v, seconds = crew.rows.rows, crew.chopperWay.speed, 0
+    if rows[i].pass.maize then return huge end
+    for j = i, #rows do
+        local r = rows[j]
+        if r.pass.round ~= 1 or r.pass.maize then break end
+        seconds = seconds + (r.length - (j == i and cut or 0)) / v + Alone.turnTakes(r, v)
+    end
+    return seconds
+end
+
 --- where it can join, in order: { row, along, waits (beside the lane), full (the one at the pipe will be full there), starts (s
 --- from now the row begins), turns (s the turn into it takes), next (a later row), most (it may wait that far
---- on; mostLate: if it is not there before they come into the row), latest (s after the row has begun) }
+--- on; mostLate: if it is not there before they come into the row), latest (s after the row has begun), before (s from now:
+--- it has to be there by then) }
 local function places(crew, k, i, cut)
     local D, rows, v = Alone.DEFAULTS, crew.rows.rows, crew.chopperWay.speed
     local out = {}
@@ -91,12 +111,16 @@ local function places(crew, k, i, cut)
     if not crew.lead then
         local last = crew.rows:atPipe(i, k, crew.fills[k], cut) - D.comesIn
         for _, back in ipairs({ 0, 15, 40 }) do out[#out + 1] = { row = i, along = last - back } end
+        -- (the chopper stands shortly after a corner: nearer to it, else the rig has no room to come out of its bend straight)
+        for _, nearer in ipairs(D.nearer) do out[#out + 1] = { row = i, along = last + nearer } end
         if last > D.behindFrom then out[#out + 1] = { row = i, along = D.behindFrom } end
         return out
     end
     if rows[i].pass.round == 1 then
         -- (the headland's first round: one lane, up from behind; nobody gets past a full one that goes round behind them)
-        if next(crew.goRound) == nil and cut > D.behindFrom + D.roomBehind then out[1] = { row = i, along = D.behindFrom } end
+        if next(crew.goRound) == nil and cut > D.behindFrom + D.roomBehind then
+            out[1] = { row = i, along = D.behindFrom, before = Alone.roundIn(crew, i, cut) }
+        end
         return out
     end
     local lead = crew.models[crew.second or crew.lead]
@@ -182,6 +206,7 @@ local function inTime(crew, p, seconds, trace, byRoad)
         local on = p.along - early / (1 / v - 1 / require("team.RowTeam").DEFAULTS.followSpeed) + 2
         return false, on <= p.most and on or nil
     end
+    if p.before and seconds + D.beforeTurn > p.before then return false, nil, true end
     if not p.latest and not p.full then return true end
     if p.full and crew.ends then
         -- (s after the row has begun it is there; the one at the pipe has gone by there then, or is full and gone)
@@ -198,12 +223,19 @@ local function inTime(crew, p, seconds, trace, byRoad)
     return p.full or seconds - p.starts <= p.latest
 end
 
+local function rowsOf(crew) return crew.rows.rows end
+
 --- -> true, the place, the way there; or "later"; or nil, why. L: RowTeam:looksFor
 local function find(crew, k, L)
     local i, cut = L.row, crew.cut
     -- (it comes by road yet: so long until it is at the gate, team.Trips)
     local byRoad = crew.pool.trips and crew.pool.trips:secondsToField(k) or 0
     -- (several crews: on lanes round the field and let in at its ends one after the other, team.Ends)
+    if not crew.lead and rowsOf(crew)[i].pass.opens then
+        -- (nobody is at the pipe: the side of the lane the first one has there. From the other side it would have to change over,
+        -- 22 m on, and be past its place at the pipe by then)
+        rowsOf(crew)[i].nextSlot = 1
+    end
     local rows, others = crew.rows, not crew.ends and crew:onTheirWays(i, cut, k, require("team.RowTeam").DEFAULTS.thinksFor + byRoad) or {}
     local standing, met = rows.rows[i].pass.standing, false
     for n, p in ipairs(places(crew, k, i, cut)) do
@@ -270,7 +302,13 @@ local function isClear(crew, k)
     if not isStraight(v) then return false end
     if crew.ends then return not crew.ends:isInside(v) end
     local G = crew.field.gate
-    return (v.x - G.x) ^ 2 + (v.z - G.z) ^ 2 > 30 ^ 2
+    if G.road then
+        -- (it has not come in yet: in the track before the gate it stands in nobody's way)
+        local here = Alone.from(crew, k)
+        local on = (v.x - G.x) * math.sin(G.yaw) + (v.z - G.z) * math.cos(G.yaw)
+        if here and here.road and on >= Alone.DEFAULTS.waitsBefore then return true end
+    end
+    return (v.x - G.x) ^ 2 + (v.z - G.z) ^ 2 > Alone.DEFAULTS.clearOfGate ^ 2
 end
 
 --- where it stands now as the beginning of another way; nil: not from there

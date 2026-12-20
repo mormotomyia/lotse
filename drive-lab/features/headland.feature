@@ -146,6 +146,34 @@ Feature: The chopper cuts the headland itself (lesson 5: driving together)
     Then the chopper and its first unloader set off at the gate, and the second one comes by road from the silo
     And the whole field is harvested just so
 
+  # (the user's fields 14a and 22 and five others stood for good there, 2026-12-20)
+  Scenario: Too late to follow the crew round, it waits before the gate  [TestAlone.testItWaitsInTheTrackBeforeTheGate, TestHeadlandByRoad.testItWaitsBeforeTheGate]
+    Given an empty one still in the track before the gate, and the crew is round the first corner before it can follow
+    Then it waits there and looks for another place, it does not park in the one lane there is
+    And one that stands in that lane all the same leaves the field over its edge
+
+  Scenario: Nobody is sent round behind a crew that is back before him  [TestAlone.testHowLongUntilTheyAreRound]
+    Given a big field, the crew well on its way round the first time
+    When an empty one could follow it only with nearly a whole round
+    Then it waits before the gate until they have come by, if they would be there before it is round
+
+  Scenario: Who waits at the gate keeps off the other one's way  [TestAlone.testItKeepsOffTheWayOfTheOneAtTheGate]
+    Given a full one that wants out while an empty one comes in
+    Then it waits where the other one does not come by, not only outside the circle round the gate
+
+  Scenario: Back to a chopper that stands shortly after a corner  [TestHeadlandByRoad.testBackToAChopperAfterACorner]
+    Given a chopper that waits for an empty wagon 40 m after a corner of the first round
+    Then the wagon comes onto the lane nearer to it, with room to come out of its bend straight
+
+  Scenario: Back to a chopper alone in the first row  [TestHeadlandByRoad.testBackToAChopperInTheFirstRow]
+    Given nobody is at the pipe
+    Then the one that comes keeps to the side of the lane the first one has: it does not change over past its place
+
+  Scenario: Out over the edge to the gate's own track  [TestAlone.testWhereOneLeavesOverTheEdge, TestHeadlandByRoad.testOutToTheGatesOwnTrack]
+    When a full one finds no way off inside
+    Then it leaves over the edge where a track joins the road, but only from where it gets to the silo
+    And if there is no such place, round over the open ground to the track of the gate
+
   @wanted
   Scenario: One unloader on a big field  [wanted]
     Given one unloader, and a first round of more than its wagon holds

@@ -39,6 +39,71 @@ function TestAlone:testItComesToTheStandingChopperInstead()
     lu.assertTrue(c.called.stale)
 end
 
+--- a place to join has become none while it is still in the track before the gate of a field by a road: it waits there
+function TestAlone:testItWaitsInTheTrackBeforeTheGate()
+    local lane = require("team.Round").DEFAULTS.roadLane
+    for _, road in ipairs({ 30, 24, 19 }) do
+        local c = crew(50)
+        c.field = { across = 130, length = 130, width = 7.5, headland = 0, strip = 4, pattern = "spiral", gate = { x = -64, z = -4, yaw = math.pi, road = road } }
+        c.pool, c.called.stale = {}, true
+        c.rigDrivers = { [2] = { sectionIndex = function() return 1 end, isFinished = function() return false end, s = 1 } }
+        c.ways = { [2] = { course = { sections = { { length = 100 } } } } }
+        local function at(on, aside)
+            c.rigs[2]:place({ x = -64 - (aside or lane), z = -4 - on, yaw = 0 })
+            return Alone.speed(c, 1, 50)
+        end
+        lu.assertEquals(at(road - 0.5), 0, "at the end of the track, " .. road)
+        lu.assertTrue(at(6) > 1, "in the gate it drives on")
+        lu.assertTrue(at(-5) > 1, "and just inside of it")
+    end
+end
+
+--- on the headland's first round nobody is sent round behind the crew who is not round before it comes to the gate again
+function TestAlone:testHowLongUntilTheyAreRound()
+    local function row(length, round, maize) return { length = length, pass = { round = round, maize = maize } } end
+    local c = { chopperWay = { speed = 2.5 }, rows = { rows = { row(60, 1), row(100, 1), row(120, 1), row(115, 1), row(110, 1, 30), row(90, 2) } } }
+    local turn = Alone.DEFAULTS.turnTakes
+    lu.assertAlmostEquals(Alone.roundIn(c, 1, 10), (50 + 100 + 120 + 115) / 2.5 + 4 * turn, 1e-6)
+    lu.assertAlmostEquals(Alone.roundIn(c, 4, 100), 15 / 2.5 + turn, 1e-6)
+    lu.assertEquals(Alone.roundIn(c, 5, 20), math.huge, "they are there")
+end
+
+--- who has to wait at the gate keeps off the way of the one that has it, not only out of the circle round the gate
+function TestAlone:testItKeepsOffTheWayOfTheOneAtTheGate()
+    local function way(x0, z0, yaw, length)
+        local points = {}
+        for i = 0, length do points[i + 1] = { x = x0 + math.sin(yaw) * i, z = z0 + math.cos(yaw) * i, s = i, yaw = yaw } end
+        return { course = { sections = { { points = points } } } }
+    end
+    local function metres(other)
+        local c = setmetatable({ rigs = { rig(), rig() }, rigDrivers = { { index = 1, hint = 1 }, { index = 1, hint = 1 } },
+                                 ways = { way(0, 100, math.pi, 100), other } }, { __index = RowTeam })
+        return c:metresToWayOf(1, 2, RowTeam.DEFAULTS.gateWay)
+    end
+    local front = rig().tractorFront
+    -- (it comes down towards z = 0; the other one crosses at z = 70, or comes towards it, or drives the same way)
+    lu.assertAlmostEquals(metres(way(-20, 70, math.pi / 2, 60)), 30 - 3.6 - front, 2)
+    lu.assertEquals(metres(way(0, 45, 0, 60)), 0, "head-on: it is on that way already")
+    lu.assertNil(metres(way(0, 90, math.pi, 60)), "the same way")
+    lu.assertNil(metres(way(30, 100, math.pi, 60)), "beside it")
+end
+
+--- by a road of the network a full one leaves over the edge where it can get to the silo from; at last by the gate's own track
+function TestAlone:testWhereOneLeavesOverTheEdge()
+    local function exits(road, open, list)
+        local rows = setmetatable({ D = Rows.DEFAULTS, field = { gate = { x = 0, z = 0, yaw = 0, road = road }, openAround = open, exits = list } }, { __index = Rows })
+        local out = {}
+        for i, e in ipairs(rows:exitsFrom(0, 0)) do out[i] = e.isGate and "gate" or e.gate.x end
+        return out, rows:isOpen()
+    end
+    local near, far = { gate = { x = 50, z = 0 } }, { gate = { x = 90, z = 0 } }
+    lu.assertEquals(exits(30, 20, { far, near }), { 50, 90, "gate" })
+    lu.assertEquals(exits(30, 20, { far, { gate = near.gate, closed = true } }), { 90, "gate" }, "from the nearer one nobody gets to the silo")
+    lu.assertEquals(exits(19, 20, { near }), { 50 }, "the track is too short")
+    lu.assertEquals({ exits(19, 20, {}) }, { {}, false })
+    lu.assertEquals({ exits(30, nil, {}) }, { {}, false }, "no open ground")
+end
+
 function TestAlone:testWhoWaitsForItsCrewHoldsNobodyUp()
     local c = setmetatable({ called = { k = 2 }, lead = 1, state = { "crew", "coming", "leaving" }, pool = { speeds = { 0, 0, 0 } } },
             { __index = RowTeam })

@@ -313,6 +313,8 @@ function Trips:plan(ways, k, rig, radius)
     back.rests = self:restsOn(back, rig)
     out.parts, back.parts = cutUp(out, {}), cutUp(back, back.rests)
     ways.out, ways.back = out, back
+    -- (over the edge elsewhere too: from where it cannot get to the silo nobody leaves, a full one stood there for good)
+    for _, exit in ipairs(self.q.exits or {}) do self:exitWay(k, exit) end
 end
 
 --- a way by road from node `from` (one put in off the field) to the field, for rigs like k: as the ways back, with places to rest
@@ -466,7 +468,7 @@ function Trips:exitWay(k, exit)
                         steerRadius = max(rig.minTurningRadius + 1, self.fleet.p.steerShare * radius) }
             local leg = self:leg(k, m, self.q.silo, ways.speed)
             if leg then leg.parts = cutUp(leg, {}) end
-            e.leg = leg or false
+            e.leg, exit.closed = leg or false, not leg or nil
         end)
     end
     return e.leg

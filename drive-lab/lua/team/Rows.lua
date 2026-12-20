@@ -135,6 +135,7 @@ Rows.DEFAULTS = {
     besideThem = 40,        -- m on from where a full one is out beside the others its wagon may cut in over their lane: it is ahead of them
     behindIt = 7,           -- m from its front to a chopper's rear an unloader is out on the grass where it goes past it
     pastFull = 12,          -- m from where a full one stands in their lane to where the next one changes to the other side before it
+    ontoTrack = 4,              -- m of the gate's straight track beyond the open ground: there a way over the edge comes onto it
     toSide = 22,            -- m to change from one side of the lane to the other on the headland's first round
     straightOn = 8,         -- m it drives straight on out there, at least
     ontoGrass = 75, slotShort = 2.5, -- m: is the first row shorter, the one at the pipe drives so far beside the chopper's way there
@@ -1026,11 +1027,25 @@ function Rows:outward(q, exit)
     return out
 end
 
+--- the places by a road of the network where one may leave over the edge (field.exits; closed: from there it does not get to the silo,
+--- team.Trips), the nearest first, not more than are tried; at last the gate's own track, where it is long enough to come onto it
+--- beyond the open ground (isGate)
+function Rows:exitsFrom(x, z)
+    local exits, G, o = {}, self.field.gate, self.field.openAround
+    for _, e in ipairs(G.road and self.field.exits or {}) do if not e.closed then exits[#exits + 1] = e end end
+    table.sort(exits, function(a, b)
+        return (a.gate.x - x) ^ 2 + (a.gate.z - z) ^ 2 < (b.gate.x - x) ^ 2 + (b.gate.z - z) ^ 2
+    end)
+    for n = #exits, self.D.exitsTried + 1, -1 do exits[n] = nil end
+    if G.road and o and G.road >= o + self.D.ontoTrack then exits[#exits + 1] = { gate = G, isGate = true } end
+    return exits
+end
+
 --- may a full one leave the field outward over its edge: open ground round it, by a road of the network a place where a
 --- track joins the road too
 function Rows:isOpen()
     local G = self.field.gate
-    return self.field.openAround ~= nil and G ~= nil and (not G.road or self.field.exits ~= nil and #self.field.exits > 0)
+    return self.field.openAround ~= nil and G ~= nil and (not G.road or #self:exitsFrom(G.x, G.z) > 0)
 end
 
 --- where a way outward over the edge of the field joins the gate's road: the gate moved out onto the open ground round
@@ -1087,12 +1102,8 @@ function Rows:leave(k, i, along, aside, standingThen, lane, ahead, withOnly, mos
                 if w then w.outward = true end
             end
             if not w and G.road and self.field.exits then
-                local exits = {}
-                for _, e in ipairs(self.field.exits) do exits[#exits + 1] = e end
-                table.sort(exits, function(a, b)
-                    return (a.gate.x - x) ^ 2 + (a.gate.z - z) ^ 2 < (b.gate.x - x) ^ 2 + (b.gate.z - z) ^ 2
-                end)
-                for n = 1, math.min(D.exitsTried, #exits) do
+                local exits = self:exitsFrom(x, z)
+                for n = 1, #exits do
                     local e = self:outward(q, exits[n])
                     if not e then
                         -- (no open ground round it: straight out over the edge there)
@@ -1102,7 +1113,7 @@ function Rows:leave(k, i, along, aside, standingThen, lane, ahead, withOnly, mos
                     end
                     w = find(e)
                     if w and most and w.length > most then w = false end
-                    if w then w.exit, w.outward = exits[n], true; break end
+                    if w then w.exit, w.outward = not exits[n].isGate and exits[n] or nil, true; break end
                 end
             end
         end
@@ -1212,10 +1223,24 @@ function Rows:goesHomeFrom(k)
     -- (u.stands.around: more to keep clear of, team.RowTeam:comesAgain)
     local around = othersOf(self.field, 0)
     for _, p in ipairs(u.stands.around or {}) do around[#around + 1] = p end
-    local points, _, _, trace = Round.off(u.rig, { edge = Rows.edge(self.field), gate = self.field.gate, from = u.stands.pose,
-            place = k, standing = self.now and self.now() or nil, around = around,
-            with = self.field.whole and D.with, against = self.field.whole and D.against, oneWay = self.atRow and self:oneWay(self.atRow()), within = self.atRow and self:within(self.atRow()) })
+    local q = { edge = Rows.edge(self.field), gate = self.field.gate, from = u.stands.pose,
+                place = k, standing = self.now and self.now() or nil, around = around,
+                with = self.field.whole and D.with, against = self.field.whole and D.against, oneWay = self.atRow and self:oneWay(self.atRow()), within = self.atRow and self:within(self.atRow()) }
+    local points, _, _, trace = Round.off(u.rig, q)
+    local exit
+    if not points then
+        -- (on the headland's first rounds there is one lane, and the gate may lie behind it: outward over the edge, as a full one
+        -- leaves, Rows:leave)
+        local out = self:outward(q)
+        if out then points, _, _, trace = Round.off(u.rig, out) end
+        for _, e in ipairs(not points and self:exitsFrom(q.from.x, q.from.z) or {}) do
+            out = self:outward(q, e)
+            if out then points, _, _, trace = Round.off(u.rig, out) end
+            if points then exit = not e.isGate and e or nil break end
+        end
+    end
     if not points then return false end
+    u.exit = exit
     local sec = self:goesOnHere(u)
     for _, q in ipairs(points) do add(sec, q.x, q.z) end
     u.trace, u.traceAt, u.spot = trace, 1, nil

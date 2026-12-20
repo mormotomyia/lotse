@@ -98,6 +98,7 @@ RowTeam.DEFAULTS = {
     lastsOut = 22,              -- ... several crews: the chopper is out of the end of the field (team.Ends), the others can use it
     looksAhead = 45,            -- m ahead on its way one looks for such a place
     gateRoom = 20,              -- m round the gate where only one drives at a time
+    gateWay = 60, offTheWay = 3.6,  -- m on along the way of the one that has it; so far from that the next one waits, middle to middle
     crewAtGate = 25,            -- m more round it: the crew is so near it on the first rounds of the headland, one that comes waits
     crewComes = 25,             -- ... and m more while the chopper has still to come by it: sooner than one gets across its lanes
     meetApart = 4.6,            -- m between the middles of two that pass each other, at least
@@ -1115,6 +1116,33 @@ function RowTeam:metresTo(k, c, far)
     end
 end
 
+--- m on its way until unloader k comes to where unloader o drives next (gateWay m on); nil: it does not within `far`, or o drives
+--- on ahead of it the same way
+function RowTeam:metresToWayOf(k, o, far)
+    local D = RowTeam.DEFAULTS
+    local function ahead(of, most)
+        local d = self.rigDrivers[of]
+        local sec = self.ways[of].course.sections[d.index]
+        local pts, m, out = sec and sec.points or {}, d.hint or 1, {}
+        local s0, last = pts[m] and pts[m].s or 0, -math.huge
+        while pts[m] and pts[m].s - s0 < most do
+            if pts[m].s - last >= 2 then out[#out + 1], last = pts[m], pts[m].s end
+            m = m + 1
+        end
+        return out, s0
+    end
+    local his = ahead(o, D.gateWay)
+    local mine, s0 = ahead(k, far)
+    for _, p in ipairs(mine) do
+        for _, q in ipairs(his) do
+            if (p.x - q.x) ^ 2 + (p.z - q.z) ^ 2 < D.offTheWay ^ 2 then
+                if math.cos(p.yaw - q.yaw) > 0.7 then return nil end
+                return math.max(0, p.s - s0 - self.rigs[k].tractorFront)
+            end
+        end
+    end
+end
+
 --- for team.Ends: m until the chopper is at the end of its row; the unloaders that turn with it; the others that work for
 --- it and drive on their own; m on its way until one (or "chopper") comes where inside(x, z), nil beyond `far`
 function RowTeam:toEnd()
@@ -1320,7 +1348,10 @@ function RowTeam:keepClear(speeds, along)
             if there then room = nil end
             if there or room then
                 self.gateOf = self.gateOf or k
-                if self.gateOf ~= k and room then wait(k, room) end
+                if self.gateOf ~= k and room then
+                    -- (nor where that one comes by: one that waited before the circle stood in the way of the one coming in, head-on)
+                    wait(k, math.min(room, self:metresToWayOf(k, self.gateOf, D.gateWay) or math.huge))
+                end
             elseif self.gateOf == k then
                 self.gateOf = nil
             end
