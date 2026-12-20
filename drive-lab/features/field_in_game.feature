@@ -8,7 +8,7 @@ Feature: A field of the map, as the crews need it
     Then the crews get a rectangle whose sides lie within the field
 
   Scenario: A field that is none  [TestFieldShape.testWhatIsNoRectangle]
-    Given a field in the shape of an L, a triangle, or a garden
+    Given a triangle, or a garden (a field with corners missing, an L, is worked in parts: field_in_parts.feature)
     Then no work is started, and it says in plain words what is wrong and by how many metres
 
   Scenario: What still stands  [TestFieldShape.testWhatStands, TestFieldShape.testHalfARowIsCut, TestFieldShape.testAStripLeftByItself, TestFieldShape.testTheRestInTheMiddle]

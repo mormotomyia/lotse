@@ -153,7 +153,11 @@ function Crews.new(game)
                 work:update(dt)
                 if game.apply then for _, r in ipairs(work.rigs) do game.apply(r, dt) end end
                 if work.trips and not work.trips.why and entry.silo then found[entry.silo.id] = true end
-                if work.phase == "done" then letGo(entry) end
+                if work.phase == "done" then
+                    -- (a field with corners missing: on to its next part)
+                    local after = work.nextPart and work:nextPart()
+                    if after then entry.work = after else letGo(entry) end
+                end
             end
         end
     end

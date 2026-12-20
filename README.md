@@ -6,6 +6,8 @@ the field and the unloaders beside it, by the AutoDrive road network to the silo
 
 What it does so far:
 - One chopper with any number of unloaders. Pause, go on, replace (at once or after 30 s), add one more while it runs, end it.
+- The fields are read from the ground, not from the map: parted ones ("13a", "13b"), ones put together ("1+2") and new ones.
+- A field with corners missing (an L) is cut into rectangles, worked one after the other by the same crew.
 - A field with nothing cut: the chopper cuts the headland itself, as wide as the rigs need to turn.
 - The silo: an unloading trigger, or a bunker silo open at both ends that the full ones tip into while they drive through.
 - Two windows in the game's own GUI, English and German: Left Alt + L in a rig opens its order, on foot the list of all
@@ -97,7 +99,7 @@ anyway, as 0.0.0.0, never to be installed. `modDesc.xml` in the sources always s
 | `.../Crew.lua`, `CrewJob.lua`, `CrewTask.lua` | What only the game can do for the crews (`work.Crews`): find and read a rig, hire a helper of the game for it, which steers and drives every frame as the crew says, and let it go again. |
 | `.../VehicleReader.lua`, `Controls.lua` | A vehicle of the game as a `sim.Vehicles` rig or chopper; curvature and speed from `drive.Driver` to steering wheel and pedals. |
 | `.../Machines.lua` | Header, pipe, wagon: what the crew wants of the machines, done with the game's own functions. |
-| `.../FieldReader.lua`, `Network.lua`, `BunkerSilos.lua` | A field of the map as `work.FieldShape` needs it; the running AutoDrive's road network; the map's bunker silos and a wagon's tipping. |
+| `.../FieldReader.lua`, `Network.lua`, `BunkerSilos.lua` | The fields as they lie on the ground (`work.FieldGround`), and one of them as `work.FieldShape` needs it; the running AutoDrive's road network; the map's bunker silos and a wagon's tipping. |
 | `.../Office.lua`, `OrderWindow.lua`, `RigList.lua`, `FieldPicker.lua`, `gui/` | The two windows and the big map to choose the field on, in the game's own GUI; what they show and what can be pressed is `drive-lab/lua/order/Desk.lua`. |
 | `.../Rigs.lua`, `Places.lua`, `Savegame.lua` | The player's vehicles, fields and silos as `order` takes them; orders and names in the savegame. |
 | `.../WayShow.lua` | The way of the rig the player sits in, in the terrain and on the map. |

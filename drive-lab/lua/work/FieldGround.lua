@@ -16,6 +16,7 @@ FieldGround.outline(isGround, x, z, half) -> points, area (m^2), key, or nil: no
   half: the map's half size. Found by following the edge, the ground on the right; places that only touch at a corner are two.
   Holes in it (a pole, a hut) are not seen. key: the same for the same piece of ground, wherever on it one begins
 FieldGround.at(fields, x, z) -> the field there, or nil
+FieldGround.thinned(points, most) -> fewer points: the outline is off by `most` m at most
 ]]
 local Places = require("order.Places")
 local Thinking = require("team.Thinking")
@@ -45,7 +46,7 @@ local function off(p, a, b)
 end
 
 --- fewer points: each of the others lies within `most` of the line between its neighbours (Douglas, Peucker)
-local function thinned(points, most)
+function FieldGround.thinned(points, most)
     local n = #points
     if n < 5 then return points end
     -- (round: from the first one to the one farthest from it, and back)
@@ -121,7 +122,7 @@ function FieldGround.outline(isGround, x, z, half)
         local points, area, key, left = follow(cell, i, j, g)
         if area > 0 then
             local out = {}
-            for n, p in ipairs(thinned(points, D.straight)) do out[n] = { x = p.x, z = p.z } end
+            for n, p in ipairs(FieldGround.thinned(points, D.straight)) do out[n] = { x = p.x, z = p.z } end
             return out, area / 2 * g * g, key
         end
         i = left - 1

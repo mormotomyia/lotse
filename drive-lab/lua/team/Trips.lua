@@ -112,12 +112,12 @@ function Trips.connect(network, field, at, silo, rig, bunker, near)
         q.entry, why = Bunker.entry(q.bunker, n.x, n.z)
         if not q.entry then return nil, why end
     end
-    local access, why = FieldAccess.find(g, { edge = Rows.edge(field), gate = field.gate, near = near, silo = silo, radius = RouteCourse.minRadius(rig),
+    local access, why = FieldAccess.find(g, { edge = Rows.edge(field), gate = field.gate, near = near, silo = silo, beside = field.beside, radius = RouteCourse.minRadius(rig),
                                               back = backOf(rig), ahead = field.roundsCut == 0 and Trips.DEFAULTS.aheadOfGate or nil })
     if not access then return nil, why end
     g = FieldAccess.join(g, access)
     -- (open ground round the field: a way over it comes onto the straight piece beyond it, Rows:outward)
-    local exits = FieldAccess.exits(g, { edge = Rows.edge(field), silo = silo, radius = RouteCourse.minRadius(rig), back = backOf(rig),
+    local exits = FieldAccess.exits(g, { edge = Rows.edge(field), silo = silo, beside = field.beside, radius = RouteCourse.minRadius(rig), back = backOf(rig),
                                          least = field.openAround and field.openAround + Trips.DEFAULTS.onPiece })
     g = FieldAccess.joinExits(g, exits)
     q.g, q.gate, q.out, q.back, q.access, q.exits = g, access.gate, access.out.first, access.back.last, access, exits

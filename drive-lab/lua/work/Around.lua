@@ -17,9 +17,9 @@ else; by the gate the track beyond it is open too (there one may turn, there the
 
 Around.isBeyond(edge, p) -> true: p ({ x, z }) lies beyond the field's edge
 Around.isAcross(edge, at, goal) -> true: `at` and `goal` lie beyond the field's edge, on no side in common
-Around.walls(edge, open, gate, boxes) -> polygons: what lies beyond the open ground round the field, but for the gate's track
+Around.walls(edge, open, gate, boxes, room) -> polygons: what lies beyond the open ground round the field, but for the gate's track
   (gate.road m out from the edge, or as far as the boxes in it reach); further out where a box lies beyond it (outlines as
-  sim.Vehicles has them: where a rig stands, where its place is)
+  sim.Vehicles has them: where a rig stands, where its place is), so many m of `room` round it (nil: just past it)
 Around.find(vehicle, make, goal, q) -> { sections } or nil, why                          in a job of team.Thinking
   q = { edge, open (m), ground (polygons it may not drive on: the walls, the maize, the others), gap }
 ]]
@@ -74,7 +74,7 @@ function Around.isAcross(E, at, goal)
     return beyondA and beyondB
 end
 
-function Around.walls(E, open, G, boxes)
+function Around.walls(E, open, G, boxes, room)
     local D = Around.DEFAULTS
     local T = D.wall
     local O = { x0 = E.x0 - open, x1 = E.x1 + open, z0 = E.z0 - open, z1 = E.z1 + open }
@@ -90,8 +90,9 @@ function Around.walls(E, open, G, boxes)
                 -- (in the track: so far out it is open)
                 track = max(track, out(p) + D.beyond)
             else
-                O.x0, O.x1 = min(O.x0, p.x - D.beyond), max(O.x1, p.x + D.beyond)
-                O.z0, O.z1 = min(O.z0, p.z - D.beyond), max(O.z1, p.z + D.beyond)
+                local by = room and (p.x < E.x0 - open or p.x > E.x1 + open or p.z < E.z0 - open or p.z > E.z1 + open) and room or D.beyond
+                O.x0, O.x1 = min(O.x0, p.x - by), max(O.x1, p.x + by)
+                O.z0, O.z1 = min(O.z0, p.z - by), max(O.z1, p.z + by)
             end
         end
     end

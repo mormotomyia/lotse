@@ -17,6 +17,11 @@ or a test with simulated vehicles) reads the vehicles, and does what it wants of
   failed      why says why; nobody drives
   stopped     the player has stopped it; nobody drives
 
+A field with corners missing is worked in parts, one after the other (features/field_in_parts.feature): each is a FieldWork of its
+own. While there is another part, the emptiest unloader on the field stays there at the end, the others unload, and the chopper
+neither folds nor drives to the edge. FieldWork:nextPart() -> the work on the next part, with the same rigs from where they
+stand, once this one is done; nil: there is none
+
 FieldWork.new(q) -> work
   q = { map (work.FieldShape.of: the field on the map), or field: as world.CropField has it, with its place `at`
         chopper = rig, unloaders = { rig, ... } (beyond two: FieldWork:begin)      rig = { id, name, vehicle (sim.Vehicles: where it is now, in the
@@ -86,6 +91,7 @@ FieldWork.DEFAULTS = {
     fromCorner = 20,            -- m from a corner of the field at least
     fromGate = 35,              -- m from the gate at least
     queues = 10,                -- s one that is to park stands behind another one: it stays there
+    roomOnPart = 15,            -- m round one that stands on a part of the field that is harvested already: there it is free
     roomBehind = 13,            -- m on along its way: one that comes over the open ground round the field may come to its
                                 -- way there: it backs into the gate's track past it, pulls forward to it, and backs straight
                                 -- on to its place (work.Around, FieldWork:backsOn)
@@ -145,8 +151,10 @@ function FieldWork:prepare()
     local q, D = self.q, self.D
     local field, why, code = q.field, nil, nil
     if not field then
-        field, why, code = FieldShape.of(q.map)
-        if not field then return nil, why, code end
+        local rest
+        field, rest, code = FieldShape.next(q.map)
+        if not field then return nil, rest, code end
+        self.rest = rest
     end
     self.field = field
     q.seenFrom(field.at)
@@ -247,6 +255,7 @@ function FieldWork:ground(rig, open, elsewhere)
         end
     end
     if standing and not team.over then out[#out + 1] = polygon(standing.x0, standing.x1, standing.z0, standing.z1) end
+    for _, p in ipairs(self.field.beside or {}) do out[#out + 1] = p end
     -- (one that stands half out of the field already has to get back in: no further out than it stands)
     local E, w = {}, D.wall
     for k, at in pairs(Rows.edge(self.field)) do E[k] = at end
@@ -329,7 +338,8 @@ function FieldWork:groundTo(rig, pose, onWay, elsewhere)
         for _, b in ipairs(rig.make(p):outline()) do boxes[#boxes + 1] = b end
     end
     local round = self:ground(rig, true, elsewhere)
-    for _, p in ipairs(Around.walls(Rows.edge(self.field), self.field.openAround, self.field.gate, boxes)) do round[#round + 1] = p end
+    for _, p in ipairs(Around.walls(Rows.edge(self.field), self.field.openAround, self.field.gate, boxes,
+                                          self.q.map and self.q.map.parts and self.D.roomOnPart or nil)) do round[#round + 1] = p end
     return obstacles, round, Around.isAcross(Rows.edge(self.field), rig.vehicle, pose)
 end
 
@@ -491,6 +501,9 @@ function FieldWork:approach(dt)
         -- (those that set off with the chopper: by a road with nothing cut only the one at its pipe, team.RowTeam)
         local team = self.team
         self.order, self.turn = { self.chopper, self.unloaders[team.lead], team.second and self.unloaders[team.second] or nil }, 1
+        -- (a part of a field: one way round it is mostly blocked by the part beside it, so the rig has to back into the gate's track
+        -- close to a corner. For that it needs the track to itself; the chopper gets past it easily)
+        if self.field.beside then self.order[1], self.order[2] = self.order[2], self.order[1] end
     end
     local rig = self.order[self.turn]
     for _, r in ipairs(self.rigs) do if r ~= rig then r.command = { curvature = 0, speed = 0 } end end
@@ -699,6 +712,38 @@ function FieldWork:work(dt)
     self:isOver(dt)
 end
 
+--- there is another part of the field: the unloader that stays on it meanwhile (the emptiest one there), or nil
+function FieldWork:keeps()
+    if not self.rest or #self.rest == 0 or not self.trips then return nil end
+    if not self.keeper then
+        for k, u in ipairs(self.unloaders) do
+            local s = self.team.state[k]
+            if (s == "crew" or s == "coming") and not u.paused
+                    and (not self.keeper or (u.reads.fill or 0) < (self.unloaders[self.keeper].reads.fill or 0)) then self.keeper = k end
+        end
+    end
+    return self.keeper
+end
+
+function FieldWork:nextPart()
+    if self.phase ~= "done" or not self.rest or #self.rest == 0 then return nil end
+    local q, map, v, at = {}, {}, self.chopper.vehicle, self.field.at
+    for key, x in pairs(self.q) do q[key] = x end
+    for key, x in pairs(self.q.map) do map[key] = x end
+    local x, z = FieldShape.onMap(at, v.x, v.z)
+    map.parts, map.from, map.litres = self.rest, { x = x, z = z }, self.litres or map.litres
+    q.map, q.field, q.unloaders = map, nil, {}
+    -- (the one that stayed on the field goes first to the pipe)
+    local first = self.unloaders[self.keeper or 1]
+    q.unloaders[1] = first
+    for _, u in ipairs(self.unloaders) do if u ~= first then q.unloaders[#q.unloaders + 1] = u end end
+    for _, r in ipairs(self.rigs) do
+        r.driver, r.way, r.ahead, r.fetch, r.index, r.number, r.unloading, r.stood = nil, nil, nil, nil, nil, nil, nil, nil
+        r.trouble, r.replaced, r.released, r.behind, r.cap = nil, nil, nil, nil, nil
+    end
+    return FieldWork.new(q)
+end
+
 --- has everybody come to the end
 --- the end (the user, 2026-12-14): by road every unloader off the field, to the silo, unloads and parks there (team.Trips:parks);
 --- one that is empty on its way back already stays where it rests (not at the silo); then the chopper folds and drives to the
@@ -706,10 +751,12 @@ end
 function FieldWork:isOver(dt)
     local team, c = self.team, self.chopper
     if not team.over or not c.driver:isFinished() then return end
-    local all = true
+    local all, keeper = true, self:keeps()
     for k, u in ipairs(self.unloaders) do
         local s = team.state[k]
-        if self.trips and not u.paused then
+        if k == keeper then
+            if not u.driver:isFinished() or abs(u.vehicle.speed) > 0.05 then all = false end
+        elseif self.trips and not u.paused then
             -- (still on the field, where its way ends: off it from there)
             if (s == "crew" or s == "coming") and u.driver:isFinished() and abs(u.vehicle.speed) < 0.05 then team:comesAgain(k) end
             -- (an empty one on its way back stays where it rests, or waits at the gate, off the road: in nobody's way)
@@ -723,6 +770,12 @@ function FieldWork:isOver(dt)
         end
     end
     if not all then return end
+    if self.rest and #self.rest > 0 then
+        -- (on to the next part: nobody is let go)
+        self.phase = "done"
+        for _, r in ipairs(self.rigs) do r.command, r.wants = not r.paused and { curvature = 0, speed = 0 } or nil, { header = "up" } end
+        return
+    end
     if not self.parks then
         self.parks = true
         c.wants.fold, c.wants.work = true, nil
@@ -763,6 +816,12 @@ function FieldWork:update(dt)
         for _, r in ipairs(self.rigs) do r.command = not r.paused and { curvature = 0, speed = 0 } or nil end
         if not self.job.done then return end
         local ok, why, code = self.job.result[1], self.job.result[2], self.job.result[3]
+        if not ok and code == "nothingStands" and self.q.map and self.q.map.parts then
+            -- (nothing on the parts that were left: the field is done)
+            self.phase, self.rest = "done", nil
+            for _, r in ipairs(self.rigs) do r.command, r.wants = nil, { header = "up", fold = r == self.chopper or nil } end
+            return
+        end
         if not ok then self:fail(why, code) return end
         if self.road then
             -- (the traffic is not asked before FieldWork:begin)

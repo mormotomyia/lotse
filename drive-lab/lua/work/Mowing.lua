@@ -30,6 +30,7 @@ work:pause(id), work:goOn(id), work:replace(id), work:add(rig): not for a mower 
 local Mow = require("team.Mow")
 local Approach = require("work.Approach")
 local FieldShape = require("work.FieldShape")
+local Places = require("order.Places")
 local Thinking = require("team.Thinking")
 local Course = require("drive.Course")
 local Driver = require("drive.Driver")
@@ -43,7 +44,7 @@ Mowing.DEFAULTS = {
 }
 
 function Mowing.new(q)
-    local self = setmetatable({ D = setmetatable(q.opts or {}, { __index = Mowing.DEFAULTS }), mower = q.mower, map = q.map,
+    local self = setmetatable({ q = q, D = setmetatable(q.opts or {}, { __index = Mowing.DEFAULTS }), mower = q.mower, map = q.map,
                                 block = q.block, seenFrom = q.seenFrom, phase = "preparing", thinking = Thinking.new(q.thinking) },
                               Mowing)
     self.rigs = { q.mower }
@@ -66,14 +67,48 @@ end
 
 function Mowing:rig(id) return self.mower.id == id and self.mower or nil end
 
+--- the part of the field that is mown now, the nearest one where grass stands (features/field_in_parts.feature) -> its rectangle,
+--- what stands on it, the parts left; or nil, why
+function Mowing:part()
+    local map, v = self.map, self.mower.vehicle
+    local parts, why = map.parts, nil
+    if not parts then
+        parts, why = FieldShape.parts(map.points)
+        if not parts then return nil, why end
+    end
+    local from, best, left = map.from or v, nil, {}
+    for _, points in ipairs(parts) do
+        local rect = FieldShape.rectangle(points)
+        local standing = rect and FieldShape.look(rect, map.stands)
+        if standing then
+            local one = { rect = rect, standing = standing, points = points, d = Places.distance({ points = points }, from.x, from.z) }
+            left[#left + 1] = one
+            if not best or one.d < best.d then best = one end
+        end
+    end
+    if not best then return nil, "nothing stands on the field any more" end
+    local rest = {}
+    for _, one in ipairs(left) do if one ~= best then rest[#rest + 1] = one.points end end
+    return best.rect, best.standing, rest
+end
+
+--- the work on the next part of the field once this one is mown; nil: there is none
+function Mowing:nextPart()
+    if self.phase ~= "done" or not self.rest or #self.rest == 0 then return nil end
+    local map, v = {}, self.mower.vehicle
+    for key, x in pairs(self.map) do map[key] = x end
+    local x, z = FieldShape.onMap(self.at, v.x, v.z)
+    map.parts, map.from = self.rest, { x = x, z = z }
+    return Mowing.new({ map = map, mower = self.mower, seenFrom = self.seenFrom, opts = self.q.opts, thinking = self.q.thinking })
+end
+
 --- the field, its frame and the mower's way: in a job
 function Mowing:prepare()
     local block = self.block
     if self.map then
-        local rect, why = FieldShape.rectangle(self.map.points)
-        if not rect then return nil, why end
-        local standing = FieldShape.look(rect, self.map.stands)
-        if not standing then return nil, "nothing stands on the field any more" end
+        local rect, standing, rest = self:part()
+        if not rect then return nil, standing end
+        self.rest = rest
         local at = { x = rect.x, z = rect.z, yaw = rect.yaw }
         if self.seenFrom then self.seenFrom(at) end
         self.at = at
@@ -124,7 +159,15 @@ function Mowing:update(dt)
     end
     if self.phase == "work" then
         self:drive(dt, self.driver, self.plan.turnSpeed)
-        if self.driver:isFinished() then self.phase, self.folding = "folds", 0 end
+        if self.driver:isFinished() then
+            -- (another part of the field: its tools stay unfolded)
+            if self.rest and #self.rest > 0 then
+                self.phase = "done"
+                m.command, m.wants = { curvature = 0, speed = 0 }, { work = true, lower = false }
+                return
+            end
+            self.phase, self.folding = "folds", 0
+        end
     end
     if self.phase == "folds" then
         m.command, m.wants = { curvature = 0, speed = 0 }, { work = false, lower = false, fold = true }

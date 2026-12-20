@@ -26,7 +26,7 @@ Two unloaders: the second one drives behind the first one, the same way round (i
 Where along the rows they are when a row ends depends on how full the wagon at the pipe is then (team.Beside).
 
 A field split into beds (Rows.beds; features/opening_cut.feature): each chopper has its own, field.block, with what stands
-next to it, field.others(). pass.strip: how wide the harvested strip beside a pass is (no more than `narrow`: no room to
+next to it, field.others(); field.beside = polygons: a full one leaves the field clear of them if it can (work.FieldShape). pass.strip: how wide the harvested strip beside a pass is (no more than `narrow`: no room to
 pull out there); pass.opens: none at all. There the unloaders drive behind the chopper, each on its own side of the lane
 (row.slots), and a full one follows to the end.
 
@@ -1066,6 +1066,9 @@ function Rows:leave(k, i, along, aside, standingThen, lane, ahead, withOnly, mos
         -- (what stands there now: its way may lead past it before the neighbour has cut it)
         for _, p in ipairs(othersOf(self.field, 0)) do q.around[#q.around + 1] = p end
         for _, p in ipairs(more and more.around or {}) do q.around[#q.around + 1] = p end
+        -- (what stands beside this part of a field, and what is in the way there: work.FieldShape)
+        local clear = #q.around
+        for _, p in ipairs(self.field.beside or {}) do q.around[#q.around + 1] = p end
         local function find(q)
             local points, length, _, trace = Round.off(u.rig, q)
             if not points and #others > 0 then
@@ -1075,31 +1078,41 @@ function Rows:leave(k, i, along, aside, standingThen, lane, ahead, withOnly, mos
             end
             return points and { points = points, trace = trace, length = length } or false
         end
-        w = not (more and more.outward) and find(q) or false
-        if w and most and w.length > most then w = false end
-        if not w then
-            local out = self:outward(q)
-            w = out and find(out) or false
-            if w then w.outward = true end
-        end
-        if not w and G.road and self.field.exits then
-            local exits = {}
-            for _, e in ipairs(self.field.exits) do exits[#exits + 1] = e end
-            table.sort(exits, function(a, b)
-                return (a.gate.x - x) ^ 2 + (a.gate.z - z) ^ 2 < (b.gate.x - x) ^ 2 + (b.gate.z - z) ^ 2
-            end)
-            for n = 1, math.min(D.exitsTried, #exits) do
-                local e = self:outward(q, exits[n])
-                if not e then
-                    -- (no open ground round it: straight out over the edge there)
-                    e = {}
-                    for key2, v in pairs(q) do e[key2] = v end
-                    e.gate = exits[n].gate
-                end
-                w = find(e)
-                if w and most and w.length > most then w = false end
-                if w then w.exit, w.outward = exits[n], true; break end
+        local function look()
+            w = not (more and more.outward) and find(q) or false
+            if w and most and w.length > most then w = false end
+            if not w then
+                local out = self:outward(q)
+                w = out and find(out) or false
+                if w then w.outward = true end
             end
+            if not w and G.road and self.field.exits then
+                local exits = {}
+                for _, e in ipairs(self.field.exits) do exits[#exits + 1] = e end
+                table.sort(exits, function(a, b)
+                    return (a.gate.x - x) ^ 2 + (a.gate.z - z) ^ 2 < (b.gate.x - x) ^ 2 + (b.gate.z - z) ^ 2
+                end)
+                for n = 1, math.min(D.exitsTried, #exits) do
+                    local e = self:outward(q, exits[n])
+                    if not e then
+                        -- (no open ground round it: straight out over the edge there)
+                        e = {}
+                        for key2, v in pairs(q) do e[key2] = v end
+                        e.gate = exits[n].gate
+                    end
+                    w = find(e)
+                    if w and most and w.length > most then w = false end
+                    if w then w.exit, w.outward = exits[n], true; break end
+                end
+            end
+        end
+        look()
+        if not w and #q.around > clear then
+            -- (no way but through what stands beside it: rather that than that all of them stand)
+            local around = {}
+            for n = 1, clear do around[n] = q.around[n] end
+            q.around = around
+            look()
         end
         known[key] = w
     end

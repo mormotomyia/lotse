@@ -17,7 +17,7 @@ FieldAccess.find(g (in the field's frame), q) -> access, or nil, why
   node id (the marker to unload at), near = { x, z } (where the chopper stands: a field has no gate of its own, the user
   2026-12-16, so it is the one nearest to it (of those within nearSlack m of that the best by road); nil: the best by road
   of all), ahead = m (a gate looked for is so far at least from the next corner, driving
-  with the field on the right: nothing is cut yet, team.Headland), radius = m (the tightest bend it can drive steadily: drive.RouteCourse), back = m (from
+  with the field on the right: nothing is cut yet, team.Headland), beside = polygons no track leads out through (nil: none), radius = m (the tightest bend it can drive steadily: drive.RouteCourse), back = m (from
   the point of it that is on its way to its rear end) }
   access = { gate (with road = m of straight track beyond it: team.Round), out, back = { node (of the network: where it joins
   the road, or leaves it), points = { x, z } (from the end of the straight piece on, or to it), length, route (m from there to the
@@ -35,6 +35,7 @@ What takes long hands on by team.Thinking.
 ]]
 local AD = require("network.ADNetwork")
 local Dubins = require("plan.Dubins")
+local Places = require("order.Places")
 local Round = require("team.Round")
 local Thinking = require("team.Thinking")
 
@@ -216,6 +217,16 @@ local function byRoad(g, t, silo, way)
     return job.result and job.result.length
 end
 
+--- does the straight piece out of a gate lead through something beside the field
+local function isBlocked(q, G)
+    for _, points in ipairs(q.beside or {}) do
+        for on = 1, G.road, 3 do
+            if Places.distance({ points = points }, G.x + sin(G.yaw) * on, G.z + cos(G.yaw) * on) < Round.DEFAULTS.roadLane + 1.5 then return true end
+        end
+    end
+    return false
+end
+
 local function gatesOf(q, every, corner)
     if q.gate then return { q.gate } end
     local D, E, out = FieldAccess.DEFAULTS, q.edge, {}
@@ -241,7 +252,8 @@ function FieldAccess.find(g, q)
     for _, gate in ipairs(gatesOf(q)) do
         for _, straight in ipairs(D.straight) do
             local G = { x = gate.x, z = gate.z, yaw = gate.yaw, width = gate.width, road = straight }
-            local out, back = tracks(lanes, E, G, q, 1), tracks(lanes, E, G, q, -1)
+            local out, back = {}, {}
+            if not isBlocked(q, G) then out, back = tracks(lanes, E, G, q, 1), tracks(lanes, E, G, q, -1) end
             if out[1] and back[1] then
                 local function least(list)
                     local m = huge
@@ -297,7 +309,7 @@ function FieldAccess.exits(g, q)
             if straight < (q.least or 0) then break end
             local G = { x = gate.x, z = gate.z, yaw = gate.yaw, width = gate.width, road = straight }
             local best
-            for _, t in ipairs(tracks(lanes, E, G, q, 1)) do
+            for _, t in ipairs(isBlocked(q, G) and {} or tracks(lanes, E, G, q, 1)) do
                 if not best or t.cost < best.cost then best = t end
             end
             if best then
