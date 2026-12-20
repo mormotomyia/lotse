@@ -190,13 +190,14 @@ function TestFieldParts:testAWholeLByRoad()
     local network = AD.parse(f:read("*a"))
     f:close()
     local n = network.byId[AD.markerByName(network, "Silage-1").id]
-    -- 200 m along the road, 160 m deep, the far corner at x = 1060 missing
+    -- 260 m by 200 m, the corner at x = 800, z = -1534.5 missing (120 m by 70 m); the rigs on the side of the smaller part
     local points = {}
-    for i, p in ipairs({ { 860, -1494.5 }, { 960, -1494.5 }, { 960, -1414.5 }, { 1060, -1414.5 }, { 1060, -1334.5 }, { 860, -1334.5 } }) do
+    for i, p in ipairs({ { 800, -1464.5 }, { 920, -1464.5 }, { 920, -1534.5 }, { 1060, -1534.5 }, { 1060, -1334.5 }, { 800, -1334.5 } }) do
         points[i] = { x = p[1], z = p[2] }
     end
+    local quarter = math.pi / 2
     local w, _, crews, game = Parts.new({ points = points, network = network, silo = { id = "s", name = "Silage", x = n.x, z = n.z, kind = "trigger" },
-                                          starts = { { x = 1000, z = -1314.5, yaw = math.pi }, { x = 996, z = -1292.5, yaw = math.pi }, { x = 1084, z = -1480, yaw = 0 } } })
+                                          starts = { { x = 782, z = -1399.5, yaw = quarter }, { x = 760, z = -1403.5, yaw = quarter }, { x = 755, z = -1449.5, yaw = quarter } } })
     w:run(6000, function() return w.work.phase == "done" end)
     lu.assertEquals(w.work.phase, "done", w:explain())
     lu.assertEquals(#w.works, 2)
@@ -205,7 +206,8 @@ function TestFieldParts:testAWholeLByRoad()
     lu.assertTrue(w.crop:share() > 0.99, w.crop:share())
     lu.assertEquals(game.hired, { "H", "A", "B" }, "once")
     w:run(1)
-    lu.assertEquals(game.let, { "H", "A", "B" }, "at the end")
+    table.sort(game.let)
+    lu.assertEquals(game.let, { "A", "B", "H" }, "at the end")
     lu.assertTrue(w.chopper.wants.fold)
     lu.assertNotNil(crews)
     -- what was driven down of the other part: nothing but where the first round comes out onto the strip before its corner
@@ -248,6 +250,21 @@ function TestFieldParts:testToTheirPlacesAtAPart()
     place, stands, waits = { x = -34.75, z = 164.5, yaw = math.pi }, { x = -38, z = -73, yaw = quarter }, { x = -23, z = -60, yaw = 0 }
     lu.assertNil(way(c, rig, stands, place, chopper(waits)), "as if a wall were beside it")
     lu.assertNotNil(way(c, rig, stands, place, chopper(waits), 15))
+end
+
+-- Scenario: A road on the other side of the field
+function TestFieldParts:testARoadBehindTheField()
+    local Alone = require("team.Alone")
+    local field = { across = 130, length = 130, width = 7.5, headland = 0, strip = 4, pattern = "spiral", gate = { x = -35, z = 134, yaw = 0, road = 30 } }
+    --- it stands there: may it look for another way from where it is
+    local function from(x, z, yaw)
+        local crew = { field = field, rigs = { { x = x, z = z, yaw = yaw } }, rigDrivers = { { sectionIndex = function() return 1 end, isFinished = function() return false end, s = 3 } },
+                       ways = { { course = { sections = { { length = 100 } } } } } }
+        return Alone.from(crew, 1)
+    end
+    lu.assertNotNil(from(-60, 60, 0), "on the field")
+    lu.assertNotNil(from(-33.25, 150, math.pi), "in its lane before the gate")
+    lu.assertNil(from(-133, -201, math.pi / 2), "on a road beyond the other side: it drives on")
 end
 
 -- Scenario: A meadow with a corner missing

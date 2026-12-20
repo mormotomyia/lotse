@@ -37,6 +37,11 @@ Feature: A field with corners missing is worked in parts
     Then the unloader backs into the track of the gate first, and the chopper comes after it
     And one that stands on the part that is harvested already drives there as on free ground
 
+  Scenario: A road on the other side of the field  [TestFieldParts.testARoadBehindTheField]
+    Given a part of a field whose gate is on one side, and the road from the silo comes by on the other side
+    When an empty one on that road has to look for another place to join the crew
+    Then it drives on to the gate first: it does not stop on the road
+
   Scenario: A meadow with a corner missing  [TestFieldParts.testAMeadow]
     Given grass in the shape of an L, and one mower
     Then it mows one part after the other, and folds its tools only at the end

@@ -345,7 +345,16 @@ end
 
 --- it is to drive to `pose`; then: what comes after. onWay: as FieldWork:wayTo
 function FieldWork:sendTo(rig, pose, thinking, onWay)
-    rig.way = { pose = pose, job = thinking:start(self:wayTo(rig, pose, onWay), 3) }
+    rig.way = { pose = pose, job = thinking:start(self:wayTo(rig, pose, onWay), 3), stood = self:standing() }
+end
+
+--- where everybody is, that stands now: { [rig] = { x, z } }
+function FieldWork:standing()
+    local out = {}
+    for _, r in ipairs(self.rigs) do
+        if abs(r.vehicle.speed) < 0.01 then out[r] = { x = r.vehicle.x, z = r.vehicle.z } end
+    end
+    return out
 end
 
 --- the work of finding its way to `pose`, for a job of team.Thinking -> function() -> course (false: it is there; nil, why: no
@@ -435,7 +444,7 @@ function FieldWork:takesItsWay(rig)
     end
     local onWay = onFrom(rig.driver.course, self.D.roomBehind)
     local obstacles, round = self:groundTo(rig, A.pose, onWay)
-    return { pose = A.pose, job = self.thinking:start(function()
+    return { pose = A.pose, stood = self:standing(), job = self.thinking:start(function()
         if Approach.drives(rig.make, rig.vehicle, sections, A.pose, round or obstacles, self.D.gap, self:backsOnTo()) then return course end
         return self:wayTo(rig, A.pose, onWay)()
     end, 3) }
@@ -469,7 +478,11 @@ function FieldWork:capFor(rig, driver, crew)
         boxes = {}
         for i, b in ipairs(self.others) do boxes[i] = b end
         for _, r in ipairs(self.rigs) do
-            if r ~= rig then for _, b in ipairs(r.vehicle:outline()) do boxes[#boxes + 1] = b end end
+            -- (one that stands where it stood when the way was found: that way keeps clear of it, all of both was looked at. The
+            -- corridor here is wider in bends than what the header really sweeps: a chopper stood beside the rig for good)
+            local stood = rig.way and rig.way.stood and rig.way.stood[r]
+            local there = stood and abs(r.vehicle.speed) < 0.01 and (stood.x - r.vehicle.x) ^ 2 + (stood.z - r.vehicle.z) ^ 2 < 0.01
+            if r ~= rig and not there then for _, b in ipairs(r.vehicle:outline()) do boxes[#boxes + 1] = b end end
         end
     end
     if #boxes == 0 then return nil end
@@ -526,7 +539,11 @@ function FieldWork:approach(dt)
     local how, why = self:onItsWay(rig, dt)
     -- (meanwhile the next one works out its way, from where this one will be)
     if rig.way and rig.way.driver then self:ahead(rig, rig.way.pose) end
-    if how == "fails" then
+    if how == "fails" and self.field.beside and self.turn == 1 and not self.swapped and self.order[2] then
+        -- (the other one stands in its way: that one first, then)
+        self.swapped, rig.way = true, nil
+        self.order[1], self.order[2] = self.order[2], self.order[1]
+    elseif how == "fails" then
         self:cannotGo(rig, why)
     elseif how == "there" then
         self.turn = self.turn + 1

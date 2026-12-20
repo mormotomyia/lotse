@@ -111,7 +111,9 @@ function Work:step()
     end
     local at = atPipe(self)
     self.chopper.reads.headerDown, self.chopper.reads.loads = self.header >= 2, at ~= nil and not self.pipeBroken
-    for k, u in ipairs(self.unloaders) do
+    for n, u in ipairs(self.unloaders) do
+        -- (its number in the work: on the next part of a field another one may be the first)
+        local k = u.number or n
         local t = work.trips and work.trips.trip[k]
         u.reads.can = self.q.can == nil and t ~= nil and work.trips.ways[k].out ~= nil and not t.sets
                 and (u.driver:isFinished() or not self.q.onlyAtTheMarker and work.trips:place(k) == work.trips.ways[k].out

@@ -28,10 +28,12 @@ Alone.send(crew, k), once that is done -> true, or "later" (nothing will do now)
 Alone.update(crew, i, cut, intoRow, dt): has it come up, does it look for another place
 Alone.speed(crew, i, along) -> the most it may drive (m/s); along: the chopper's place along its row
 Alone.isTooEarly(crew, k): it may not go into its row before the crew is in it
+Alone.from(crew, k) -> where it stands as the beginning of another way: on the field, or in its lane before the gate; else nil
 Alone.isWaiting(crew, i): does the one called stand where it waits for them beside row i -> it, or nil
 ]]
 local Beside = require("team.Beside")
 local Round = require("team.Round")
+local Rows = require("team.Rows")
 local Ends = require("team.Ends")
 
 local Alone = {}
@@ -271,8 +273,8 @@ local function isClear(crew, k)
     return (v.x - G.x) ^ 2 + (v.z - G.z) ^ 2 > 30 ^ 2
 end
 
---- where it stands now as the beginning of another way
-local function from(crew, k)
+--- where it stands now as the beginning of another way; nil: not from there
+function Alone.from(crew, k)
     local v, G = crew.rigs[k], crew.field.gate
     local on = (v.x - G.x) * math.sin(G.yaw) + (v.z - G.z) * math.cos(G.yaw)
     if on > 0 then
@@ -280,6 +282,9 @@ local function from(crew, k)
         local aside = (v.x - G.x) * math.cos(G.yaw) - (v.z - G.z) * math.sin(G.yaw)
         if abs(aside - Round.DEFAULTS.roadLane) > 0.6 or math.cos(v.yaw - G.yaw) > -Alone.DEFAULTS.aligned
                 or on < 8 or on > Round.straightRoad(G) + 0.5 then return nil end
+    elseif not Rows.isInside(Rows.edge(crew.field), v) then
+        -- (on a road that runs on the other side of the field: it is not there yet. It stopped there for good)
+        return nil
     end
     local d, course = crew.rigDrivers[k], crew.ways[k].course
     local last = #course.sections
@@ -412,7 +417,7 @@ function Alone.update(crew, i, cut, intoRow, dt)
     local ended = crew.rigDrivers[k]:isFinished() and isStraight(v)
     if abs(v.speed) > 0.02 or not (ended or isClear(crew, k)) or crew.time < (c.again or 0) or crew.turning or not intoRow then return end
     c.again = crew.time + D.again
-    u.stands = from(crew, k)
+    u.stands = Alone.from(crew, k)
     if not u.stands then return end
     if crew:isNeeded(i, cut) then Alone.look(crew, k, "on") else Alone.findsNone(crew, c, u.stands.road) end
 end
@@ -436,7 +441,7 @@ function Alone.speed(crew, i, along)
     if crew.looks[k] then return 0 end
     local function upTo(room) return Beside.stopWithin(room, v.deceleration, 1) end
     -- (it stops where it can set off another way from)
-    if c.stale then return isClear(crew, k) and from(crew, k) and 0 or most end
+    if c.stale then return isClear(crew, k) and Alone.from(crew, k) and 0 or most end
     if c.waits and crew.rows.units[k].spot then
         -- on to where it waits, and no further before the one at the pipe has gone by there
         most = min(most, upTo(c.along - crew:alongRow(k, c.row)))
