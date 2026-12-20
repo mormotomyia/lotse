@@ -9,7 +9,7 @@ Where and how the crews unload at the order's silo (features/crew_in_game.featur
             (team.Trips with team.Bunker; the user, 2026-12-15). One closed at an end is refused (team.SiloEnds)
 silo = { id, name, x, z, placeable (the game's object, or nil), kind (or nil: from the placeable), bunker (a bunker silo:
          { area (the game's inner area: sx, sz, wx, wz, hx, hz), hitsItself(ray) (team.SiloEnds) }) }, as order.Places has it.
-The way there is AutoDrive's: the marker nearest to the silo, within `near` m; for a bunker silo it lies before one of its
+The way there is AutoDrive's: the marker nearest to the silo, within `near` m, but none of a field (marker.ofField); for a bunker silo it lies before one of its
 ends (team.Bunker.entry, checked when the ways are worked out).
 
 Silos.kind(silo) -> "trigger" or "bunker"
@@ -41,7 +41,8 @@ function Silos.place(network, silo)
     local best, nearest = nil, Silos.DEFAULTS.near ^ 2
     for _, m in ipairs(network.markers or {}) do
         local n = network.byId[m.id]
-        if n then
+        -- (a field's destination, network.FieldTargets: nobody unloads there)
+        if n and not m.ofField then
             local d = (n.x - silo.x) ^ 2 + (n.z - silo.z) ^ 2
             if d <= nearest then best, nearest = m, d end
         end

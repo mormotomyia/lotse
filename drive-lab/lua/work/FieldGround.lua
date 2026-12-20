@@ -7,7 +7,8 @@ The fields as they lie on the ground now (features/field_ground.feature). The ma
 field, puts some together or makes a new one sees it only in the ground.
 
 FieldGround.survey(q) -> fields { { id, name, points { x, z } (its outline), x, z (a place on it, near its middle), area (ha),
-                                    of = { the map's fields it is made of } } ... }, from north to south and west to east
+                                    of = { the map's fields it is made of }, part (true: one of several, "12a") } ... }, from north
+                                    to south and west to east
   q = { size (m: the map reaches from -size/2 to size/2), isGround(x, z): is there field ground, where he may work,
         mapFields = { { id, points } ... } }            in a job of team.Thinking it hands on
   Names: "12" as the map has it; parted: "12a", "12b" ...; put together: "1+2"; where the map has none: "N1", "N2" ...
@@ -250,7 +251,7 @@ local function named(fields)
         local base = f.name
         count[base] = (count[base] or 0) + 1
         if base == "" then f.name = "N" .. count[base]
-        elseif same[base] > 1 then f.name = base .. letter(count[base]) end
+        elseif same[base] > 1 then f.name, f.part = base .. letter(count[base]), true end
         f.id = f.name
     end
 end

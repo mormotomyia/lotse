@@ -35,6 +35,13 @@ TestHeadlandByRoad, TestFieldParts.testAWholeLByRoad. Whole suite on 57a8ad9: 10
   one waits in the track in (19b): another way out then (`Rows:isTrackTaken`).
 - On a road behind the field it thought it was on the field and stopped (`Alone.from`).
 
+## Destinations in AutoDrive (features/field_targets.feature, asked for by the user 2026-12-20)
+- Each part of a parted field ("13a"; not whole, joined or new fields) has one, in the folder "Felder". On a point of the network that
+  is there already: the one nearest to the field's edge that AutoDrive gets to and away from. The network itself is not changed.
+- Planned on copies of savegame3's ground and network (2026-12-20): 23 made, 0.3 to 10.2 m from the edge, each with a route from and
+  to "Silage-1"; "Feld 13c", which the user had made himself, stays on its point and goes into the folder.
+- Not run in the real game yet. Not looked at: whether one that stands at such a point is in the way of others on the road.
+
 ## Open
 - A part of a field without a road within 90 m of it: the crew harvests the others, then says so ("no road within 90 m"). None of the
   user's fields has one.

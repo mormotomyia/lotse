@@ -26,6 +26,14 @@ function TestSilos:testNoMarkerNearIt()
     lu.assertEquals(why, "AutoDrive has no marker near Biogas: set one where the crop is unloaded")
 end
 
+-- Scenario: No silo
+function TestSilos:testAFieldTargetIsNoSilo()
+    local g = network()
+    table.insert(g.markers, { id = 4, name = "Feld 13a", group = "Felder", ofField = true })
+    g.byId[4] = { id = 4, x = 111, z = 20 }
+    lu.assertEquals(Silos.place(g, { id = "s1", name = "Biogas", x = 110, z = 20 }).marker, "Silage-1")
+end
+
 function TestSilos:testNoNetwork()
     local at, why = Silos.place(nil, { id = "s1", name = "Biogas", x = 110, z = 0 })
     lu.assertNil(at)

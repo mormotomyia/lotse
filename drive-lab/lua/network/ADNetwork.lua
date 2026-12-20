@@ -31,7 +31,8 @@ the lab's convention.
   local g = AD.load(pathOrXml)   -- g.nodes, g.byId, g.markers, g.mapName, g.version, g.junctions, g.stopLines
   AD.save(g)                     -- the AutoDrive XML (network parts only)
   (junctionAreas, rings, crossings and junctions take long on a whole map: in a job of team.Thinking they hand on)
-  AD.edges(g), AD.edgeKind(g, a, b), AD.junctions(g), AD.stopLines(g, opts), AD.route(g, from, to, opts)
+  AD.edges(g), AD.edgeKind(g, a, b), AD.junctions(g), AD.stopLines(g, opts), AD.route(g, from, to, opts),
+  AD.turns(g, node, the id one comes from) -> the ids AutoDrive goes on to from there
 ]]
 
 local Thinking = require("team.Thinking")
@@ -634,20 +635,19 @@ local function angleBetween(x1, z1, x2, z2)
 end
 
 --- the ways on from node n when coming from prev (prepareWayPoints: turns up to 80 deg, sharper only onto or off a
---- reverse connection; no mapping for prev: every way out, PathCalculation.lua:64-70)
-local function transit(g, n, prevId)
+--- reverse connection; no mapping for prev: every way out, PathCalculation.lua:64-70). Worked out anew each time
+function ADNetwork.turns(g, n, prevId)
     if prevId == nil or #n.incoming == 0 or not contains(n.incoming, prevId) then
         return n.out
     end
-    n._transit = n._transit or {}
-    local t = n._transit[prevId]
-    if t then return t end
-    t = {}
+    local t = {}
     local p = g.byId[prevId]
     for _, oid in ipairs(n.out) do
         local o = g.byId[oid]
-        local angle = angleBetween(o.x - n.x, o.z - n.z, n.x - p.x, n.z - p.z)
-        if angle <= 80 then
+        local angle = o and p and angleBetween(o.x - n.x, o.z - n.z, n.x - p.x, n.z - p.z)
+        if not angle then
+            -- (the player is taking points out of the running AutoDrive's network)
+        elseif angle <= 80 then
             t[#t + 1] = oid
         else
             local reverseStart = not contains(o.incoming, n.id)
@@ -655,6 +655,18 @@ local function transit(g, n, prevId)
             if reverseStart or reverseEnd then t[#t + 1] = oid end
         end
     end
+    return t
+end
+
+--- the same, kept with the node
+local function transit(g, n, prevId)
+    if prevId == nil or #n.incoming == 0 or not contains(n.incoming, prevId) then
+        return n.out
+    end
+    n._transit = n._transit or {}
+    local t = n._transit[prevId]
+    if t then return t end
+    t = ADNetwork.turns(g, n, prevId)
     n._transit[prevId] = t
     return t
 end

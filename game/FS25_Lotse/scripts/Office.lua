@@ -91,8 +91,9 @@ end
 --- folder: the mod's
 function Office.load(folder)
     local savegame = g_currentMission.missionInfo.savegameDirectory
-    Office.desk = Lotse.require("order.Desk").new({ words = kinds(), crews = Lotse.crews,
-                                                    saved = savegame ~= nil and Lotse.Savegame.load(savegame) or nil })
+    local saved = savegame ~= nil and Lotse.Savegame.load(savegame) or nil
+    Office.desk = Lotse.require("order.Desk").new({ words = kinds(), crews = Lotse.crews, saved = saved })
+    Lotse.FieldTargets.load(saved ~= nil and saved.targets or nil)
     Office.seen = false
     windows(folder)
 end
@@ -104,7 +105,9 @@ end
 
 function Office.save(missionInfo)
     if Office.desk ~= nil and missionInfo.isValid then
-        Lotse.Savegame.save(missionInfo.savegameDirectory, Office.desk:saved())
+        local saved = Office.desk:saved()
+        saved.targets = Lotse.FieldTargets.made()
+        Lotse.Savegame.save(missionInfo.savegameDirectory, saved)
     end
 end
 
@@ -114,7 +117,11 @@ function Office.update(dt)
     if not Office.seen then Lotse.FieldReader.look(g_localPlayer.farmId) end
     local anew = Lotse.FieldReader.update(dt / 1000)
     if Lotse.FieldReader.fields() == nil then return end
-    if anew or not Office.seen then Office.look() end
+    if anew or not Office.seen then
+        Office.look()
+        Lotse.FieldTargets.look()
+    end
+    Lotse.FieldTargets.update(dt / 1000)
     if not Office.seen then
         Office.seen = true
         Office.desk:resume()

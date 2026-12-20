@@ -3,7 +3,8 @@ FS25_Lotse - Savegame
 Copyright (C) 2026 Lotse contributors
 License: GNU General Public License v3.0 or later, see LICENSE.
 
-The order and the names (order.Desk: desk:saved()) in a file of their own in the savegame's folder, FS25_Lotse.xml.
+The order and the names (order.Desk: desk:saved()), and the destinations made for the fields (saved.targets: Lotse.FieldTargets),
+in a file of their own in the savegame's folder, FS25_Lotse.xml.
 drive-lab/tests/test_game_windows.lua.
 
   Savegame.save(folder, saved)        Savegame.load(folder) -> saved, or nil: there is none
@@ -26,6 +27,12 @@ function Savegame.save(folder, saved)
         local key = string.format(".names.rig(%d)", i - 1)
         set(key .. "#id", n.id)
         set(key .. "#name", n.name)
+    end
+    for i, t in ipairs(saved.targets or {}) do
+        local key = string.format(".targets.target(%d)", i - 1)
+        set(key .. "#id", t.name)
+        set(key .. "#x", t.x)
+        set(key .. "#z", t.z)
     end
     local order = saved.order
     if order ~= nil then
@@ -67,9 +74,13 @@ function Savegame.load(folder)
             i = i + 1
         end
     end
-    local saved = { names = {} }
+    local saved = { names = {}, targets = {} }
     each(".names.rig", function(key, id)
         saved.names[#saved.names + 1] = { id = id, name = get(key .. "#name") }
+    end)
+    each(".targets.target", function(key, name)
+        local x, z = tonumber(get(key .. "#x") or ""), tonumber(get(key .. "#z") or "")
+        if x ~= nil and z ~= nil then saved.targets[#saved.targets + 1] = { name = name, x = x, z = z } end
     end)
     local field, work = get(".order#field"), get(".order#work")
     if field ~= nil and (work == "chop" or work == "thresh") then
