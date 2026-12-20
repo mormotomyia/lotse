@@ -19,7 +19,7 @@ FieldAccess.find(g (in the field's frame), q) -> access, or nil, why
   of all), ahead = m (a gate looked for is so far at least from the next corner, driving
   with the field on the right: nothing is cut yet, team.Headland), beside = polygons no track leads out through (nil: none), radius = m (the tightest bend it can drive steadily: drive.RouteCourse), back = m (from
   the point of it that is on its way to its rear end) }
-  access = { gate (with road = m of straight track beyond it: team.Round), out, back = { node (of the network: where it joins
+  access = { gate (with road = m of straight track beyond it: team.Round; outCrosses: the track out leads over where one waits in the track in), out, back = { node (of the network: where it joins
   the road, or leaves it), points = { x, z } (from the end of the straight piece on, or to it), length, route (m from there to the
   silo, or from it) } }
 FieldAccess.join(g, access) -> a copy of the network with the track in it; access.out.first, access.back.last: the ids of its
@@ -48,6 +48,7 @@ FieldAccess.DEFAULTS = {
     wider = 1.15,               -- times the rig's tightest bend
     step = 4,                   -- m between the track's points
     clearOfRoad = 3.6,          -- m from the middle of a lane to the middle of one that waits, at least
+    clearOfWaiting = 3.5,       -- m from the middle of the track out to the middle of one that waits in the track in
     clearOfField = 2,           -- m the track keeps to the field's edge
     gently = 40, angle = math.rad(22), -- m: the bend it comes onto the lane in at last, and leaves it in at first; so much of it:
                                 -- in a tighter one its front swings out into the lane beside that (3.3 m off on the map's roads)
@@ -60,6 +61,7 @@ FieldAccess.DEFAULTS = {
 }
 
 local sin, cos, sqrt, min, max, huge, pi = math.sin, math.cos, math.sqrt, math.min, math.max, math.huge, math.pi
+local crossesTheWaiting
 
 function FieldAccess.inFrame(g, at)
     local s, c = sin(at.yaw or 0), cos(at.yaw or 0)
@@ -244,6 +246,20 @@ local function gatesOf(q, every, corner)
     return out
 end
 
+--- does the track out lead over where one waits at the end of the track in (a turn to the left out of it)
+function crossesTheWaiting(G, out, back, length)
+    local D, taken = FieldAccess.DEFAULTS, { Round.waits(G) }
+    for i = #back, 2, -1 do
+        if length <= 0 then break end
+        taken[#taken + 1] = back[i - 1]
+        length = length - sqrt((back[i].x - back[i - 1].x) ^ 2 + (back[i].z - back[i - 1].z) ^ 2)
+    end
+    for _, p in ipairs(out) do
+        for _, w in ipairs(taken) do if (p.x - w.x) ^ 2 + (p.z - w.z) ^ 2 < D.clearOfWaiting ^ 2 then return true end end
+    end
+    return false
+end
+
 function FieldAccess.find(g, q)
     local D, E = FieldAccess.DEFAULTS, q.edge
     local lanes = lanesNear(g, E)
@@ -296,6 +312,7 @@ function FieldAccess.find(g, q)
         end
     end
     if not best then return nil, "no way by road between the field and the silo" end
+    best.gate.outCrosses = crossesTheWaiting(best.gate, best.out.points, best.back.points, q.back) or nil
     return best
 end
 

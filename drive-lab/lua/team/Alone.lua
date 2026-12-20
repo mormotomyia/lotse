@@ -225,7 +225,25 @@ end
 
 local function rowsOf(crew) return crew.rows.rows end
 
---- -> true, the place, the way there; or "later"; or nil, why. L: RowTeam:looksFor
+--- the way it will take, laid on a draft, and what the driver and the traffic need of it, worked out here, inside the job: it may be
+--- nearly a whole round of the field, too much for the frame it sets off in. One crew alone on its field
+local function readied(crew, k, w)
+    if crew.ends then return nil end
+    local u = crew.rows.units[k]
+    local R = { list = u.list, sections = #u.list, points = #u.list[#u.list].points, stands = u.stands, draft = crew.rows:draft(1, { k }, w.row) }
+    R.draft:takeBack(k, w)
+    R.ready = crew:readyWay(k, R.draft.units[k].list)
+    return R
+end
+
+--- takes it, if its way is still the one it was laid on -> did it
+local function takesReadied(crew, k, R)
+    local u = crew.rows.units[k]
+    if not R or u.list ~= R.list or #u.list ~= R.sections or #u.list[#u.list].points ~= R.points or u.stands ~= R.stands then return false end
+    return crew.rows:take(R.draft)
+end
+
+--- -> true, the place, the way there, that way readied; or "later"; or nil, why. L: RowTeam:looksFor
 local function find(crew, k, L)
     local i, cut = L.row, crew.cut
     -- (it comes by road yet: so long until it is at the gate, team.Trips)
@@ -250,7 +268,7 @@ local function find(crew, k, L)
             -- (it sets off only now, the crew has driven on since)
             local ok, on, early = inTime(crew, p, byRoad + w.seconds + crew.time - L.time, w.trace, byRoad)
             if early then break end
-            if ok then return true, p, w end
+            if ok then return true, p, w, readied(crew, k, w) end
             if not on then crew.tooLate[key] = true; break end
             p.along = on
         end
@@ -265,13 +283,14 @@ function Alone.send(crew, k)
     local L, rows = crew.looks[k], crew.rows
     crew:looksNoMore(k)
     if L.row ~= crew.row or L.lead ~= crew.lead or L.second ~= crew.second then return "outdated" end
-    local ok, p, w = unpack(L.job.result, 1, 3)
+    local ok, p, w, R = unpack(L.job.result, 1, 4)
     if ok ~= true then return ok, p end
-    rows:takeBack(k, w)
+    local taken = takesReadied(crew, k, R)
+    if not taken then rows:takeBack(k, w) end
     crew.called = { k = k, row = p.row, along = p.along, waits = p.waits,
                     holds = p.full and crew.ends and p.gap + Alone.DEFAULTS.clearBehind or nil }
     crew.state[k] = "coming"
-    crew:newWay(k)
+    crew:newWay(k, taken and R.ready or nil)
     return true
 end
 

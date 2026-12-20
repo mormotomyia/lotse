@@ -98,6 +98,7 @@ RowTeam.DEFAULTS = {
     lastsOut = 22,              -- ... several crews: the chopper is out of the end of the field (team.Ends), the others can use it
     looksAhead = 45,            -- m ahead on its way one looks for such a place
     gateRoom = 20,              -- m round the gate where only one drives at a time
+    inTrack = 8,                -- m from the end of the track in: there one waits
     gateWay = 60, offTheWay = 3.6,  -- m on along the way of the one that has it; so far from that the next one waits, middle to middle
     crewAtGate = 25,            -- m more round it: the crew is so near it on the first rounds of the headland, one that comes waits
     crewComes = 25,             -- ... and m more while the chopper has still to come by it: sooner than one gets across its lanes
@@ -229,6 +230,7 @@ function RowTeam.newCrew(field, makeChopper, makeRigs, opts)
     end
     self.rows.now = function() return self.rows:standingIn(self.row) end
     self.rows.atRow = function() return self.row, self.cut end
+    self.rows.waitsInTrack = function(k) return self:waitsInTrack(k) end
     return self
 end
 
@@ -1359,7 +1361,42 @@ function RowTeam:keepClear(speeds, along)
             self.gateOf = nil
         end
     end
+    self:keepClearOfExits(wait)
     return chopperSpeed
+end
+
+--- does somebody but k wait at the end of the track in, before the gate (by a road of the network)
+function RowTeam:waitsInTrack(k)
+    local G = self.field.gate
+    if not G or not G.road then return false end
+    local p = Round.waits(G)
+    for o, v in ipairs(self.rigs) do
+        if o ~= k and self.state[o] == "road" and (v.x - p.x) ^ 2 + (v.z - p.z) ^ 2 < RowTeam.DEFAULTS.inTrack ^ 2 then return true end
+    end
+    return false
+end
+
+--- a full one on its way out over the edge where a track joins the road (its unit's or trip's exit: team.Trips): there is no gate that
+--- one at a time goes through. One that comes in stops before that way; it is on it already: the full one waits for it.
+--- wait(k, room): k stops within so many m
+function RowTeam:keepClearOfExits(wait)
+    local D, trips = RowTeam.DEFAULTS, self.pool and self.pool.trips
+    if not trips then return end
+    for o in ipairs(self.rigs) do
+        local trip = trips.trip[o]
+        if self.state[o] == "leaving" and (self.rows.units[o].exit or trip and trip.exit and not trip.silo) then
+            for k in ipairs(self.rigs) do
+                if k ~= o and self.state[k] == "coming" then
+                    local room = self:metresToWayOf(k, o, D.gateWay)
+                    if room and room > 0 then wait(k, room)
+                    elseif room then
+                        room = self:metresToWayOf(o, k, D.gateWay)
+                        if room and room > 0 then wait(o, room) end
+                    end
+                end
+            end
+        end
+    end
 end
 
 --- what is to be worked out now, the chopper in row i (cut to `cut` m): the row it has come into; the one at the pipe full

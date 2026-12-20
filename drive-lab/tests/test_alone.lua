@@ -104,6 +104,49 @@ function TestAlone:testWhereOneLeavesOverTheEdge()
     lu.assertEquals({ exits(30, nil, {}) }, { {}, false }, "no open ground")
 end
 
+--- a full one leaves over the edge where there is no gate: one that comes in keeps off its way, unless it is on it already
+function TestAlone:testOneThatComesInKeepsOffTheWayOutOverTheEdge()
+    local function way(x0, z0, yaw, length)
+        local points = {}
+        for i = 0, length do points[i + 1] = { x = x0 + math.sin(yaw) * i, z = z0 + math.cos(yaw) * i, s = i, yaw = yaw } end
+        return { course = { sections = { { points = points } } } }
+    end
+    --- the full one drives up along x = 0 from z = 0; the other one comes from (x, 30) towards it
+    local function waits(x, exit, trip)
+        local c = setmetatable({ rigs = { rig(), rig() }, rigDrivers = { { index = 1, hint = 1 }, { index = 1, hint = 1 } }, state = { "leaving", "coming" },
+                                 rows = { units = { { exit = exit }, {} } }, pool = { trips = { trip = { trip } } },
+                                 ways = { way(0, 0, 0, 80), way(x, 30, -math.pi / 2, 80) } }, { __index = RowTeam })
+        local out = {}
+        c:keepClearOfExits(function(k, room) out[k] = math.floor(room) end)
+        return out
+    end
+    local front = rig().tractorFront
+    local far = waits(40, {})
+    lu.assertNil(far[1])
+    lu.assertAlmostEquals(far[2], 40 - 3.6 - front, 2)
+    lu.assertAlmostEquals(waits(2, {})[1], 30 - 3.6 - front, 2, "it is on that way: the full one waits")
+    lu.assertNil(waits(2, {})[2])
+    lu.assertAlmostEquals(waits(40, nil, { exit = {} })[2], 40 - 3.6 - front, 2, "on the road piece beyond the edge too")
+    lu.assertEquals(waits(40, nil, { exit = {}, silo = 12 }), {}, "long gone")
+    lu.assertEquals(waits(40), {}, "by the gate: there one at a time drives")
+end
+
+--- the track out crosses the one in where somebody waits: not by the gate then, if there is another way
+function TestAlone:testNotByTheGateWhileTheTrackIsTaken()
+    local function taken(q)
+        local team = setmetatable({ field = { gate = { x = 0, z = 0, yaw = 0, road = 30, outCrosses = q.crosses } }, state = { "leaving", q.state or "road" },
+                                    rigs = { { x = 50, z = -50 }, require("team.Round").waits({ x = 0, z = q.at or 0, yaw = 0, road = 30 }) } }, { __index = RowTeam })
+        local rows = setmetatable({ D = Rows.DEFAULTS, field = { gate = team.field.gate, openAround = 20, exits = q.exits or { { gate = { x = 50, z = 0 } } } },
+                                    waitsInTrack = function(k) return team:waitsInTrack(k) end }, { __index = Rows })
+        return rows:isTrackTaken(1)
+    end
+    lu.assertTrue(taken({ crosses = true }))
+    lu.assertFalse(taken({ crosses = nil }), "the tracks do not cross")
+    lu.assertFalse(taken({ crosses = true, state = "yard" }))
+    lu.assertFalse(taken({ crosses = true, at = 60 }), "it is further off on the road")
+    lu.assertFalse(taken({ crosses = true, exits = {} }), "there is no other way")
+end
+
 function TestAlone:testWhoWaitsForItsCrewHoldsNobodyUp()
     local c = setmetatable({ called = { k = 2 }, lead = 1, state = { "crew", "coming", "leaving" }, pool = { speeds = { 0, 0, 0 } } },
             { __index = RowTeam })

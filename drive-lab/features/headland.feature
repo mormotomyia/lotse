@@ -161,6 +161,16 @@ Feature: The chopper cuts the headland itself (lesson 5: driving together)
     Given a full one that wants out while an empty one comes in
     Then it waits where the other one does not come by, not only outside the circle round the gate
 
+  Scenario: In past one that leaves over the edge  [TestAlone.testOneThatComesInKeepsOffTheWayOutOverTheEdge, TestFieldWork.testTheChopperBeginsWhereItStands]
+    Given a full one on its way out over the edge where a track joins the road, beside the gate
+    When an empty one comes in across that way
+    Then it stops before it; is it on it already, the full one waits
+
+  Scenario: Out past one that waits in the track  [TestAlone.testNotByTheGateWhileTheTrackIsTaken]
+    Given the track out of the gate turns off over the place where an empty one waits to come in
+    When a full one leaves while one waits there
+    Then it leaves over the edge elsewhere, if there is such a place
+
   Scenario: Back to a chopper that stands shortly after a corner  [TestHeadlandByRoad.testBackToAChopperAfterACorner]
     Given a chopper that waits for an empty wagon 40 m after a corner of the first round
     Then the wagon comes onto the lane nearer to it, with room to come out of its bend straight

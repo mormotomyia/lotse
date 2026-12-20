@@ -1037,8 +1037,15 @@ function Rows:exitsFrom(x, z)
         return (a.gate.x - x) ^ 2 + (a.gate.z - z) ^ 2 < (b.gate.x - x) ^ 2 + (b.gate.z - z) ^ 2
     end)
     for n = #exits, self.D.exitsTried + 1, -1 do exits[n] = nil end
-    if G.road and o and G.road >= o + self.D.ontoTrack then exits[#exits + 1] = { gate = G, isGate = true } end
+    if G.road and o and not G.outCrosses and G.road >= o + self.D.ontoTrack then exits[#exits + 1] = { gate = G, isGate = true } end
     return exits
+end
+
+--- the way out by the gate leads over where somebody but k waits in the track in (FieldAccess: outCrosses): not that way, if there is
+--- another one. waitsInTrack(k): set by team.RowTeam
+function Rows:isTrackTaken(k)
+    local G = self.field.gate
+    return G ~= nil and G.outCrosses == true and self.waitsInTrack ~= nil and self.waitsInTrack(k) and #self:exitsFrom(G.x, G.z) > 0
 end
 
 --- may a full one leave the field outward over its edge: open ground round it, by a road of the network a place where a
@@ -1068,8 +1075,8 @@ function Rows:leave(k, i, along, aside, standingThen, lane, ahead, withOnly, mos
     local x, z = Pattern.at(row.pass, along, aside)
     -- (others: who is on a way then: RowTeam:plan)
     local others = self.others or {}
-    local key = string.format("off %d %d %.2f %.2f %s %s %s %s", k, i, x, z, tostring(ahead), tostring(self.bothWays),
-            tostring(most), tostring(more and more.outward))
+    local key = string.format("off %d %d %.2f %.2f %s %s %s %s %s", k, i, x, z, tostring(ahead), tostring(self.bothWays),
+            tostring(most), tostring(more and more.outward), tostring(self:isTrackTaken(k)))
     local known = #others > 0 and others or self.known
     local w = known[key]
     if w == nil then
@@ -1093,8 +1100,8 @@ function Rows:leave(k, i, along, aside, standingThen, lane, ahead, withOnly, mos
             end
             return points and { points = points, trace = trace, length = length } or false
         end
-        local function look()
-            w = not (more and more.outward) and find(q) or false
+        local function look(byTheGate)
+            w = not (more and more.outward) and byTheGate and find(q) or false
             if w and most and w.length > most then w = false end
             if not w then
                 local out = self:outward(q)
@@ -1117,13 +1124,15 @@ function Rows:leave(k, i, along, aside, standingThen, lane, ahead, withOnly, mos
                 end
             end
         end
-        look()
+        local taken = self:isTrackTaken(k)
+        look(not taken)
+        if not w and taken then look(true) end
         if not w and #q.around > clear then
             -- (no way but through what stands beside it: rather that than that all of them stand)
             local around = {}
             for n = 1, clear do around[n] = q.around[n] end
             q.around = around
-            look()
+            look(true)
         end
         known[key] = w
     end
@@ -1226,18 +1235,26 @@ function Rows:goesHomeFrom(k)
     local q = { edge = Rows.edge(self.field), gate = self.field.gate, from = u.stands.pose,
                 place = k, standing = self.now and self.now() or nil, around = around,
                 with = self.field.whole and D.with, against = self.field.whole and D.against, oneWay = self.atRow and self:oneWay(self.atRow()), within = self.atRow and self:within(self.atRow()) }
-    local points, _, _, trace = Round.off(u.rig, q)
+    local points, trace, _
+    if not self:isTrackTaken(k) then points, _, _, trace = Round.off(u.rig, q) end
     local exit
+    local function outward(e)
+        -- (a function of its own: what it is given is not changed in the loop, game/convert)
+        local out = self:outward(q, e)
+        if not out then return end
+        local found, _, _, its = Round.off(u.rig, out)
+        points, trace = found, its
+    end
     if not points then
         -- (on the headland's first rounds there is one lane, and the gate may lie behind it: outward over the edge, as a full one
         -- leaves, Rows:leave)
-        local out = self:outward(q)
-        if out then points, _, _, trace = Round.off(u.rig, out) end
+        outward()
         for _, e in ipairs(not points and self:exitsFrom(q.from.x, q.from.z) or {}) do
-            out = self:outward(q, e)
-            if out then points, _, _, trace = Round.off(u.rig, out) end
+            outward(e)
             if points then exit = not e.isGate and e or nil break end
         end
+        -- (one waits in the track, and there is no other way: by the gate all the same)
+        if not points and self:isTrackTaken(k) then points, _, _, trace = Round.off(u.rig, q) end
     end
     if not points then return false end
     u.exit = exit
