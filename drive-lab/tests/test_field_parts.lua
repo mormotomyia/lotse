@@ -263,7 +263,7 @@ function TestFieldParts:testARoadBehindTheField()
         return Alone.from(crew, 1)
     end
     lu.assertNotNil(from(-60, 60, 0), "on the field")
-    lu.assertNotNil(from(-33.25, 150, math.pi), "in its lane before the gate")
+    lu.assertNotNil(from(-35 + require("team.Round").DEFAULTS.roadLane, 150, math.pi), "in its lane before the gate")
     lu.assertNil(from(-133, -201, math.pi / 2), "on a road beyond the other side: it drives on")
 end
 
