@@ -9,6 +9,8 @@ The player's vehicles as order.Desk takes them: what each can do (the facts for 
   Rigs.all(farmId) -> { rig ... }          the vehicles of this farm that drive themselves; not trains, not horses
   Rigs.vehicle(id) -> the game's vehicle   id: its uniqueId, the same after the game has been saved and loaded
   Rigs.enter(id)                           takes the player into it, as the game and AutoDrive do
+  Rigs.asker(vehicle) -> connection or nil   who asks the game to let a helper drive it (a job's getIsStartable): the player
+                                           at this computer, if he sits in it. Otherwise the game takes him for somebody else
   Rigs.facts(vehicle) -> facts, names      names: what those things are called that carry the crop, mow or rake
   Rigs.perLiter() -> { [fill type] = t }   how heavy a litre of each fill type is (order.Loads)
 ]]
@@ -143,6 +145,11 @@ function Rigs.all(farmId)
 end
 
 function Rigs.vehicle(id) return g_currentMission.vehicleSystem:getVehicleByUniqueId(id) end
+
+function Rigs.asker(vehicle)
+    if vehicle.getIsEntered ~= nil and vehicle:getIsEntered() then return vehicle:getOwnerConnection() end
+    return nil
+end
 
 function Rigs.enter(id)
     local vehicle = Rigs.vehicle(id)

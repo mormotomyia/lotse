@@ -208,6 +208,38 @@ function TestGameCrew:testTheWindowsAndTheCrewsKnowARigByTheSameId()
     lu.assertNotNil(game)
 end
 
+-- Scenario: The player sits in a rig of the order
+function TestGameCrew:testThePlayerSitsInARigOfTheOrder()
+    local game, env, vehicles, motions = crew()
+    local crews, jobs = env.Lotse.crews, game.G.g_currentMission.aiSystem.activeJobs
+    local chopper, rig = vehicles[1]:getUniqueId(), vehicles[2]:getUniqueId()
+    local order = env.Lotse.require("order.Order").new({ field = { id = 1, name = "1" }, work = "chop" })
+    order:add({ id = chopper, kind = "chopper", capacity = 0 })
+    order:add({ id = rig, kind = "loaderWagon", capacity = 32000 })
+    lu.assertTrue(order:start())
+    -- another player in it: that one is not driven away under him
+    Vehicle.seat(game, vehicles[2], { "another player" }, false)
+    local ok, why = crews.start(order)
+    lu.assertFalse(ok)
+    lu.assertStrContains(why, "somebody else uses the vehicle")
+    play(game, motions, 0.1)
+    lu.assertEquals(#jobs, 0)
+    -- the player himself
+    Vehicle.seat(game, vehicles[2], { "the player" }, true)
+    lu.assertEquals({ crews.start(order) }, { true })
+    lu.assertEquals(#jobs, 2)
+    play(game, motions, 300, function() return crews.workOf(order).phase == "work" end)
+    lu.assertEquals(crews.workOf(order).phase, "work")
+    -- paused and let go on, he still sits in it
+    lu.assertTrue((crews.pause(order, rig)))
+    play(game, motions, 0.1)
+    lu.assertEquals(#jobs, 1)
+    lu.assertEquals({ crews.goOn(order, rig, "asBefore") }, { true })
+    lu.assertEquals(#jobs, 2)
+    lu.assertTrue(vehicles[2]:getIsEntered())
+    crews.stop(order)
+end
+
 --- the others near a crew (the player's compactor in the bunker silo, a stranger on the way) are what the crew sees of them:
 --- their outline as boxes in the field's frame (work.FieldWork's others: work.Ahead, and whether a lane of the silo is free).
 --- Not the crew's own rigs, nor what hangs on them; nothing far off

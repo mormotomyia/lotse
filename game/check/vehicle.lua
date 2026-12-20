@@ -109,6 +109,21 @@ local CLASSES = { spec_wheels = "Wheels", spec_attacherJoints = "AttacherJoints"
 --- what other mods add to the game's vehicles and this one looks for: not there without them
 Vehicle.OF_OTHER_MODS = { ad = "AutoDrive" }
 
+--- a player sits in it and drives it, as the game has it after VehicleEnterRequestEvent: connection is his, here: he is the one
+--- at this computer. Whether it is in use is then asked of the game's own code (Enterable, AIJobVehicle)
+function Vehicle.seat(game, vehicle, connection, here)
+    local G = game.G
+    -- (the game tells the driver of the cruise control: Drivable:setCruiseControlState)
+    connection.sendEvent = connection.sendEvent or function() end
+    rawset(vehicle, "spec_enterable", { isControlled = true, isEntered = here })
+    rawset(vehicle, "getOwnerConnection", function() return connection end)
+    rawset(vehicle, "getIsEntered", G.Enterable.getIsEntered)
+    local function free() return false end
+    local function enterable(self, asker) return G.Enterable.getIsInUse(self, free, asker) end
+    rawset(vehicle, "getIsInUse", function(self, asker) return G.AIJobVehicle.getIsInUse(self, enterable, asker) end)
+    if here then G.g_localPlayer.vehicle = vehicle end
+end
+
 local function strictly(game, vehicle, specs)
     local G = game.G
     return setmetatable(vehicle, { __index = function(_, k)

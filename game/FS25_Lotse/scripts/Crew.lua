@@ -115,7 +115,7 @@ function Crew.new()
         if not vehicle:getCanStartAIVehicle() then return false, "the game lets no helper drive it now" end
         local job = manager:createJob(manager:getJobTypeIndexByName(LotseCrewJob.NAME))
         job:setRig(vehicle, rig)
-        local startable, state = job:getIsStartable(nil)
+        local startable, state = job:getIsStartable(Lotse.Rigs.asker(vehicle))
         if not startable then return false, LotseCrewJob.WHY[state] or "the game does not start it" end
         rig.game.job = job
         g_currentMission.aiSystem:startJob(job, vehicle:getOwnerFarmId())

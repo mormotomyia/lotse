@@ -458,6 +458,17 @@ function TestGameDrives:testWhatItDoesNotStart()
     lu.assertEquals(#game.G.g_currentMission.aiSystem.activeJobs, 0)
 end
 
+-- Scenario: The player sits in a rig of the order
+function TestGameDrives:testThePlayerSitsInIt()
+    needs("vehicles", "cargos")
+    local game, env, tractor = rig({ x = 0, z = 0, yaw = 0 })
+    local straight = { { points = { { x = 0, z = 0 }, { x = 0, z = 30 } } } }
+    Vehicle.seat(game, tractor, { "another player" }, false)
+    lu.assertEquals({ env.Lotse.drive(tractor, straight) }, { false, "somebody else uses the vehicle" })
+    Vehicle.seat(game, tractor, { "the player" }, true)
+    lu.assertEquals({ env.Lotse.drive(tractor, straight) }, { true })
+end
+
 function TestGameDrives:testTheDevelopersCommands()
     needs("vehicles", "cargos")
     local game, _, tractor = rig({ x = 0, z = 0, yaw = 0 })

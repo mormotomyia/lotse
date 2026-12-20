@@ -116,3 +116,10 @@ Feature: The link to the game: the lab's decisions drive a real vehicle
     And they drive to their places and the chopper harvests
     And the player sends a helper away: that rig is paused in its order; stopped, every helper goes
     # (header, pipe and wagon, and the field, are put in place in the check: the game's scripts for them are not in its zip)
+
+  # (a bug the user found 2026-12-20: "somebody else uses the vehicle", and it was himself. He starts the order from a rig's window)
+  Scenario: The player sits in a rig of the order  [TestGameCrew.testThePlayerSitsInARigOfTheOrder, TestGameDrives.testThePlayerSitsInIt]
+    Given the player sits in one of the rigs of an order
+    When he starts the order, or lets the rig go on after a pause
+    Then a helper of the game drives it, and the player stays in it
+    And only where another player sits in a rig the order does not start, and it says that somebody else uses it

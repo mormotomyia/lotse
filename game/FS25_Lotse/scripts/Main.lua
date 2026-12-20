@@ -44,7 +44,7 @@ function Lotse.drive(vehicle, sections, options)
     local manager = g_currentMission.aiJobTypeManager
     local job = manager:createJob(manager:getJobTypeIndexByName(LotseCourseJob.NAME))
     job:setCourse(vehicle, course, options)
-    local startable, state = job:getIsStartable(nil)
+    local startable, state = job:getIsStartable(Lotse.Rigs.asker(vehicle))
     if not startable then return false, WHY[state] or "the game does not start it" end
     g_currentMission.aiSystem:startJob(job, vehicle:getOwnerFarmId())
     return true
