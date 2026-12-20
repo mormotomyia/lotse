@@ -11,6 +11,7 @@ with the savegame, lets its time pass. drive-lab/tests/test_game_windows.lua.
   Office.say(text)           a text of the desk in the player's language
   Office.open()              the key: the window of the rig the player sits in, on foot the list
   Office.rename(id, done, target)     asks for a name; then done(target)
+  Office.askStop(window)     asks whether the running order shall end, ends it on yes; then window:refresh()
 ]]
 
 local Office = {}
@@ -65,6 +66,14 @@ function Office.rename(id, done, target)
         if ok then Office.desk:rename(id, text) end
         done(target)
     end, Office, name, words("renamePrompt"), words("renamePrompt"), LONGEST_NAME, g_i18n:getText("button_ok"))
+end
+
+--- (the key for it lies next to those for pause and for putting a rig in: asked once)
+function Office.askStop(window)
+    YesNoDialog.show(function(_, yes)
+        if yes then Office.desk:stop() end
+        window:refresh()
+    end, window, Office.say({ "askStop" }), Office.say({ "windowTitle" }))
 end
 
 ---------------------------------------------------------------------------------------------------------------------

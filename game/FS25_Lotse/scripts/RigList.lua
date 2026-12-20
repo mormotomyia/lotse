@@ -3,8 +3,8 @@ FS25_Lotse - RigList
 Copyright (C) 2026 Lotse contributors
 License: GNU General Public License v3.0 or later, see LICENSE.
 
-The list of all rigs (gui/rigList.xml): shows what order.Desk's list() says, takes the player into a rig, gives it
-another name. drive-lab/tests/test_game_windows.lua.
+The list of all rigs, above them the order (gui/rigList.xml): shows what order.Desk's list() says, starts and ends the order,
+takes the player into a rig, gives it another name. drive-lab/tests/test_game_windows.lua.
 ]]
 
 LotseRigList = {}
@@ -43,8 +43,31 @@ function LotseRigList:refresh()
     -- what all unloaders of the order take together; nothing without an order
     self.sumText:setVisible(list.sum ~= nil)
     self.sumText:setText(list.sum ~= nil and Lotse.Office.say(list.sum) or "")
+    self:showOrder(list.order)
     self.rigList:reloadData()
     self:showSelected()
+end
+
+--- the order above the rigs, and its button
+function LotseRigList:showOrder(order)
+    local say = Lotse.Office.say
+    self.orderTitle:setText(say(order.title))
+    self.orderState:setText(order.state ~= nil and say(order.state) or "")
+    self.withLabel:setVisible(#order.with > 0)
+    self.orderWith:setText(table.concat(order.with, ", "))
+    self.siloLabel:setVisible(order.silo ~= nil)
+    self.orderSilo:setText(order.silo ~= nil and say(order.silo) or "")
+    local notes = {}
+    for i, note in ipairs(order.notes) do notes[i] = say(note) end
+    self.notes:setText(table.concat(notes, "\n"))
+    local start = order.buttons.start
+    self.startButton:setVisible(start ~= nil)
+    self.startLine:setVisible(start ~= nil)
+    if start ~= nil then
+        self.startButton:setText(say(start.text))
+        self.startButton:setDisabled(not start.on)
+    end
+    self.buttonBox:invalidateLayout()
 end
 
 --- the buttons below are for the selected row
@@ -86,6 +109,12 @@ function LotseRigList:enter(row)
     g_gui:closeDialogByName(LotseRigList.NAME)
     g_gui:closeDialogByName(LotseOrderWindow.NAME)
     Lotse.Rigs.enter(row.id)
+end
+
+function LotseRigList:onClickStart()
+    Lotse.Office.look()
+    if Lotse.Office.desk:press("start") == "askStop" then Lotse.Office.askStop(self) end
+    self:refresh()
 end
 
 function LotseRigList:onClickEnter() self:enter(self:chosenRow()) end

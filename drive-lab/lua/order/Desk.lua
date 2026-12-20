@@ -40,7 +40,10 @@ window() = { rig = { name (nil: he sits in none), machine, doing = text }, order
            harvester), take it out (not while it runs), pause it, let it go on
    start   start, stop          replace   the next one takes the place of this paused one at once
    rename (while the order is at work only in the list: the window would have too many buttons), rigs (the list)
-list() = { rows = { { id, name, machine, order = text, doing = text, here (he sits in it) } ... } }
+list() = { rows = { { id, name, machine, order = text, doing = text, here (he sits in it) } ... },
+           order = { title = text, state = text (not started yet, running; nil: there is no order), with = names, silo = text or nil,
+                     notes = { text ... } (why it cannot start, why somebody stands), buttons = { start } (as window()'s) } }
+                     the order as he sees it without sitting in one of its rigs
 
 CREWS: whoever drives. One table of calls, the only place where this part and the driving meet; `order` is an
 order.Order that also knows field (as order.Places has it), crop, fill (what is hauled) and silo:
@@ -76,6 +79,8 @@ Desk.STATES = { "toField", "waits", "works", "toSilo", "unloads", "comesBack" }
 Desk.TEXTS = {
     -- the order: {1} the field, {2} what stands there
     "orderChop", "orderThresh", "orderMow", "orderChopBare", "orderThreshBare", "orderMowBare", "noOrder", "noField",
+    -- the order in the list: whether it runs, how to make one
+    "notStarted", "running", "orderFromRig",
     -- the field chosen on the map: {1} its name, {2} what stands there, {3},{4} its size in ha
     "fieldIs", "standsRipe", "standsGrowing", "standsNothing", "chooseFieldOnMap", "noFieldThere",
     -- the work, as it can be chosen
@@ -259,7 +264,8 @@ function Desk:doing(id)
     if order:isPaused(id) then
         return { "pausedFor", math.ceil(order.D.replacedAfter - order.pauses[id].time) }
     end
-    local state = order.state == "running" and self.crews.stateOf and self.crews.stateOf(order, id)
+    if order.state ~= "running" then return { "notStarted" } end
+    local state = self.crews.stateOf and self.crews.stateOf(order, id)
     if state then return { state } end
     return { "does" .. word(order.work, role) }
 end
@@ -662,7 +668,8 @@ function Desk:window()
     end
     local isIn = order and rig and byId(order.rigs, rig.id)
     if isIn then
-        out.rig.doing = order.state == "ready" and { "inOrder", self:doing(rig.id) } or self:doing(rig.id)
+        local role = order:roleOf(rig.id)
+        out.rig.doing = order.state == "ready" and { "inOrder", { role and "do" .. word(order.work, role) or "free" } } or self:doing(rig.id)
         if order.state == "running" and order:roleOf(rig.id) == "harvest" then note({ "noPauseHarvester" }) end
         -- (why it, or its crew, stands: in the words of whoever drives)
         local why = order.state == "running" and self.crews.why and self.crews.why(order, rig.id)
@@ -708,6 +715,36 @@ function Desk:window()
     return out
 end
 
+--- why the rigs of the running order stand: what all of them say once, what only some say by their names
+function Desk:standing()
+    local order, out, whys, same = self.order, {}, {}, true
+    if not self.crews.why then return out end
+    for n, r in ipairs(order.rigs) do
+        whys[n] = self.crews.why(order, r.id) or false
+        same = same and whys[n] == whys[1]
+    end
+    if same then return { whys[1] and self:reason(whys[1]) or nil } end
+    for n, r in ipairs(order.rigs) do
+        if whys[n] then out[#out + 1] = { "rigTrouble", self:nameOf(r.id), self:reason(whys[n]) } end
+    end
+    return out
+end
+
+--- the order above the list of the rigs
+function Desk:orderInList()
+    local order = self.order
+    if not order then return { title = { "noOrder" }, with = {}, notes = { { "orderFromRig" } }, buttons = {} } end
+    local out = { title = titleOf(order.work, order.field, order.crop), with = {}, buttons = {},
+                  state = { order.state == "running" and "running" or "notStarted" },
+                  silo = order.silo and { "siloAt", order.silo.name, metres(order.field, order.silo) } or nil,
+                  notes = order.state == "running" and self:standing() or self:obstacles() }
+    for n, r in ipairs(order.rigs) do out.with[n] = self:nameOf(r.id) end
+    if self.refused then out.notes[#out.notes + 1] = self.refused end
+    local start = self:buttons().start
+    out.buttons.start = { text = start[1], on = start[2] }
+    return out
+end
+
 --- "Unloader 2" before "Unloader 10"
 local function sortable(name) return (name:lower():gsub("%d+", function(n) return string.format("%08d", tonumber(n)) end)) end
 
@@ -728,7 +765,7 @@ function Desk:list()
         if x ~= y then return x < y end
         return tostring(a.id) < tostring(b.id)
     end)
-    return { rows = rows, sum = self:sum() }
+    return { rows = rows, sum = self:sum(), order = self:orderInList() }
 end
 
 --- time goes on: whoever has been paused for long enough is replaced; the field may be done

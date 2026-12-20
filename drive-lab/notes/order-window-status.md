@@ -33,6 +33,13 @@
 - Later the same day: only bunker silos open at both ends (the unloaders drive through); one closed at one end is not
   wanted at all ("das ist dumm"). Built: the silo choice leaves such a silo out, however near it is.
 
+## Asked for by the user on 2026-12-20 (built)
+- On foot he did not see which order there is, nor that it was not started, and could not start it. The list now shows the order
+  above the rigs (field and work, who is in it, silo, not started yet / running, what is missing or why somebody stands) and has
+  its start and end button (Space). Field, work, silo and rigs are still chosen in the window of a rig.
+- A rig of an order not started yet no longer reads "hauls the crop away" as if it worked: "not started yet".
+- Pictures: `order-window/3`, `6`, `6b`, `6c`, `6d`; the others there are from 2026-12-15.
+
 ## A bunker silo closed at one end (2026-12-15, built)
 - The rule is `drive-lab/lua/team/SiloEnds.lua`, a shared module: the same file, byte for byte, with its test
   (`tests/test_silo_ends.lua`) and feature (`features/bunker_silo_ends.feature`), is in the branch bunker-silo, so the

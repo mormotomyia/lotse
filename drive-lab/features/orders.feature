@@ -62,6 +62,22 @@ Feature: An order: a field, what is to be done there, and the vehicles for it
     And a button beside it takes the player into that rig
     And a name he has given it in AutoDrive is taken over
 
+  # (the user, 2026-12-20: on foot he did not see which order there is, nor that it was not started yet, and could not start it)
+  Scenario: The order seen and started from outside  [TestDesk.testTheOrderInTheList, TestDesk.testNoOrderInTheList, TestGameWindows.testStartedOnFoot]
+    Given an order that is not started yet, and the player on foot
+    When he opens the list of all rigs
+    Then above the rigs it shows the order: its field and work, who is in it, its silo, and that it is not started yet
+    And if something is missing, the list says what, and it cannot be started
+    And with one press it starts, without getting into a rig, and the list says that it runs
+    And there it is ended too, asked once before as in the window of a rig
+    And while it runs the list says why a rig, or the whole crew, stands
+    And without an order the list says so, and how to make one
+
+  Scenario: A rig of an order that is not started does not look as if it worked  [TestDesk.testNotStartedYet]
+    Given an order that is not started yet
+    Then the window of a rig in it says that it is not started yet, and what the rig is to do
+    And in the list each of its rigs is "not started yet"
+
   Scenario: What a rig is comes from what it can do  [TestKinds]
     Then not from its make: a wagon that takes only chopped crop, one that takes grain too, one with a pipe
     And a tractor alone is none

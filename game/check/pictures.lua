@@ -184,3 +184,14 @@ do
     game.gui:press("MENU_AXIS_UP_DOWN", -1)
     save(game, "6-alle-gespanne", true)
 end
+
+--- the list on foot: no order; one that lacks something; one that can be started
+for name, rigs in pairs({ ["6b-zu-fuss-kein-auftrag"] = {}, ["6c-zu-fuss-es-fehlt-was"] = { "f1", "f2" }, ["6d-zu-fuss-startbereit"] = { "j1", "f1", "f2", "f3" } }) do
+    local world = example()
+    local game, env, office = play(world)
+    with(office, world, unpack(rigs))
+    world.sitsIn = nil
+    game.G.g_gui:showDialog(env.LotseRigList.NAME)
+    game.gui:wait(50)
+    save(game, name, true)
+end

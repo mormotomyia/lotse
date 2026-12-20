@@ -60,6 +60,9 @@
         <text name="lotse_orderMow"><en>Field {1} · mow {2}</en><de>Feld {1} · {2} mähen</de></text>
         <text name="lotse_orderMowBare"><en>Field {1} · mow</en><de>Feld {1} · mähen</de></text>
         <text name="lotse_noOrder"><en>No order yet</en><de>Noch kein Auftrag</de></text>
+        <text name="lotse_notStarted"><en>not started yet</en><de>noch nicht gestartet</de></text>
+        <text name="lotse_running"><en>running</en><de>läuft</de></text>
+        <text name="lotse_orderFromRig"><en>Get into a rig and make an order there.</en><de>Steig in ein Gespann und leg dort einen Auftrag an.</de></text>
         <text name="lotse_fieldIs"><en>Field {1} · {2} · {3}.{4} ha</en><de>Feld {1} · {2} · {3},{4} ha</de></text>
         <text name="lotse_standsRipe"><en>{1}, ripe</en><de>{1}, reif</de></text>
         <text name="lotse_standsGrowing"><en>{1}, not ripe yet</en><de>{1}, noch nicht reif</de></text>
@@ -71,7 +74,7 @@
         <text name="lotse_workMow"><en>Mow</en><de>Mähen</de></text>
         <text name="lotse_noField"><en>No field where you may work.</en><de>Kein Feld, auf dem du arbeiten darfst.</de></text>
         <text name="lotse_would"><en>This rig would {1}</en><de>Dieses Gespann würde {1}</de></text>
-        <text name="lotse_inOrder"><en>In the order: {1}</en><de>Im Auftrag: {1}</de></text>
+        <text name="lotse_inOrder"><en>In the order, not started yet: {1}</en><de>Im Auftrag, noch nicht gestartet: {1}</de></text>
         <text name="lotse_free"><en>free</en><de>frei</de></text>
         <text name="lotse_pausedFor"><en>paused, replaced in {1} s</en><de>Pause, wird in {1} s ersetzt</de></text>
         <text name="lotse_replaced"><en>paused, replaced</en><de>Pause, ist ersetzt</de></text>

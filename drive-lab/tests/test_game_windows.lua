@@ -295,7 +295,7 @@ function TestGameWindows:testEachButtonByMouseAndByKey()
     lu.assertIs(press(lab, "MENU_ACCEPT"), w.firstButton)
     lu.assertNil(desk.order, "taken out again: no order")
     press(lab, "MENU_ACCEPT")
-    lu.assertEquals(shown(w).doing, "In the order: chops")
+    lu.assertEquals(shown(w).doing, "In the order, not started yet: chop")
     lu.assertEquals(shown(w).notes, "Somebody to haul the crop away is missing.")
     press(lab, "MENU_BACK")
 
@@ -542,6 +542,45 @@ function TestGameWindows:testGettingIn()
     lu.assertEquals(#lab.G.g_gui.dialogs, 0)
 end
 
+-- Scenario: The order seen and started from outside
+function TestGameWindows:testStartedOnFoot()
+    needs()
+    local lab = play()
+    local function seen(list)
+        return { list.orderTitle.text, list.orderState.text, list.orderWith.text, list.orderSilo.text, list.notes.text }
+    end
+    sit(lab, nil)
+    local list = key(lab)
+    lu.assertEquals(seen(list), { "No order yet", "", "", "", "Get into a rig and make an order there." })
+    lu.assertFalse(visible(list.startButton) or visible(list.withLabel) or visible(list.siloLabel))
+    for _, vehicle in ipairs({ lab.jaguar, lab.fendt1 }) do
+        lab.G.g_gui:closeAllDialogs()
+        sit(lab, vehicle)
+        key(lab)
+        press(lab, "MENU_ACCEPT")
+    end
+    lab.G.g_gui:closeAllDialogs()
+    sit(lab, nil)
+    list = key(lab)
+    lu.assertEquals(seen(list), { "Field 12 · chop Mais", "not started yet", "Chopper 1, Unloader 1", "Fahrsilo Hof - 400 m", "" })
+    lu.assertEquals(list.rigList.elements[1]:getAttribute("doing").text, "not started yet")
+    -- by its key, then ended by the mouse: asked once
+    lu.assertIs(press(lab, "MENU_ACTIVATE"), list.startButton)
+    lu.assertEquals(lab.said, { "start" })
+    lu.assertEquals(seen(list)[2], "running")
+    lu.assertEquals(list.startButton.text, "END IT")
+    lu.assertIs(lab.game.gui:top(), list)
+    click(lab, list.startButton)
+    local asked = lab.game.gui.questions
+    lu.assertEquals({ #asked, asked[1].text }, { 1, "Really end the order?" })
+    asked[1].no()
+    lu.assertEquals(lab.Office.desk.order.state, "running")
+    click(lab, list.startButton)
+    asked[2].yes()
+    lu.assertEquals(lab.said, { "start", "stop" })
+    lu.assertEquals({ seen(list)[2], list.startButton.text }, { "not started yet", "START" })
+end
+
 --- the components' masses (kg) of a vehicle's .xml, as Vehicle:loadComponentFromXML reads them
 local function xmlMass(path)
     local kg = 0
@@ -750,11 +789,18 @@ function TestGameWindowsFit:testEverythingFitsItsPlace()
             lab.game.gui:wait(300)
             for _, problem in ipairs(tooBig(w)) do seen[#seen + 1] = language .. ", " .. name .. ": " .. problem end
         end
+        sit(lab, nil)
+        key(lab)
+        look("the list without an order")
+        press(lab, "MENU_BACK")
         sit(lab, lab.jaguar)
         key(lab)
         look("new order")
         press(lab, "MENU_ACCEPT")
         look("the chopper in it")
+        press(lab, "MENU_EXTRA_2")
+        look("the list, not started")
+        press(lab, "MENU_BACK")
         sit(lab, lab.fendt1)
         press(lab, "MENU_BACK")
         key(lab)
@@ -827,6 +873,19 @@ function TestGameWindowsFit:testEveryReasonFitsItsPlace()
             if lines ~= 2 then seen[#seen + 1] = string.format("%s: %d notes: %s", why, lines, w.notes.text) end
             if language == "de" and w.notes.text:find(why, 1, true) then seen[#seen + 1] = "in English: " .. why end
             for _, problem in ipairs(tooBig(w)) do seen[#seen + 1] = language .. ", " .. why .. ": " .. problem end
+        end
+        -- and in the list, above the rigs: of the whole crew, and of one rig by its name
+        press(lab, "MENU_EXTRA_2")
+        local list = lab.game.gui:top()
+        for _, whose in ipairs({ "all", "fendt1" }) do
+            lab.env.Lotse.crews.why = function(_, id) return (whose == "all" or id == whose) and now or nil end
+            for _, why in ipairs(all) do
+                now = why
+                list:refresh()
+                lab.game.gui:wait(50)
+                lu.assertNotEquals(list.notes.text, "")
+                for _, problem in ipairs(tooBig(list)) do seen[#seen + 1] = language .. ", list, " .. why .. ": " .. problem end
+            end
         end
         lu.assertEquals(seen, {})
     end

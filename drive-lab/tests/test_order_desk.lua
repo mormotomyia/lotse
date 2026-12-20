@@ -132,7 +132,7 @@ function TestDesk:testTheRigHeSitsIn()
     -- one press
     d:press("first")
     w = d:window()
-    lu.assertEquals(say(w.rig.doing), "Im Auftrag: fährt ab")
+    lu.assertEquals(say(w.rig.doing), "Im Auftrag, noch nicht gestartet: abfahren")
     lu.assertEquals(w.with, { "Häcksler 1", "Abfahrer 1" })
     lu.assertEquals(pressable(w).first, "Herausnehmen")
     d:press("first")
@@ -406,8 +406,8 @@ function TestDesk:testTheList()
         return out
     end
     lu.assertEquals(shown(), {
-        "Abfahrer 1 | 1050 Vario + CARGOS 750 | Feld 12 · Mais häckseln | fährt ab *",
-        "Häcksler 1 | JAGUAR 990 | Feld 12 · Mais häckseln | häckselt",
+        "Abfahrer 1 | 1050 Vario + CARGOS 750 | Feld 12 · Mais häckseln | noch nicht gestartet *",
+        "Häcksler 1 | JAGUAR 990 | Feld 12 · Mais häckseln | noch nicht gestartet",
         "Abfahrer 2 | 1050 Vario + CARGOS 750 | - | frei",
         "Drescher 1 | LEXION 8900 | - | frei",
     })
@@ -422,6 +422,74 @@ function TestDesk:testTheList()
     lu.assertEquals(#shown(), 3)
     lu.assertEquals(d:press("rigs"), "rigs")
     lu.assertEquals({ d:press("rename") }, { "rename", "f1" })
+end
+
+--- the order as the list shows it
+local function listed(d)
+    local o = d:list().order
+    return { title = say(o.title), state = o.state and say(o.state), with = table.concat(o.with, ", "), silo = o.silo and say(o.silo),
+             notes = notes(o), pressable = pressable(o) }
+end
+
+-- Scenario: The order seen and started from outside
+function TestDesk:testTheOrderInTheList()
+    local d = desk()
+    sit(d, "f1")
+    d:press("first")
+    sit(d, nil)
+    -- something is missing
+    lu.assertEquals(listed(d), { title = "Feld 12 · Mais häckseln", state = "noch nicht gestartet", with = "Abfahrer 1",
+                                 silo = "Fahrsilo Hof - 400 m", notes = { "Es fehlt ein Häcksler." }, pressable = {} })
+    lu.assertFalse(d:list().order.buttons.start.on)
+    d:press("start")
+    lu.assertEquals(d.order.state, "ready")
+    sit(d, "j")
+    d:press("first")
+    sit(d, nil)
+    lu.assertEquals(listed(d), { title = "Feld 12 · Mais häckseln", state = "noch nicht gestartet", with = "Abfahrer 1, Häcksler 1",
+                                 silo = "Fahrsilo Hof - 400 m", notes = {}, pressable = { start = "Start" } })
+    -- started on foot
+    d:press("start")
+    lu.assertEquals(d.crews.said, { "start" })
+    lu.assertEquals(listed(d).state, "läuft")
+    lu.assertEquals(listed(d).pressable, { start = "Beenden" })
+    -- why one stands, by its name; the whole crew: once
+    d.crews.whys = { f1 = "Nothing takes the crop where it stands." }
+    lu.assertEquals(listed(d).notes, { "Abfahrer 1: Nothing takes the crop where it stands." })
+    d.crews.whys = { f1 = "Nobody gets on.", j = "Nobody gets on." }
+    lu.assertEquals(listed(d).notes, { "Nobody gets on." })
+    d.crews.whys = {}
+    -- ended: asked before
+    lu.assertEquals(d:press("start"), "askStop")
+    d:stop()
+    lu.assertEquals(listed(d).state, "noch nicht gestartet")
+
+    -- whoever drives cannot start it: it says why
+    d = made({ crews = crews({ start = { false, "Der Weg ist versperrt." } }) })
+    sit(d, nil)
+    d:press("start")
+    lu.assertEquals(listed(d).state, "noch nicht gestartet")
+    lu.assertEquals(listed(d).notes, { "Der Weg ist versperrt." })
+end
+
+-- Scenario: The order seen and started from outside
+function TestDesk:testNoOrderInTheList()
+    local d = desk()
+    sit(d, nil)
+    lu.assertEquals(listed(d), { title = "Noch kein Auftrag", with = "", pressable = {},
+                                 notes = { "Steig in ein Gespann und leg dort einen Auftrag an." } })
+    lu.assertNil(d:list().order.buttons.start)
+end
+
+-- Scenario: A rig of an order that is not started does not look as if it worked
+function TestDesk:testNotStartedYet()
+    local d = made()
+    lu.assertEquals(say(d:window().rig.doing), "Im Auftrag, noch nicht gestartet: abfahren")
+    lu.assertEquals(say(sit(d, "j").rig.doing, "en"), "In the order, not started yet: chop")
+    lu.assertEquals(say(d:list().rows[1].doing), "noch nicht gestartet")
+    d:press("start")
+    lu.assertEquals(say(d:window().rig.doing), "häckselt")
+    lu.assertEquals(say(d:list().rows[1].doing), "fährt ab")
 end
 
 function TestDesk:testInTheOrderOfTheirNumbers()
@@ -713,7 +781,7 @@ function TestDesk:testAMowingOrder()
     d:press("first")
     w = d:window()
     lu.assertEquals(say(w.order), "Feld 14 · Gras mähen")
-    lu.assertEquals(say(w.rig.doing), "Im Auftrag: schwadet")
+    lu.assertEquals(say(w.rig.doing), "Im Auftrag, noch nicht gestartet: das Gras zu Schwaden legen")
     lu.assertEquals(w.with, { "Mähwerk 1", "Schwader 1" })
     -- nothing is hauled: no silo, nobody missing
     lu.assertNil(w.silo)
