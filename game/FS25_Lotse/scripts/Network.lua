@@ -5,18 +5,18 @@ License: GNU General Public License v3.0 or later, see LICENSE.
 
 The road network of the running AutoDrive as network.ADNetwork has it. AutoDrive keeps it in memory in the same form as in its
 file: ADGraphManager:getWayPoints() a list by id of { id, x, y, z, out, incoming, flags }, getMapMarkers() { id, name, group }
-(AutoDrive 3.0.1.4, scripts/Manager/GraphManager.lua:35, 62). Its waypoints are only read: the modules copy what they change. Of
-its markers those of the fields are made and deleted (network.FieldTargets), through AutoDrive's own functions, which tell the
-other players and the vehicles that drive there (GraphManager.lua:360, 385, 444, 486).
+(AutoDrive 3.0.1.4, scripts/Manager/GraphManager.lua:35, 62). It is only read: the modules copy what they change. But
+for the destinations on the fields and their ways (network.FieldTargets): they are made and deleted, through AutoDrive's own
+functions (GraphManager.lua:243, 360, 385, 444, 486, 568, 643).
 drive-lab/tests/test_game_network.lua, test_game_field_targets.lua.
 
-  Lotse.Network.graph() -> graph, or nil, why
+  Lotse.Network.graph(whole) -> graph, or nil, why     without what the Lotse has made on the fields, whole: with that
   Lotse.Network.markers() -> { { id, name, group } ... }, in AutoDrive's order: the silos to choose from
                                         ofField: it is in the folder of the fields
   Lotse.Network.marker(name) -> its waypoint's id, or nil
   Lotse.Network.folder() -> the name of that folder, in the player's language
-  Lotse.Network.change(graph, plan) -> true     does what a plan of network.FieldTargets for this graph says; false: nothing is
-                                        done, AutoDrive's list or a waypoint is another one by now
+  Lotse.Network.change(graph, plan) -> true     does what a plan of network.FieldTargets for this (whole) graph says; false:
+                                        nothing is done, AutoDrive's list or its network is another one by now
 
 (Every mod's globals are in a table of the mod's name; that AutoDrive's is there was seen in the user's log of 2026-12-14:
 PerfProbe hooked its functions through it.)
@@ -31,7 +31,7 @@ local function manager()
     return graphs ~= nil and graphs.getWayPoints ~= nil and graphs or nil
 end
 
-function Network.graph()
+function Network.graph(whole)
     local graphs = manager()
     if graphs == nil then return nil, "AutoDrive is not running" end
     local nodes = graphs:getWayPoints()
@@ -39,7 +39,8 @@ function Network.graph()
     local markers = {}
     for i, m in ipairs(Network.markers()) do markers[i] = m end
     -- (a waypoint's id is its place in the list)
-    return { nodes = nodes, byId = nodes, markers = markers }
+    local graph = { nodes = nodes, byId = nodes, markers = markers }
+    return whole and graph or Lotse.require("network.FieldTargets").without(graph, Lotse.FieldTargets.made())
 end
 
 function Network.folder() return g_i18n:getText("lotse_targetsFolder") end
@@ -54,34 +55,10 @@ function Network.markers()
     return out
 end
 
---- is all the plan speaks of still as it was when the plan was made (that took some frames)
-local function isAsPlanned(graphs, graph, plan)
-    local markers, nodes = graphs:getMapMarkers(), graphs:getWayPoints()
-    for i, m in ipairs(graph.markers) do
-        if markers[i] == nil or markers[i].id ~= m.id or markers[i].name ~= m.name then return false end
-    end
-    for _, a in ipairs(plan.add) do
-        local n = nodes[a.node]
-        if n == nil or n.x ~= a.x or n.z ~= a.z then return false end
-    end
-    return #markers == #graph.markers
-end
-
 function Network.change(graph, plan)
     local graphs = manager()
-    if graphs == nil or not isAsPlanned(graphs, graph, plan) then return false end
-    local folder = Network.folder()
-    if #plan.add + #plan.sort > 0 and graphs:getGroupByName(folder) == nil then graphs:addGroup(folder) end
-    for _, i in ipairs(plan.sort) do graphs:changeMapMarkerGroup(folder, i) end
-    for _, i in ipairs(plan.remove) do graphs:removeMapMarker(i) end
-    for _, a in ipairs(plan.add) do
-        graphs:createMapMarker(a.node, a.name)
-        -- (AutoDrive makes it in no folder; should it not be there yet, it is sorted in the next time)
-        local markers = graphs:getMapMarkers()
-        local last = markers[#markers]
-        if last ~= nil and last.id == a.node and last.name == a.name then graphs:changeMapMarkerGroup(folder, #markers) end
-    end
-    return true
+    local function height(x, z) return getTerrainHeightAtWorldPos(g_terrainNode, x, 0, z) end
+    return graphs ~= nil and Lotse.require("network.FieldTargets").apply(graphs, graph, plan, Network.folder(), height)
 end
 
 function Network.marker(name)

@@ -107,6 +107,7 @@ function Farm.install(game, folder)
         canFarmAccessLand = function(_, farmId, x, z) return G.g_farmlandManager:getCanAccessLandAtWorldPosition(farmId, x, z) end,
     }
     mission.missionInfo = { isValid = true }
+    mission.missionDynamicInfo = { isMultiplayer = false }
     mission.vehicleSystem = { vehicles = self.vehicles, getVehicleByUniqueId = function(_, id)
         for _, v in ipairs(self.vehicles) do if v:getUniqueId() == id then return v end end
     end }

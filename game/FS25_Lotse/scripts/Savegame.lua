@@ -33,6 +33,10 @@ function Savegame.save(folder, saved)
         set(key .. "#id", t.name)
         set(key .. "#x", t.x)
         set(key .. "#z", t.z)
+        set(key .. "#joins", t.joins)
+        local points = {}
+        for k, p in ipairs(t.points) do points[k] = string.format("%.3f %.3f", p.x, p.z) end
+        set(key .. "#way", table.concat(points, ";"))
     end
     local order = saved.order
     if order ~= nil then
@@ -80,7 +84,11 @@ function Savegame.load(folder)
     end)
     each(".targets.target", function(key, name)
         local x, z = tonumber(get(key .. "#x") or ""), tonumber(get(key .. "#z") or "")
-        if x ~= nil and z ~= nil then saved.targets[#saved.targets + 1] = { name = name, x = x, z = z } end
+        local points = {}
+        for px, pz in (get(key .. "#way") or ""):gmatch("([^ ;]+) ([^ ;]+)") do points[#points + 1] = { x = tonumber(px), z = tonumber(pz) } end
+        if x ~= nil and z ~= nil then
+            saved.targets[#saved.targets + 1] = { name = name, x = x, z = z, points = points, joins = tonumber(get(key .. "#joins") or "") or 0 }
+        end
     end)
     local field, work = get(".order#field"), get(".order#work")
     if field ~= nil and (work == "chop" or work == "thresh") then

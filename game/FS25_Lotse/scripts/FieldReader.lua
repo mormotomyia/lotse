@@ -18,6 +18,8 @@ A field of the game as work.FieldShape needs it. drive-lab/tests/test_game_field
   Lotse.FieldReader.grass(field, mower, from { x, z }) -> map as work.Mowing takes it, or nil, why (features/mowing.feature)
      mower: Lotse.Machines.mower's (its tools: what each mows, Mower's fruitTypeConverters); stands: grass ready to mow there
 
+  Lotse.FieldReader.isFree(x, z, yaw, long, deep) -> does nothing stand there: a box `long` m along yaw, `deep` m across
+
 What is read: where field ground is, by FSDensityMapUtil.getFieldDataAtWorldPosition (the outlines the map has, Field.lua, never
 change, whatever is ploughed: they only give the fields their numbers); the crop by FSDensityMapUtil.getFruitTypeIndexAtWorldPos,
 one place at a time; whatever stands beside the field by overlapBox: buildings, trees, fences, poles (not: water, ditches, slopes).
@@ -113,13 +115,14 @@ function Looker:found()
     return false
 end
 
-local function isFree(x, z, yaw, long, deep)
+function FieldReader.isFree(x, z, yaw, long, deep)
     local y = getTerrainHeightAtWorldPos(g_terrainNode, x, 0, z) + ABOVE + HIGH
     Looker.hits = 0
     overlapBox(x, y, z, 0, yaw, 0, deep / 2, HIGH, long / 2, "found", Looker,
                CollisionFlag.STATIC_OBJECT + CollisionFlag.BUILDING + CollisionFlag.TREE, false, false, true, true)
     return Looker.hits == 0
 end
+local isFree = FieldReader.isFree
 
 --- the crop that grows on the field, where most of it is: its index and growth, looked up at some places of it, from the one near
 --- its middle on

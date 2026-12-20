@@ -36,11 +36,16 @@ TestHeadlandByRoad, TestFieldParts.testAWholeLByRoad. Whole suite on 57a8ad9: 10
 - On a road behind the field it thought it was on the field and stopped (`Alone.from`).
 
 ## Destinations in AutoDrive (features/field_targets.feature, asked for by the user 2026-12-20)
-- Each part of a parted field ("13a"; not whole, joined or new fields) has one, in the folder "Felder". On a point of the network that
-  is there already: the one nearest to the field's edge that AutoDrive gets to and away from. The network itself is not changed.
-- Planned on copies of savegame3's ground and network (2026-12-20): 23 made, 0.3 to 10.2 m from the edge, each with a route from and
-  to "Silage-1"; "Feld 13c", which the user had made himself, stays on its point and goes into the folder.
-- Not run in the real game yet. Not looked at: whether one that stands at such a point is in the way of others on the road.
+- Each part of a parted field ("13a"; not whole, joined or new fields) has one, in the folder "Felder". The first version put them on
+  points of the road; the user wants them on the field, reached from both sides and left to both, drawn properly.
+- The way: off the lane, a quarter circle (13 m) onto the field, 20 m straight along the edge with the destination at its end, a quarter
+  circle out, onto the lane. About 51 new points each, with AutoDrive's flag for side roads (its search avoids them, unless one
+  wants to go there). A field the Lotse has made one for and that is none any more: destination and way are deleted again.
+- The crews do not see these ways (Lotse.Network.graph): a chopper's gate must not be planned onto them.
+- Planned on copies of savegame3's ground and network (2026-12-20): 23 made, each from two directions and to two, 16 to 19 m from
+  the edge, with a route from and to "Silage-1"; 1177 new points. About 190000 units of team.Thinking (8 s at 400 a frame).
+- Trees and buildings were not in that run; the game part asks for them (Lotse.FieldReader.isFree). Not looked at: ditches, slopes.
+- Not run in the real game yet. Not with several players: AutoDrive's functions are called directly, not by its events.
 
 ## Open
 - A part of a field without a road within 90 m of it: the crew harvests the others, then says so ("no road within 90 m"). None of the
