@@ -55,8 +55,8 @@ function Crew.new()
 
     function game.field(order, chopper)
         local machine, model = chopper.game.machine, chopper.vehicle
-        if order.work == "mow" then return Lotse.FieldReader.grass(order.field.id, machine, { x = model.x, z = model.z }) end
-        return Lotse.FieldReader.map(order.field.id, machine.header, { x = model.x, z = model.z }, model.headerWidth)
+        if order.work == "mow" then return Lotse.FieldReader.grass(order.field, machine, { x = model.x, z = model.z }) end
+        return Lotse.FieldReader.map(order.field, machine.header, { x = model.x, z = model.z }, model.headerWidth)
     end
 
     function game.network() return Lotse.Network.graph() end

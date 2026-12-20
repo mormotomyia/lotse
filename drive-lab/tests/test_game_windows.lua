@@ -67,6 +67,14 @@ local function crews(Lotse)
     return said
 end
 
+--- the fields are read from the ground, as they are now, all at once
+local function readFields(Lotse)
+    Lotse.FieldReader.forget()
+    Lotse.FieldReader.look(1)
+    for _ = 1, 10000 do if Lotse.FieldReader.update(0.1) then return end end
+    error("the fields are not read")
+end
+
 --- the game with the mod, a map loaded: field 12 with ripe maize, a bunker silo open at both ends and one closed at its
 --- back (nearer: the Lotse does not use it, features/bunker_silo_ends.feature), a biogas plant, and the player's
 --- vehicles: a Jaguar 990, two Fendt 1050 with a Cargos 750 each, a Fendt 1050 alone.
@@ -106,11 +114,13 @@ local function play(q)
     end
     lab.alone = farm:vehicle("alone", load(FOLDER .. FENDT))
     farm:place(lab.alone, 30, 10)
+    if not q.unread then readFields(env.Lotse) end
     if q.field ~= false then
         lab.Office.look()
-        assert(lab.Office.desk:chooseField(12))
+        assert(lab.Office.desk:chooseField("12"))
     end
     lab.load = load
+    lab.env = env
     return lab
 end
 
@@ -198,9 +208,9 @@ function TestGameWindows:testWhatItReadsOfTheGame()
     rawset(lab.fendt2, "ad", { stateModule = { getName = function() return "Max" end } })
     lu.assertEquals(lab.env.Lotse.Rigs.all(1)[3].known, "Max")
 
-    local fields = lab.env.Lotse.Places.fields(1)
+    local fields = lab.env.Lotse.Places.fields()
     lu.assertEquals(#fields, 1)
-    lu.assertEquals({ fields[1].id, fields[1].crop.name, fields[1].crop.chopped, fields[1].crop.threshed }, { 12, "MAIZE", "CHAFF", "MAIZE" })
+    lu.assertEquals({ fields[1].id, fields[1].crop.name, fields[1].crop.chopped, fields[1].crop.threshed }, { "12", "MAIZE", "CHAFF", "MAIZE" })
     local silos = {}
     lab.farm.rays = {}
     for _, silo in ipairs(lab.env.Lotse.Places.silos(1)) do silos[silo.name] = silo end
@@ -253,9 +263,10 @@ function TestGameWindows:testMowersRakesAndGrass()
     -- grass to mow; grass that lies mown; wheat, which the game's mowers would cut to straw: not mowing
     lab.farm:field(14, { x = 600, z = 0, size = 200, fruit = "GRASS" })
     lab.farm:field(15, { x = 900, z = 0, size = 200, lying = "GRASS_WINDROW" })
-    lab.farm:field(16, { x = 1200, z = 0, size = 200, fruit = "WHEAT" })
+    lab.farm:field(16, { x = 600, z = 400, size = 200, fruit = "WHEAT" })
+    readFields(lab.env.Lotse)
     local fields = {}
-    for _, f in ipairs(lab.env.Lotse.Places.fields(1)) do fields[f.id] = f end
+    for _, f in ipairs(lab.env.Lotse.Places.fields()) do fields[tonumber(f.id)] = f end
     lu.assertEquals({ fields[14].crop.name, fields[14].crop.mown, fields[14].lying }, { "GRASS", "GRASS_WINDROW", nil })
     lu.assertEquals({ fields[15].crop, fields[15].lying }, { nil, "GRASS_WINDROW" })
     lu.assertNil(fields[16].crop.mown)
@@ -357,6 +368,7 @@ function TestGameWindows:testChoosingTheField()
     needs()
     local lab = play({ field = false })
     lab.farm:field(5, { x = -600, z = 0, size = 100, fruit = "WHEAT", owner = 2 })
+    readFields(lab.env.Lotse)
     sit(lab, lab.jaguar)
     local w = key(lab)
     lu.assertEquals(shown(w).field, "-")
@@ -407,7 +419,70 @@ function TestGameWindows:testChoosingTheField()
     lu.assertFalse(lab.game.gui.map.fullscreen)
     press(lab, "MENU_ACCEPT")
     lu.assertEquals(shown(w).with, "Chopper 1")
-    lu.assertEquals(lab.Office.desk.order.field.id, 12)
+    lu.assertEquals(lab.Office.desk.order.field.id, "12")
+end
+
+--- waits with the windows open, the mod at work
+local function waits(lab, ms)
+    for _ = 1, ms / 50 do
+        lab.Office.update(50)
+        lab.game.gui:wait(50)
+    end
+end
+
+-- Scenario: A field parted while he plays
+function TestGameWindows:testAFieldParted()
+    needs()
+    local lab = play()
+    sit(lab, lab.jaguar)
+    local w = key(lab)
+    press(lab, "MENU_ACCEPT")
+    lu.assertEquals(shown(w).field, "Field 12 · Mais, ripe · 4.0 ha")
+    press(lab, "MENU_BACK")
+    waits(lab, 15000)
+    -- he parts it: a track of 10 m through it, the larger part is where its middle was
+    lab.farm:noField(-60, -50, -100, 100)
+    w = key(lab)
+    waits(lab, 3000)
+    lu.assertEquals(shown(w).field, "Field 12b · Mais, ripe · 3.0 ha", "the order is for the part where its place lies")
+    lu.assertEquals(shown(w).with, "Chopper 1")
+    -- on the map: both parts, and what is between them is none
+    click(lab, w.fieldButton)
+    local map = lab.game.gui:top()
+    for _, at in ipairs({ { -80, "Field 12a · Mais, ripe · 0.8 ha" }, { -55, "There is no field here." }, { 0, "Field 12b · Mais, ripe · 3.0 ha" } }) do
+        lab.game.gui:move(onMap(lab, at[1], 10))
+        lab.game.gui:wait(100)
+        lu.assertEquals(map.info.text, at[2])
+    end
+    clickAt(lab, onMap(lab, -80, 10))
+    lu.assertEquals(lab.Office.desk.order.field.id, "12a")
+    -- what the crew gets of it is the part, not the field the map has
+    local x0, x1 = math.huge, -math.huge
+    for _, p in ipairs(lab.Office.desk.order.field.points) do x0, x1 = math.min(x0, p.x), math.max(x1, p.x) end
+    lu.assertAlmostEquals(x0, -100, 1)
+    lu.assertAlmostEquals(x1, -60, 1)
+end
+
+-- Scenario: The fields are still being read
+function TestGameWindows:testWhileTheFieldsAreRead()
+    needs()
+    local folder = "savegames/savegame3"
+    local before = play({ savegame = folder })
+    sit(before, before.jaguar)
+    press(before, key(before) and "MENU_ACCEPT")
+    before.G.FSCareerMissionInfo.saveToXMLFile(before.G.g_currentMission.missionInfo)
+    local lab = play({ savegame = folder, saved = before.game.gui.saved, unread = true, field = false })
+    sit(lab, lab.jaguar)
+    local w = key(lab)
+    lu.assertEquals(shown(w).notes, "The fields are still being read.")
+    lu.assertNil(lab.Office.desk.order)
+    click(lab, w.fieldButton)
+    lu.assertEquals(lab.game.gui:top().info.text, "The fields are still being read.")
+    press(lab, "MENU_BACK")
+    -- then the order of the savegame is there again
+    waits(lab, 3000)
+    lu.assertEquals(shown(lab.game.gui:top()).field, "Field 12 · Mais, ripe · 4.0 ha")
+    lu.assertEquals(shown(lab.game.gui:top()).with, "Chopper 1")
 end
 
 -- Scenario: Rigs are added to a running order

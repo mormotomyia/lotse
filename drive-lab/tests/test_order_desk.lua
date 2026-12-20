@@ -760,6 +760,62 @@ function TestDesk:testOfASavegameOnlyWhatIsStillThere()
     lu.assertEquals(Desk.new({ words = KINDS, crews = crews() }):saved(), { names = {} })
 end
 
+--- field 12 parted into 12a and 12b (from x = -10 on; its middle, where the order is, is on that one)
+local function parted()
+    local there = world()
+    local a, b = field("12a", 0, MAIZE), field("12b", 0, MAIZE)
+    a.x, a.points[2].x, a.points[3].x, a.area = -32, -14, -14, 0.4
+    b.x, b.points[1].x, b.points[4].x, b.area = 20, -10, -10, 0.6
+    table.remove(there.fields, 1)
+    table.insert(there.fields, 1, b)
+    table.insert(there.fields, 1, a)
+    return there
+end
+
+-- Scenario: A field parted while he plays
+function TestDesk:testAFieldParted()
+    -- chosen, not in an order yet
+    local d = desk()
+    d:look(parted())
+    lu.assertEquals(say(sit(d, "j").field), "Feld 12b · Mais, reif · 0,6 ha")
+    -- in an order that is not at work yet
+    d = made()
+    local saved, there = d:saved(), parted()
+    there.sitsIn = "f1"
+    d:look(there)
+    local w = d:window()
+    lu.assertEquals(say(w.order), "Feld 12b · Mais häckseln")
+    lu.assertEquals(w.with, { "Häcksler 1", "Abfahrer 1" })
+    lu.assertEquals(notes(w), {})
+    -- put together again
+    d:look(world())
+    lu.assertEquals(say(d:window().order), "Feld 12 · Mais häckseln")
+    -- an order of the savegame: the field where its place is, whatever it is called now
+    lu.assertEquals(say(desk({ saved = saved, world = parted(), field = false }):window().order), "Feld 12b · Mais häckseln")
+    -- one at work keeps its field
+    d = made()
+    d:press("start")
+    d:look(parted())
+    lu.assertEquals(d.order.field.id, 12)
+end
+
+-- Scenario: The fields are still being read
+function TestDesk:testWhileTheFieldsAreRead()
+    local saved = made():saved()
+    local there = world()
+    there.fields, there.fieldsUnknown = {}, true
+    local d = desk({ saved = saved, world = there, field = false })
+    lu.assertNil(d.order)
+    lu.assertEquals(d:saved().order, saved.order, "it is not lost")
+    lu.assertEquals(notes(sit(d, "j")), { "Die Felder werden noch gelesen." })
+    lu.assertEquals(say(d:fieldText(nil)), "Die Felder werden noch gelesen.")
+    local ok, why = d:chooseField(nil)
+    lu.assertFalse(ok)
+    lu.assertEquals(say(why), "Die Felder werden noch gelesen.")
+    d:look(world())
+    lu.assertEquals(d.order.field.id, 12)
+end
+
 --- the world with a mower and a rake by field 14, where grass stands (features/mowing.feature)
 local function meadow()
     local there = world()

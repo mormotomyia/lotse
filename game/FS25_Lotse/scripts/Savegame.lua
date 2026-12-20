@@ -30,6 +30,9 @@ function Savegame.save(folder, saved)
     local order = saved.order
     if order ~= nil then
         set(".order#field", order.field)
+        -- (a place on it: its name may be another one by then, features/field_ground.feature)
+        set(".order#x", order.x)
+        set(".order#z", order.z)
         set(".order#work", order.work)
         set(".order#silo", order.silo)
         set(".order#running", order.running)
@@ -68,9 +71,9 @@ function Savegame.load(folder)
     each(".names.rig", function(key, id)
         saved.names[#saved.names + 1] = { id = id, name = get(key .. "#name") }
     end)
-    local field, work = tonumber(get(".order#field") or ""), get(".order#work")
+    local field, work = get(".order#field"), get(".order#work")
     if field ~= nil and (work == "chop" or work == "thresh") then
-        local order = { field = field, work = work, silo = get(".order#silo"), running = get(".order#running") == "true", rigs = {}, paused = {} }
+        local order = { field = field, x = tonumber(get(".order#x") or ""), z = tonumber(get(".order#z") or ""), work = work, silo = get(".order#silo"), running = get(".order#running") == "true", rigs = {}, paused = {} }
         if get(".order.crop#name") ~= nil then
             order.crop = {}
             for _, name in ipairs({ "name", "title", "chopped", "threshed", "mown" }) do order.crop[name] = get(".order.crop#" .. name) end

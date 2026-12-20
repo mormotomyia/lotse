@@ -42,6 +42,20 @@ Feature: An order: a field, what is to be done there, and the vehicles for it
     When he clicks where there is no field, or a field he may not work on
     Then the map says so, in plain words, and he can click another one
 
+  # (the user, 2026-12-20: fields he had parted were still shown and driven as one, fields put together as several;
+  #  which fields there are: field_ground.feature)
+  Scenario: A field parted while he plays  [TestDesk.testAFieldParted, TestGameWindows.testAFieldParted]
+    Given an order for field 12 that is not at work yet
+    When he parts the field and opens the window again
+    Then the order is for the part where the place of the order lies, with that part's name and size
+    And the map shows both parts, each a field he can choose
+    And an order that is at work keeps the field it began with
+
+  Scenario: The fields are still being read  [TestDesk.testWhileTheFieldsAreRead, TestGameWindows.testWhileTheFieldsAreRead]
+    Given the game has just been loaded
+    Then the window and the map say so for the first moments
+    And the order of the savegame is there as soon as the fields are known
+
   # (the user, 2026-12-18: "dann kann ich das trotzdem nochmal einstellen")
   Scenario: He can change the work  [TestDesk.testTheWorkFollowsFromTheHarvester, TestDesk.testHeChangesTheWork]
     Given a field with wheat, which can be threshed or chopped

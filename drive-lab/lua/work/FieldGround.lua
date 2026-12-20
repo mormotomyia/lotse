@@ -11,6 +11,7 @@ FieldGround.survey(q) -> fields { { id, name, points { x, z } (its outline), x, 
   q = { size (m: the map reaches from -size/2 to size/2), isGround(x, z): is there field ground, where he may work,
         mapFields = { { id, points } ... } }            in a job of team.Thinking it hands on
   Names: "12" as the map has it; parted: "12a", "12b" ...; put together: "1+2"; where the map has none: "N1", "N2" ...
+FieldGround.start(thinking, q) -> job     the survey as a job of team.Thinking, a little each frame; job.result[1]: the fields
 FieldGround.outline(isGround, x, z, half) -> points, area (m^2), key, or nil: no field ground at x, z
   half: the map's half size. Found by following the edge, the ground on the right; places that only touch at a corner are two.
   Holes in it (a pole, a hut) are not seen. key: the same for the same piece of ground, wherever on it one begins
@@ -276,6 +277,10 @@ function FieldGround.survey(q)
     named(fields)
     for _, f in ipairs(fields) do f.box, f.most = nil, nil end
     return fields
+end
+
+function FieldGround.start(thinking, q)
+    return thinking:start(function() return FieldGround.survey(q) end)
 end
 
 return FieldGround

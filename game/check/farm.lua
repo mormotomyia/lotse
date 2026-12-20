@@ -5,6 +5,7 @@ fields with a crop, silos, and the player's vehicles with the abilities their ty
   Farm.install(game, folder of the installed game)
       game.farm:field(id, { x, z, size, fruit, growth, owner, contract, lying })  a square one; growth: a state, "ripe" (default);
                                               lying: the fill type of mown grass that lies all over it
+      game.farm:noField(x0, x1, z0, z1)       no field ground there any more: what parts a field, or is missing of one
       game.farm:silo(id, name, { x, z, fills = "CHAFF WHEAT", owner })           one to unload at
       game.farm:bunker(id, name, { x, z, owner, full, closed, width, length })   a bunker silo (inner area width x length,
                                               11.5 x 58 m, its start corner's end across (x, z), along +z); full: it
@@ -156,12 +157,28 @@ function Farm.install(game, folder)
             if math.abs(x - f.x) <= f.half and math.abs(z - f.z) <= f.half then return f end
         end
     end
+    self.without = {}
+    --- field ground, as the player has left it
+    local function onGround(x, z)
+        for _, b in ipairs(self.without) do if x > b[1] and x < b[2] and z > b[3] and z < b[4] then return false end end
+        return fieldAt(x, z) ~= nil
+    end
+    game.complete.FSDensityMapUtil = function(U)
+        function U.getFieldDataAtWorldPosition(x, _, z)
+            local on = onGround(x, z)
+            return on, on and 1 or 0, on and 1 or 0
+        end
+    end
     G.g_fieldManager = { getFields = function() return self.fields end }
     G.g_farmlandManager = { getCanAccessLandAtWorldPosition = function(_, farmId, x, z)
         local f = fieldAt(x, z)
         return f ~= nil and f.owner == farmId
     end,
     -- (here a farmland is just its field)
+    getFarmlandIdAtWorldPosition = function(_, x, z)
+        local f = fieldAt(x, z)
+        return f ~= nil and f.id or 0
+    end,
     getFarmlandAtWorldPosition = function(_, x, z)
         local f = fieldAt(x, z)
         return f ~= nil and { getField = function() return f end } or nil
@@ -205,6 +222,8 @@ function Farm:field(id, q)
     self.fields[#self.fields + 1] = f
     return f
 end
+
+function Farm:noField(x0, x1, z0, z1) self.without[#self.without + 1] = { x0, x1, z0, z1 } end
 
 local function placeable(self, id, name, q)
     local node = self.G.createTransformGroup(name)

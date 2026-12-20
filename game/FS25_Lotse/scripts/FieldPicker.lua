@@ -53,7 +53,7 @@ function LotseFieldPicker:onOpen()
     end
     Lotse.Office.look()
     self.hover = false
-    self.info:setText(Lotse.Office.say({ "chooseFieldOnMap" }))
+    self.info:setText(Lotse.Office.say(Lotse.FieldReader.fields() ~= nil and { "chooseFieldOnMap" } or { "fieldsAreRead" }))
 end
 
 --- where the mouse is on the map, in the world
@@ -73,9 +73,10 @@ function LotseFieldPicker:update(dt)
     -- what is under the mouse
     if self.mouseX ~= nil and not self.map:isInputInDeadzones(self.mouseX, self.mouseY) then
         local x, z = self:worldAt(self.mouseX, self.mouseY)
-        local id = Lotse.FieldReader.at(x, z)
-        if id ~= self.hoverId or not self.hover then
-            self.hover, self.hoverId = true, id
+        local id, version = Lotse.FieldReader.at(x, z), Lotse.FieldReader.version
+        -- (also when the fields are known anew: it may be another size now)
+        if id ~= self.hoverId or version ~= self.hoverVersion or not self.hover then
+            self.hover, self.hoverId, self.hoverVersion = true, id, version
             self.info:setText(Lotse.Office.say(Lotse.Office.desk:fieldText(id)))
         end
     end

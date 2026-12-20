@@ -6,8 +6,8 @@ License: GNU General Public License v3.0 or later, see LICENSE.
 The map's fields, what stands on them, and where a crop can be unloaded, as order.Places takes them. Nothing is decided
 here. drive-lab/tests/test_game_windows.lua.
 
-  Places.fields(farmId) -> { field ... }   those the farm may work on: its own ones, those of farms it works for, and
-                                           the one of a contract it has taken; field.area (ha), field.growing (the
+  Places.fields() -> { field ... }         those the farm may work on, as they lie on the ground (Lotse.FieldReader.fields;
+                                           none while they are not known yet); field.area (ha), field.growing (the
                                            name of what grows there, not ripe yet; only when there is nothing to harvest)
   Places.silos(farmId) -> { silo ... }     silos, plants and points of sale the farm may use, and bunker silos that are
                                            open for filling and open at both ends; silo.placeable: the game's object.
@@ -68,47 +68,44 @@ local function lyingAt(x, z)
     return nil
 end
 
---- what lies mown on a field: in its middle, otherwise halfway to its corners
-local function lyingOf(x, z, points)
-    local lying = lyingAt(x, z)
+--- places on a field: near its middle, then halfway to its corners (one with a corner missing: not those beside it)
+local function placesOn(field)
+    local out, points = { { x = field.x, z = field.z } }, field.points
     local step = math.max(1, math.floor(#points / 8))
     for i = 1, #points, step do
-        if lying ~= nil then return lying end
-        lying = lyingAt((x + points[i].x) / 2, (z + points[i].z) / 2)
+        local x, z = (field.x + points[i].x) / 2, (field.z + points[i].z) / 2
+        if Lotse.require("order.Places").distance(field, x, z) == 0 then out[#out + 1] = { x = x, z = z } end
     end
-    return lying
+    return out
 end
 
---- what there is to harvest on a field: in its middle, otherwise halfway to its corners (its middle may be cut already);
---- nothing: nil, and what grows there
-local function cropOf(state, x, z, points)
-    local crop, growing = cropAt(state, x, z)
-    local step = math.max(1, math.floor(#points / 8))
-    for i = 1, #points, step do
+--- what lies mown on a field
+local function lyingOf(places)
+    for _, p in ipairs(places) do
+        local lying = lyingAt(p.x, p.z)
+        if lying ~= nil then return lying end
+    end
+    return nil
+end
+
+--- what there is to harvest on a field (its middle may be cut already); nothing: nil, and what grows there
+local function cropOf(state, places)
+    local growing
+    for _, p in ipairs(places) do
+        local crop, grows = cropAt(state, p.x, p.z)
         if crop ~= nil then return crop end
-        local grows
-        crop, grows = cropAt(state, (x + points[i].x) / 2, (z + points[i].z) / 2)
         growing = growing or grows
     end
-    return crop, crop == nil and growing or nil
+    return nil, growing
 end
 
-function Places.fields(farmId)
+function Places.fields()
     local out, state = {}, FieldState.new()
-    for _, field in pairs(g_fieldManager:getFields()) do
-        local x, z = field:getCenterOfFieldWorldPosition()
-        if g_farmlandManager:getCanAccessLandAtWorldPosition(farmId, x, z)
-                or g_missionManager:getIsMissionWorkAllowed(farmId, x, z, nil, nil) then
-            local points = {}
-            for i, node in ipairs(field:getPolygonPoints()) do
-                local px, _, pz = getWorldTranslation(node)
-                points[i] = { x = px, z = pz }
-            end
-            local crop, growing = cropOf(state, x, z, points)
-            out[#out + 1] = { id = field:getId(), name = tostring(field:getId()), x = x, z = z, points = points,
-                              crop = crop, growing = growing, area = field:getAreaHa(),
-                              lying = lyingOf(x, z, points) }
-        end
+    for _, field in ipairs(Lotse.FieldReader.fields() or {}) do
+        local places = placesOn(field)
+        local crop, growing = cropOf(state, places)
+        out[#out + 1] = { id = field.id, name = field.name, x = field.x, z = field.z, points = field.points, area = field.area,
+                          crop = crop, growing = growing, lying = lyingOf(places) }
     end
     return out
 end

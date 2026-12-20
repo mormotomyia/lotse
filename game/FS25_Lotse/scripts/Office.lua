@@ -37,8 +37,9 @@ end
 
 function Office.look()
     local farmId, vehicle = g_localPlayer.farmId, seat()
+    Lotse.FieldReader.look(farmId)
     Office.desk:look({ rigs = Lotse.Rigs.all(farmId), sitsIn = vehicle ~= nil and vehicle:getUniqueId() or nil,
-                       fields = Lotse.Places.fields(farmId), silos = Lotse.Places.silos(farmId),
+                       fields = Lotse.Places.fields(), fieldsUnknown = Lotse.FieldReader.fields() == nil, silos = Lotse.Places.silos(farmId),
                        perLiter = Lotse.Rigs.perLiter() })
 end
 
@@ -96,7 +97,10 @@ function Office.load(folder)
     windows(folder)
 end
 
-function Office.delete() Office.desk = nil end
+function Office.delete()
+    Office.desk = nil
+    Lotse.FieldReader.forget()
+end
 
 function Office.save(missionInfo)
     if Office.desk ~= nil and missionInfo.isValid then
@@ -104,12 +108,15 @@ function Office.save(missionInfo)
     end
 end
 
---- every frame. The first time all vehicles and places of the savegame are there: what was at work goes on
+--- every frame. The first time all vehicles and places of the savegame are there, and the fields are known: what was at work goes on
 function Office.update(dt)
     if Office.desk == nil or g_localPlayer == nil then return end
+    if not Office.seen then Lotse.FieldReader.look(g_localPlayer.farmId) end
+    local anew = Lotse.FieldReader.update(dt / 1000)
+    if Lotse.FieldReader.fields() == nil then return end
+    if anew or not Office.seen then Office.look() end
     if not Office.seen then
         Office.seen = true
-        Office.look()
         Office.desk:resume()
     end
     for _, message in ipairs(Office.desk:update(dt / 1000)) do

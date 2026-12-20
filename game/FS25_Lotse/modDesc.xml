@@ -69,6 +69,7 @@
         <text name="lotse_standsNothing"><en>nothing to harvest</en><de>nichts zu ernten</de></text>
         <text name="lotse_chooseFieldOnMap"><en>Choose the field on the map.</en><de>Wähle das Feld auf der Karte.</de></text>
         <text name="lotse_noFieldThere"><en>There is no field here.</en><de>Hier ist kein Feld.</de></text>
+        <text name="lotse_fieldsAreRead"><en>The fields are still being read.</en><de>Die Felder werden noch gelesen.</de></text>
         <text name="lotse_workChop"><en>Chop</en><de>Häckseln</de></text>
         <text name="lotse_workThresh"><en>Harvest</en><de>Dreschen</de></text>
         <text name="lotse_workMow"><en>Mow</en><de>Mähen</de></text>

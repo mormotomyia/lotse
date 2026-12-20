@@ -155,12 +155,10 @@ function TestFieldGround:testALittleEachFrame()
     local whole, asked, most = box(-400, 400, -400, 400), 0, 0
     local on = ground({ whole }, { box(-400, 400, -5, 5) })
     local thinking = Thinking.new({ perSecond = 1e9, most = 400 })
-    local job = thinking:start(function()
-        return FieldGround.survey({ size = 1024, mapFields = { { id = 2, points = whole } }, isGround = function(x, z)
-            asked = asked + 1
-            return on(x, z)
-        end })
-    end)
+    local job = FieldGround.start(thinking, { size = 1024, mapFields = { { id = 2, points = whole } }, isGround = function(x, z)
+        asked = asked + 1
+        return on(x, z)
+    end })
     local frames = 0
     while not job.done do
         asked = 0

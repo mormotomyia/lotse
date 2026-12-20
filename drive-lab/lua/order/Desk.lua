@@ -13,7 +13,9 @@ desk:look(world)           what there is now; before anything else, and again wh
                         AutoDrive), kind, capacity (order.Kinds), x, z, trouble (a text: why it cannot be driven) } ... }
                         all of the player's that drive themselves
              sitsIn = id or nil
-             fields = { ... }, silos = { ... }          as order.Places takes them; fields: where the player may work }
+             fields = { ... }, silos = { ... }          as order.Places takes them; fields: where the player may work
+             fieldsUnknown = true: the fields are still being read (then there are none) }
+   A field is the one at its place (x, z): its id and name change when the player parts it or puts it together with another
 desk:window() -> the window, desk:list() -> the list (both below)
 desk:press(button) -> "enter", id / "rename", id / "rigs" / "askStop" / "chooseField" for what only the game part can do, or nil
 desk:stop()                ends the running order: after "askStop", once the player has said yes
@@ -82,7 +84,7 @@ Desk.TEXTS = {
     -- the order in the list: whether it runs, how to make one
     "notStarted", "running", "orderFromRig",
     -- the field chosen on the map: {1} its name, {2} what stands there, {3},{4} its size in ha
-    "fieldIs", "standsRipe", "standsGrowing", "standsNothing", "chooseFieldOnMap", "noFieldThere",
+    "fieldIs", "standsRipe", "standsGrowing", "standsNothing", "chooseFieldOnMap", "noFieldThere", "fieldsAreRead",
     -- the work, as it can be chosen
     "workChop", "workThresh", "workMow",
     -- what a rig would do, what it does
@@ -145,9 +147,17 @@ local function byId(list, id)
     for _, x in ipairs(list) do if x.id == id then return x end end
 end
 
+--- the field at the place q = { x, z, id } (x nil: not known), else the one with that id
+local function fieldAt(fields, q)
+    if q.x ~= nil and q.z ~= nil then
+        for _, f in ipairs(fields) do if Places.distance(f, q.x, q.z) == 0 then return f end end
+    end
+    return byId(fields, q.id)
+end
+
 --- the order of the savegame, once the world is known
 local function unpacked(saved, world)
-    local field = byId(world.fields, saved.field)
+    local field = fieldAt(world.fields, { x = saved.x, z = saved.z, id = saved.field })
     if not field then return nil end
     local order = Order.new({ field = field, work = saved.work })
     order.siloId = saved.silo
@@ -177,7 +187,7 @@ function Desk:refresh()
         if rig then order.rigs[n].kind, order.rigs[n].capacity = rig.kind, rig.capacity else order:remove(order.rigs[n].id) end
     end
     if order.state == "ready" then
-        local field = byId(world.fields, order.field.id)
+        local field = fieldAt(world.fields, order.field)
         order.mine = field ~= nil
         if field then order.field, order.crop = field, field.crop end
     end
@@ -190,7 +200,7 @@ function Desk:look(world)
     self.world = world
     self.rigs = {}
     for _, rig in ipairs(world.rigs) do self.rigs[rig.id] = rig end
-    if self.waiting then
+    if self.waiting and not world.fieldsUnknown then
         local saved = self.waiting
         self.waiting, self.order = nil, unpacked(saved, world)
         self.wasRunning = self.order ~= nil and saved.running and saved.paused or nil
@@ -219,7 +229,7 @@ function Desk:saved()
     elseif self.order then
         local order = self.order
         local crop = order.crop
-        out.order = { field = order.field.id, work = order.work, silo = order.siloId, running = order.state == "running",
+        out.order = { field = order.field.id, x = order.field.x, z = order.field.z, work = order.work, silo = order.siloId, running = order.state == "running",
                       rigs = {}, paused = {}, crop = crop and { name = crop.name, title = crop.title, chopped = crop.chopped,
                                                                 threshed = crop.threshed, mown = crop.mown } }
         for _, rig in ipairs(order.rigs) do
@@ -276,7 +286,7 @@ end
 
 --- the field the player chose on the map, while he may work on it
 function Desk:chosenField()
-    return self.chosen ~= nil and byId(self.world.fields, self.chosen.id) or nil
+    return self.chosen ~= nil and fieldAt(self.world.fields, self.chosen) or nil
 end
 
 --- what a harvester does; a mower and a rake mow (features/mowing.feature)
@@ -311,7 +321,10 @@ end
 --- the order that would be made with this rig: { field, work, role }, or nil and why
 function Desk:offer(rig)
     local field = self:chosenField()
-    if not field then return nil, #self.world.fields == 0 and { "noField" } or { "chooseFieldOnMap" } end
+    if not field then
+        if self.world.fieldsUnknown then return nil, { "fieldsAreRead" } end
+        return nil, #self.world.fields == 0 and { "noField" } or { "chooseFieldOnMap" }
+    end
     local list, n = self:works(rig)
     local work = list[n]
     return { field = field, work = work, role = Order.new({ field = field, work = work }):wouldDo(rig) }
@@ -321,10 +334,10 @@ end
 function Desk:chooseField(id)
     local order = self.order
     if order and order.state ~= "ready" then return false end
-    if id == nil then return false, { "noFieldThere" } end
+    if id == nil then return false, self:fieldText(nil) end
     local field = byId(self.world.fields, id)
     if not field then return false, { "notYours", tostring(id) } end
-    self.chosen = { id = id }
+    self.chosen = { id = id, x = field.x, z = field.z }
     if order then
         order.field, order.crop = field, field.crop
         local list, n = self:works(nil)
@@ -463,7 +476,7 @@ function Desk:takeOut(id)
     local order = self.order
     order:remove(id)
     if #order.rigs == 0 then
-        self.order, self.chosen = nil, { id = order.field.id, work = order.work }
+        self.order, self.chosen = nil, { id = order.field.id, x = order.field.x, z = order.field.z, work = order.work }
     end
 end
 
@@ -647,7 +660,7 @@ end
 
 --- what the map says of the field there (its id, nil: none), before he clicks
 function Desk:fieldText(id)
-    if id == nil then return { "noFieldThere" } end
+    if id == nil then return { self.world.fieldsUnknown and "fieldsAreRead" or "noFieldThere" } end
     local field = byId(self.world.fields, id)
     if not field then return { "notYours", tostring(id) } end
     return fieldLine(field)
