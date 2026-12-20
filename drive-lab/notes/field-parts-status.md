@@ -10,7 +10,18 @@ Behaviour: `features/field_ground.feature`, `features/field_in_parts.feature`, "
 - Not built yet, also decided on 2026-12-15: circle and triangle in rounds from the outside in. They are still refused.
 
 ## Simulated by road (networks/savegame3-snapshot.xml, Fendt 1050 + Cargos 750, 2 unloaders, open ground 20 m, silo "Silage-1")
-RESULTS
+On 57a8ad9, `isFree` true everywhere (no buildings), all maize. Whole fields, both parts, everybody parked at the end, nobody touched:
+
+| Field of the user | Parts | Game time | Beside the wagons |
+|---|---|---|---|
+| 11a | 108 x 164, 271 x 534 m | 21246 s | 17.5 l |
+| 14a | 366 x 479, 242 x 286 m | 21412 s | 0 |
+| 19b | 217 x 342, 436 x 261 m | 26500 s | 0 |
+| 22 | 620 x 737, 99 x 421 m | 81417 s (the silo is 2.5 km off) | 0 |
+
+On the way each stands now and then for a moment with "no order in which all get through" or "not enough room for the bend", and goes
+on by itself. Up to 25.5 m2 of maize are driven down once, in a corner of the first round. The same small fields as tests:
+TestHeadlandByRoad, TestFieldParts.testAWholeLByRoad. Whole suite on 57a8ad9: 1058 Lua tests green.
 
 ## The crew on the headland by road: what made it stand (all there on main before, fixed 2026-12-20; features/headland.feature)
 - Too late to follow round the first corner, an empty one drove in and parked in the only lane: it may wait in the track before
@@ -20,6 +31,8 @@ RESULTS
 - No way to a chopper 40 m after a corner: places nearer to it (`Alone`, nearer). To one alone in the first row: the side of the lane.
 - A full one left over the edge where its rig has no way by road to the silo, and stood there: closed exits (`Trips:plan`). No such
   place at all: the gate's own track (`Rows:exitsFrom`).
+- Out over the edge beside the gate there was no rule who goes first: `RowTeam:keepClearOfExits`. The track out may cross the place where
+  one waits in the track in (19b): another way out then (`Rows:isTrackTaken`).
 - On a road behind the field it thought it was on the field and stopped (`Alone.from`).
 
 ## Open
